@@ -52,15 +52,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         });
       }
 
-      test("menu: Classic link is reachable and the collapse control is labelled", async ({ page }) => {
+      test("menu: Sign out and the collapse control are labelled; no Classic link", async ({ page }) => {
         await page.goto("/app", { waitUntil: "networkidle" });
         const menu = page.getByRole("navigation", { name: "Orire" });
         await expect(menu.getByRole("link", { name: "Copilot" })).toBeVisible();
-        const classic = page.getByRole("link", { name: "Classic Orire" });
-        await classic.focus();
-        await expect(classic).toBeFocused();
-        await expect(classic).toHaveAttribute("href", "/?classic=1");
+        await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
         await expect(page.getByRole("button", { name: /(Collapse|Expand) menu/ })).toBeVisible();
+        await expect(page.getByRole("link", { name: "Classic Orire" })).toHaveCount(0);
       });
     });
   }
