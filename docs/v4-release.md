@@ -24,12 +24,12 @@ Accounts that already pass the OCC beta (`ORIRE_OCC_BETA_EMAILS`, Career) keep t
 ## Rollback
 Set `ORIRE_V4_ENABLED` to anything but `true`. v4 reads and writes the same data as the current app.
 
-## Classic Orire and the home-page redirect
+## Home-page redirect (and the hidden classic escape hatch)
 
-- A signed-in person who passes the v4 gate (`/api/v4/access`) is sent from `/` to `/app`.
-- There is no Classic link in the UI any more. `/?classic=1` still works if someone needs it (support, rollback): it records the choice in the browser (`orire:classic`) and keeps them on the old app.
-- Opening any v4 page clears that choice, so going back is one click either way.
-- Rollback needs no deploy: set `ORIRE_V4_ENABLED` to anything but `true` and the redirect stops.
+- `src/proxy.ts` runs before `/` renders. A browser with an Auth.js session cookie goes to `/enter`; anonymous visitors still get the static landing page.
+- `/enter` runs the real gate (`requireV4User`: verified email, beta list, flags) and redirects to `/app`, or to `/app/plan` with the query after a Stripe return. If the account can't use v4 it goes back to `/` and sets `orire_v4_skip` for 10 minutes so there is no loop.
+- There is no Classic link in the UI. `/?classic=1` still works for support and rollback: the proxy sets `orire_classic` for a year and the old app shows. Opening any v4 page clears it.
+- Rollback needs no deploy of code: set `ORIRE_V4_ENABLED` to anything but `true` and the proxy stops redirecting.
 - The landing-page buttons are unchanged: they open sign-in, and the redirect takes over once the person is signed in.
 
 ## Plan and billing
