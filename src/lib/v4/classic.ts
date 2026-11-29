@@ -1,27 +1,19 @@
+import { CLASSIC_COOKIE } from "./cookies";
 import { V4_HOME_HREF, V4_PLAN_HREF } from "./nav";
 
 /**
- * Whether this browser chose to stay on the current ("classic") Orire.
- * Signed-in people who can use v4 are sent to /app from the home page unless they chose this.
+ * Whether this browser chose to stay on the current ("classic") Orire (a cookie, so the proxy can read it).
+ * Signed-in people who can use v4 are sent to /app before the home page renders unless they chose this.
  * Opening any v4 page clears the choice, so it is always one click to go either way.
  */
-const KEY = "orire:classic";
-
 export function classicChosen(): boolean {
-  try {
-    return window.localStorage.getItem(KEY) === "1";
-  } catch {
-    return false;
-  }
+  return document.cookie.split("; ").some((c) => c === `${CLASSIC_COOKIE}=1`);
 }
 
 export function setClassicChosen(on: boolean): void {
-  try {
-    if (on) window.localStorage.setItem(KEY, "1");
-    else window.localStorage.removeItem(KEY);
-  } catch {
-    /* storage unavailable: the choice just doesn't stick */
-  }
+  document.cookie = on
+    ? `${CLASSIC_COOKIE}=1; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax`
+    : `${CLASSIC_COOKIE}=; path=/; max-age=0; samesite=lax`;
 }
 
 /** True when the URL asks to stay on classic (`/?classic=1`). */
