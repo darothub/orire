@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { signOut } from "next-auth/react";
 import { BrandMark } from "@/components/BrandMark";
 import { CloudSync } from "@/components/auth/CloudSync";
-import { type V4NavKey, V4_CLASSIC_HREF, V4_HOME_HREF, V4_NAV } from "@/lib/v4/nav";
+import { type V4NavKey, V4_HOME_HREF, V4_NAV } from "@/lib/v4/nav";
 import { setClassicChosen } from "@/lib/v4/classic";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
 import "./v4.css";
@@ -43,10 +43,6 @@ export function V4Shell({ active, label, children }: { active: V4NavKey; label: 
             </Link>
           ))}
         </nav>
-        <Link href={V4_CLASSIC_HREF} className="v4-classic" title="Go back to the current Orire">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M10 6l-6 6 6 6M4 12h16" /></svg>
-          <span className="v4-navlabel">Classic Orire</span>
-        </Link>
         <button
           type="button"
           className="v4-signout"

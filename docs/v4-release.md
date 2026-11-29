@@ -27,7 +27,7 @@ Set `ORIRE_V4_ENABLED` to anything but `true`. v4 reads and writes the same data
 ## Classic Orire and the home-page redirect
 
 - A signed-in person who passes the v4 gate (`/api/v4/access`) is sent from `/` to `/app`.
-- The "Classic Orire" link in the v4 menu opens `/?classic=1`, which records the choice in the browser (`orire:classic`) and keeps them on the current app.
+- There is no Classic link in the UI any more. `/?classic=1` still works if someone needs it (support, rollback): it records the choice in the browser (`orire:classic`) and keeps them on the old app.
 - Opening any v4 page clears that choice, so going back is one click either way.
 - Rollback needs no deploy: set `ORIRE_V4_ENABLED` to anything but `true` and the redirect stops.
 - The landing-page buttons are unchanged: they open sign-in, and the redirect takes over once the person is signed in.
