@@ -1,0 +1,26 @@
+{
+  "baseline": "56cb867b7f1349d799f551040c50e672905e6c0d",
+  "exceptions": [
+    {
+      "from": "src/composition/adapters/billingUsage.ts",
+      "to": "src/lib/auth/auth.ts",
+      "owner": "identity",
+      "reason": "Existing session resolution retained until canonical actor migration.",
+      "removeBy": "R2.6"
+    },
+    {
+      "from": "src/composition/adapters/billingUsage.ts",
+      "to": "src/lib/entitlement/entitlement.ts",
+      "owner": "billing",
+      "reason": "Existing authoritative usage query retained until billing migration.",
+      "removeBy": "R2.7"
+    },
+    {
+      "from": "src/composition/adapters/billingUsage.ts",
+      "to": "src/lib/e2e/bypass.ts",
+      "owner": "billing",
+      "reason": "Existing synthetic test compatibility retained until billing migration.",
+      "removeBy": "R2.7"
+    }
+  ]
+}
