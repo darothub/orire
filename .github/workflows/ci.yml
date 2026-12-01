@@ -7,7 +7,7 @@
 #
 # Deploys are NOT handled here. Production (main) and PR preview deploys run
 # through Vercel's native GitHub integration, which builds with
-# `prisma migrate deploy && next build` (see vercel.json / docs/deploy.md).
+# configuration gate before migrations and build (see vercel.json / docs/deploy.md).
 #
 # Builds need no live database. Browser tests use only the disposable local
 # PostgreSQL service below; no production DB, SMTP or AI provider is needed.
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run lint
@@ -96,7 +96,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.docs.outputs.skip != 'true'
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
         if: steps.docs.outputs.skip != 'true'
@@ -128,9 +128,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .next/cache
-          key: nextjs-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', 'app/**', 'pages/**', 'public/**', 'next.config.*', 'tsconfig.json') }}
+          key: nextjs-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', 'app/**', 'pages/**', 'public/**', 'next.config.*', 'tsconfig.json') }}
           restore-keys: |
-            nextjs-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}-
+            nextjs-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}-
       - name: Capture build start
         if: steps.docs.outputs.skip != 'true'
         id: build_clock
