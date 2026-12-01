@@ -35,6 +35,8 @@ This is a release-readiness record, not approval to activate V4. Existing rollou
 
 ## Release gates
 
+- Dependency audit triage: CI installation reported 27 advisories (4 critical, 11 high, 11 moderate, 1 low) in run 46706433687; verify affected packages, runtime reachability and remediation before public launch (R4/R2.15). No blanket forced upgrade.
+
 - Confirm rollout and emergency disable semantics with regression tests.
 - Review account identity, authorization, entitlement, request validation and data lifecycle.
 - Verify dependency and secret scans, deployment preflight enforcement and environment parity.
@@ -92,7 +94,7 @@ These are deferred to named phases, not waived. Production configuration snapsho
 - [x] R2.3 strategic DDD and context mapping — ADR 0004 and context map merged via PR #375.
 - [ ] R2.4 Modular monolith foundation: TypeScript-aware dependency checker, fixture tests, CI and module conventions implemented; PR/CI acceptance pending. PR #376 merged; pre-merge CI passed (46701878107). Runtime domain migration and legacy boundary inventory remain subsequent work.
   - [ ] R2.4.1 Billing usage public contract and server-only facade; implementation PR and acceptance pending.
-  - [ ] R2.4.2 Host composition and dependency injection.
+  - [ ] R2.4.2 Host composition and dependency injection: Billing factory, host-owned adapter and transport wiring implemented; CI and PR acceptance pending. PR #377 prerequisite remains mandatory.
   - [ ] R2.4.3 Legacy dependency inventory and controlled exceptions.
   - [ ] R2.4.4 Checker hardening and final regression.
 - [ ] R2.5 Standalone OCC retirement.

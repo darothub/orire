@@ -54,8 +54,10 @@ export function checkArchitecture(root, configFile = "tsconfig.json") {
         if (b && b.context === a.context && !["domain","contracts",...(a.layer==="application"||a.layer==="agents"?["application","agents"]:[])].includes(b.layer)) add(from,"inner layer imports outer layer: "+spec);
         if (b && b.context === a.context && a.layer==="contracts" && b.layer!=="contracts") add(from,"contract imports implementation: "+spec);
       }
+      if (from.startsWith("src/composition/") && b && !contract(b) && !facade(b)) add(from,"composition must use public module entry: "+spec);
+      if (a && to.startsWith("src/composition/")) add(from,"module must not import host composition: "+spec);
       if (b && (!a || a.context !== b.context)) {
-        if (!contract(b) && !(facade(b) && !a && (from.startsWith("src/composition/") || from.startsWith("src/app/")))) add(from,"cross-context/private import: "+spec);
+        if (!contract(b) && !(facade(b) && !a && from.startsWith("src/composition/"))) add(from,"cross-context/private import: "+spec);
       }
       if (from.startsWith("src/shared/") && (b || (to && to.startsWith("src/") && !to.startsWith("src/shared/")))) add(from,"shared primitive depends on application: "+spec);
       if (a && (spec.startsWith("@/") || spec.startsWith(".")) && !resolved) add(from,"unresolved internal import: "+spec);
