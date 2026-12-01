@@ -15,6 +15,7 @@ export function checkArchitecture(root, configFile = "tsconfig.json") {
   const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
   if (parsed.errors.length) throw new Error(parsed.errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"));
   const violations = new Set(), edges = new Map(), clientRoots = new Set(), serverRoots = new Set();
+  const actionRoots = new Set();
   const relative = p => slash(path.relative(root,p));
   const cache = ts.createModuleResolutionCache(root, x => x, parsed.options);
   const add = (from, message) => violations.add(from + ": " + message);
@@ -23,6 +24,7 @@ export function checkArchitecture(root, configFile = "tsconfig.json") {
     const from = relative(file), a = moduleInfo(from), source = ts.createSourceFile(file, ts.sys.readFile(file) ?? "", ts.ScriptTarget.Latest, true);
     const imports = [];
     if (source.statements.some(s => ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression) && s.expression.text === "use client")) clientRoots.add(from);
+    if (from.startsWith("src/app/") && source.statements.some(s => ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression) && s.expression.text === "use server")) actionRoots.add(from);
     function collect(node) {
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
         if (node.moduleSpecifier) imports.push(node.moduleSpecifier);
@@ -73,6 +75,9 @@ export function checkArchitecture(root, configFile = "tsconfig.json") {
     const visited=new Set();
     function walk(n) {
       if(visited.has(n))return;visited.add(n);
+      // Next.js compiles module-level server actions into client RPC references.
+      // Their implementation is not part of the browser graph.
+      if(actionRoots.has(n))return;
       const m=moduleInfo(n);
       if((m && !contract(m)) || (n.startsWith("src/composition/")) || (serverRoots.has(n) && m)) {add(start,"client reaches server/private module: "+n);return;}
       for(const next of edges.get(n)??[])walk(next);
