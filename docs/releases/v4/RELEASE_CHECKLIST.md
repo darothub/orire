@@ -88,9 +88,13 @@ These are deferred to named phases, not waived. Production configuration snapsho
 ## R2 architecture and code quality
 
 - [x] R2.1 static dependency inventory — PR #373 merged to main.
-- [ ] R2.2 OCC domain architecture and versioning — PR #374 merged to inventory branch; ADR 0003 main integration pending.
-- [ ] R2.3 strategic DDD and context mapping — [ADR 0004](../../adr/0004-orire-domain-driven-modular-architecture.md), [context map](DDD_CONTEXT_MAP.md) recorded; PR acceptance pending.
-- [ ] R2.4 Modular monolith foundation: TypeScript-aware dependency checker, fixture tests, CI and module conventions implemented; PR/CI acceptance pending. Runtime domain migration and legacy boundary inventory remain subsequent work.
+- [x] R2.2 OCC domain architecture and versioning — ADR 0003 integrated via PR #375.
+- [x] R2.3 strategic DDD and context mapping — ADR 0004 and context map merged via PR #375.
+- [ ] R2.4 Modular monolith foundation: TypeScript-aware dependency checker, fixture tests, CI and module conventions implemented; PR/CI acceptance pending. PR #376 merged; pre-merge CI passed (46701878107). Runtime domain migration and legacy boundary inventory remain subsequent work.
+  - [ ] R2.4.1 Billing usage public contract and server-only facade; implementation PR and acceptance pending.
+  - [ ] R2.4.2 Host composition and dependency injection.
+  - [ ] R2.4.3 Legacy dependency inventory and controlled exceptions.
+  - [ ] R2.4.4 Checker hardening and final regression.
 - [ ] R2.5 Standalone OCC retirement.
 - [ ] R2.6 Identity and access.
 - [ ] R2.7 Billing and entitlements.
