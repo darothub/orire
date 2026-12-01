@@ -95,8 +95,8 @@ These are deferred to named phases, not waived. Production configuration snapsho
 - [ ] R2.4 Modular monolith foundation: TypeScript-aware dependency checker, fixture tests, CI and module conventions implemented; PR/CI acceptance pending. PR #376 merged; pre-merge CI passed (46701878107). Runtime domain migration and legacy boundary inventory remain subsequent work.
   - [x] R2.4.1 Billing usage public contract and server-only facade; PR #377 merged into main, CI run 46715519821 passed.
   - [x] R2.4.2 Host composition and dependency injection: PR #379 integrated #378 into main; CI 46764267153 passed.
-  - [ ] R2.4.3 Legacy dependency inventory and controlled exceptions: pinned baseline, exact-edge ratchet, adapter registry and CI fixtures implemented; generated inventory and CI acceptance pending.
-  - [ ] R2.4.4 Checker hardening: predecessor ratchet, cyclic edge enumeration, unresolved/dynamic/unclassified regression and server marker checks implemented; actual inventory and full CI acceptance pending. R2.4.3 PR #380 must integrate first.
+  - [ ] R2.4.3 Legacy dependency inventory and controlled exceptions: pinned baseline, exact-edge ratchet, adapter registry and CI fixtures implemented; PR #380 merged into main; generated inventory and CI acceptance evidence to be verified.
+  - [ ] R2.4.4 Checker hardening: predecessor ratchet, cyclic edge enumeration, unresolved/dynamic/unclassified regression and server marker checks implemented; actual inventory and full CI acceptance pending. R2.4.3 PR #380 integrated into main.
 - [ ] R2.5 Standalone OCC retirement.
 - [ ] R2.6 Identity and access.
 - [ ] R2.7 Billing and entitlements.
