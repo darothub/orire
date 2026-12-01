@@ -47,3 +47,12 @@ This is a release-readiness record, not approval to activate V4. Existing rollou
 ## Decision
 
 NO-GO for expanding access or formal public launch until gates are met. Existing deployment is not evidence of public feature activation. No production configuration changes or database writes were performed during baseline review.
+
+## R1.3 rollout containment
+
+- [x] Map V4 pages and shared OCC route authorization.
+- [x] Implement explicit rollout modes and canonical identity checks on independent branch.
+- [x] Add unit and dedicated browser regression coverage and CI wiring.
+- [ ] Verify PR CI and full regression evidence.
+- [ ] Verify production configuration compatibility before merge/deploy.
+- [ ] Complete authorized non-production kill-switch drill.
