@@ -12,6 +12,8 @@ import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {attest,deployedValues,drift,metadataNames,parseEnv,ATTESTATION_KEY} from "./lib/config-consistency.mjs";
 
+import { manifest, MANIFEST_KEY, ROLLOUT_KEYS, rolloutErrors } from "./lib/release-config.mjs";
+
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const cfg=process.env.CENTRAL_CONFIG_DIR||path.resolve(repo,"../central-config");
 const project=process.env.PROJECT||"orire";
@@ -29,6 +31,7 @@ try{
  if(!existsSync(path.join(cfg,"scripts/pull.sh")))throw new Error("central-config checkout not found; set CENTRAL_CONFIG_DIR.");
  const values=deployedValues(run("sh",[path.join(cfg,"scripts/pull.sh"),project,env],cfg),target);
  if(!values.has("OPENAI_API_KEY")&&!values.has("ANTHROPIC_API_KEY"))throw new Error("Neither managed AI provider key is configured in the merged bundle.");
+ if(rolloutErrors(Object.fromEntries(values)).length)throw new Error("Invalid production rollout configuration.");
  // Fail before contacting Vercel if local secrets cannot produce an attestation.
  attest(values);
  let metadata;
@@ -45,9 +48,14 @@ try{
  run("vercel",["env","pull",exported,"--environment=production","--yes"],repo);
  // Only the nonsecret Config attestation is read. The Secret values are not
  // retrieved by Vercel. Never log the pulled env file or its contents.
- const recorded=parseEnv(readFileSync(exported,"utf8")).get(ATTESTATION_KEY)||"";
+ const pulled=parseEnv(readFileSync(exported,"utf8"));
+ const recorded=pulled.get(ATTESTATION_KEY)||"";
+ const manifestMatches=pulled.get(MANIFEST_KEY)===manifest(values);
+ const stale=ROLLOUT_KEYS.filter(key=>names.has(key)&&!values.has(key));
  const result=drift(values,names,recorded);
- if(result.missing.length||!result.attestationMatches){
+ if(result.missing.length||!result.attestationMatches||!manifestMatches||stale.length){
+   if(!manifestMatches)console.error("Missing or stale configuration manifest.");
+   if(stale.length)console.error("Unmanaged release variable names:",stale.join(", "));
    console.error("FAIL: Production central-config consistency check");
    if(result.missing.length)console.error("Missing Vercel variable names:",result.missing.join(", "));
    if(!result.attestationMatches)console.error("Sync attestation missing or stale. Run npm run vercel:env and repeat this check.");
