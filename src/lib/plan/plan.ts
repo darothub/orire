@@ -13,10 +13,11 @@
 import type { ProviderId } from "@/lib/ai/types";
 import { allTemplatesPerk } from "@/lib/templates/catalog";
 
-export type PlanId = "free" | "pro" | "career";
+import type { PlanId, Metric } from "@/modules/billing/contracts";
+export type { PlanId, Metric } from "@/modules/billing/contracts";
 
 /** A metered action — one unit of spend/quota on orire's managed keys. */
-export type Metric = "refine" | "simulate" | "download" | "coach" | "chat" | "interview";
+
 
 /**
  * How a metric is capped for a plan.
