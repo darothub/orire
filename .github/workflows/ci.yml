@@ -51,11 +51,19 @@ jobs:
           ref: 56cb867b7f1349d799f551040c50e672905e6c0d
           path: .architecture-baseline
           persist-credentials: false
+      - name: Checkout trusted predecessor
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.before || '56cb867b7f1349d799f551040c50e672905e6c0d' }}
+          path: .architecture-previous
+          persist-credentials: false
       - name: Prevent growth of legacy cross-domain dependencies
         env:
           ORIRE_ARCH_BASELINE: ${{ github.workspace }}/.architecture-baseline
+          ORIRE_ARCH_PREVIOUS: ${{ github.workspace }}/.architecture-previous
+          ORIRE_ARCH_PREVIOUS_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '56cb867b7f1349d799f551040c50e672905e6c0d' }}
         run: |
-          trap 'rm -rf .architecture-baseline' EXIT
+          trap 'rm -rf .architecture-baseline .architecture-previous' EXIT
           npm run architecture:legacy
       # Generate Next's route/layout/page type defs (.next/types/**) that
       # tsconfig includes — without them a fresh checkout fails on the
