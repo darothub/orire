@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { inventory, compareLegacy } from "./lib/legacy-dependencies.mjs";
+import { inventory, compareLegacy, compareRegression } from "./lib/legacy-dependencies.mjs";
 const current=inventory(process.cwd());
 if(process.argv.includes("--report")){
   console.log(JSON.stringify(current,null,2));
@@ -13,7 +13,13 @@ if(process.argv.includes("--report")){
   if(sha!==index.baseline)throw new Error("Unexpected baseline revision: "+sha);
   if(execFileSync("git",["-C",root,"status","--porcelain","--untracked-files=no"],{encoding:"utf8"}).trim())throw new Error("Baseline checkout is modified");
   const baseline=inventory(root);
-  const errors=compareLegacy(current,baseline,index.exceptions);
-  console.log("Legacy inventory:",JSON.stringify({files:current.files,owners:current.counts,edges:current.edges.length,crossDomain:current.debt.length,baselineCrossDomain:baseline.debt.length,adapterEdges:current.adapters.length,unresolved:current.unresolved.length,dynamic:current.dynamic.length}));
+  const previousRoot=process.env.ORIRE_ARCH_PREVIOUS;
+  const previousSha=process.env.ORIRE_ARCH_PREVIOUS_SHA;
+  if(!previousRoot||!previousSha)throw new Error("Set ORIRE_ARCH_PREVIOUS and ORIRE_ARCH_PREVIOUS_SHA to the trusted target revision");
+  if(execFileSync("git",["-C",previousRoot,"rev-parse","HEAD"],{encoding:"utf8"}).trim()!==previousSha)throw new Error("Unexpected predecessor revision");
+  if(execFileSync("git",["-C",previousRoot,"status","--porcelain","--untracked-files=no"],{encoding:"utf8"}).trim())throw new Error("Predecessor checkout is modified");
+  const previous=inventory(previousRoot);
+  const errors=[...new Set([...compareLegacy(current,baseline,index.exceptions),...compareRegression(current,previous)])].sort();
+  console.log("Legacy inventory:",JSON.stringify({files:current.files,owners:current.counts,edges:current.edges.length,crossDomain:current.debt.length,baselineCrossDomain:baseline.debt.length,adapterEdges:current.adapters.length,unresolved:current.unresolved.length,dynamic:current.dynamic.length,cyclicEdges:current.cycles.length,unclassified:current.unclassified.length,previousCrossDomain:previous.debt.length}));
   if(errors.length){console.error(errors.join("\n"));process.exitCode=1;}
 }
