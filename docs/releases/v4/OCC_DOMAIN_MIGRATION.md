@@ -2,21 +2,9 @@
 
 Decision: [ADR 0003](../../adr/0003-occ-domain-boundary-and-versioning.md). Baseline and legacy inventory: [R2.1](ARCHITECTURE_INVENTORY.md). The following are implementation gates, not completed engineering. Preserve the currently deployed beta behavior until an explicitly reviewed change replaces it.
 
-## Migration sequence
+## Migration sequence (updated by ADR 0004)
 
-| Step | Deliverable | Acceptance / rollback |
-|---|---|---|
-| R2.2 (this PR) | ADR, ownership, dependency and version rules, phased migration | Owner-approved direction; docs reviewed; no runtime change |
-| R2.3a | Characterize existing V4 use cases and direct endpoints; capture UI evidence and API/ownership/plan/flag tests | Existing behavior preserved; add tests before deleting legacy coverage |
-| R2.3b | Retire standalone entry points and launcher; simplify OCC4 shell only after dependency check; gate retained integrated endpoints strictly on V4 identity | Retired pages unavailable or guarded redirect; no legacy bypass; general Classic fallback retained; historical resources accessible per approved policy; rollback via previous compatible code/config |
-| R2.4a | Define runtime-validated contracts, typed errors, engine manifest and public server facade; adapter around existing use cases | Contract/unit tests; no new public surface; no duplicate provider calls or charges |
-| R2.4b | Move one vertical slice (prefer chat, then interview, match/advice and persistence) behind the facade; introduce versioned internal HTTP adapters only as needed | Legacy and new transport use same application logic; contract equivalence on synthetic data; migrate clients before deprecating; independent PR per slice |
-| R2.5 | Consolidate host identity, policy and quota ports; remove redundant legacy access helper/config only after consumer and data access verification | Negative actor/ownership/plan/flag tests; Central Config changes separately approved; no client-supplied entitlement |
-| R2.6 | Version agent prompts/policies, provider routing, factuality, evaluation and safe execution metadata | Grounding, malformed output, interruption, cost and real-provider smoke; genuine human evaluation gates unchanged |
-| R2.7 | State/persistence consistency, historical resource access, schema compatibility | No destructive changes; ownership, concurrency, retention/deletion/export verified with R3/R4 |
-| R2.8 | Stable errors, retry, timeouts and fault tolerance | No duplicate writes/charges; refund/reservation consistency; no raw sensitive errors |
-| R2.9 | Enforce import boundaries, remove confirmed unused legacy code, reduce duplication | Typecheck, lint architecture checks, full regression; no blanket deletion by folder name |
-| R2.10 | Dependency audit, final architecture validation and evidence | Exact candidate CI, architecture/contract tests, version traceability; no unapproved activation |
+The authoritative milestone numbering is now in [DDD context map](DDD_CONTEXT_MAP.md). OCC-specific safeguards below remain mandatory. R2.2 defines OCC architecture; R2.3 defines platform contexts; R2.4 introduces boundary enforcement before R2.5 retirement. R2.6–R2.8 consolidate identity, billing and documents as host ports. R2.9 introduces OCC manifest, contracts, facade and vertical slices (chat, interview, advice/match, persistence) with equivalent behavior and no duplicate execution or charges. R2.10–R2.12 cover applications, publishing/templates and privacy. R2.13–R2.15 cover orchestration, consistency, reliability, debt and final validation. Preserve historical access and regression assertions before retiring routes; no destructive migration. Roll back each small slice with compatible code/config; do not roll back schema blindly.
 
 ## Boundary enforcement plan
 
