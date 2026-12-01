@@ -54,7 +54,7 @@ cd /path/to/orire
 vercel link          # creates .vercel/project.json (gitignored)
 ```
 
-Then connect the **GitHub** repo (`darotudeen/orire`) under Vercel → Project →
+Then connect the **GitHub** repo (`darothub/orire`) under Vercel → Project →
 Settings → Git. With the Git integration on, Vercel deploys automatically:
 every push to `main` ships production, and every pull request gets a preview
 URL. There is no deploy step in CI — GitHub Actions only lints, builds and
@@ -101,15 +101,13 @@ The preflight needs local SOPS/age access, a linked Vercel project, the Vercel
 CLI and the `central-config` sibling checkout. Never put decryption keys or
 production secrets in ordinary PR/CI environments.
 
-**Auto-deploy caveat:** Vercel's GitHub integration deploys pushes to main
-independently and currently **does not invoke** this local preflight. Use
-`npm run deploy:prod` for manual deploys; enforcing the gate on *all*
-production deployments requires a separate deployment approval/CI integration
-with securely provisioned SOPS and Vercel access. Do not regard a green GitHub
-unit-test run as a production secrets consistency check.
+**Production build gate:** The repository build command verifies the managed configuration manifest and HMAC against the actual production build environment before invoking Prisma migrations or Next.js build. Missing, changed or invalid managed values block the build. The local preflight remains necessary to compare against the current canonical SOPS bundle; the build cannot independently read SOPS. GitHub CI uses synthetic configuration only.
 
-Database migrations run automatically: `vercel.json` sets the build command to
-`prisma migrate deploy` (production only, so Preview builds never touch the prod DB) then `next build`.
+**Required migration before merging this gate:** With owner approval, inspect the canonical production bundle privately, explicitly set the intended rollout mode and ensure the beta cohort is nonempty when enabled in beta. Use the reviewed hardening branch's sync script from a trusted checkout to publish the manifest and attestation, then run its local preflight. Do not enable public rollout or expose secret values. Remove stale release variables only after owner review of the exact names and target; rerun sync and preflight. Never delete unrelated Vercel variables automatically. Existing deployments remain unaffected by a failed new build.
+
+Database migrations run only after the production build gate succeeds. Preview builds do not run migrations; this does not prove runtime database isolation. Verify separate preview database credentials and permissions before enabling preview writes.
+
+The gate validates the captured managed snapshot, not current upstream SOPS freshness or GitHub CI completion. Configure required Vercel Deployment Checks separately and verify their enforcement before release. Serialize production sync/deploy operations; do not run concurrent syncs. A failed sync leaves the marker invalid and must be completed before the next production build.
 
 ## CI (GitHub Actions)
 
@@ -118,7 +116,7 @@ pushes to `main`:
 
 - **checks** — `eslint`, `next typegen` + `tsc --noEmit`, and `vitest` unit tests
 - **build** — a full production `next build`
-- **e2e** — the Playwright smoke suite (runs after checks + build are green)
+- **e2e** — the Playwright smoke/full suite with isolated Postgres (parallel with code checks)
 
 Deploys are **not** done in CI. Production and preview deploys are owned by
 Vercel's GitHub integration (§3). CI therefore needs no `VERCEL_*` secrets.
