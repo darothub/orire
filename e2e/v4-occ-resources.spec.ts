@@ -1,0 +1,212 @@
+import { test, expect, signIn } from "./fixtures";
+import { sampleCV } from "../src/lib/cv/sample";
+
+/** API regression on the V4 path, independent of the legacy OCC allowlist.
+ * No provider requests: only authorization, validation and disposable DB operations.
+ */
+test.describe("V4 retained OCC resource security", () => {
+  test.skip(process.env.ORIRE_V4_ENABLED !== "true" || process.env.ORIRE_V4_ROLLOUT_MODE !== "public" || process.env.ORIRE_OCC_ENABLED !== "true", "Run on the isolated public V4 regression server");
+
+  test.beforeEach(async ({ page, db, e2eUser }) => {
+    await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
+    await db.entitlement.create({ data: { userId: e2eUser.id, plan: "career" } });
+    await signIn(page);
+  });
+
+  test("OCC transcript API rejects another Career user's conversation", async ({ page, db, e2eUser }) => {
+
+    const other = await db.user.create({ data: { name: "Isolated other user" } });
+    try {
+      const conversation = await db.occConversation.create({
+        data: { userId: other.id, title: "Private notes", messages: { create: { sequence: 0, sender: "you", text: "Confidential test" } } },
+      });
+        expect((await page.request.get("/api/occ/conversations/" + conversation.id)).status()).toBe(404);
+      expect((await page.request.delete("/api/occ/conversations/" + conversation.id)).status()).toBe(404);
+      const attack = await page.request.post("/api/occ/conversations", { data: {
+        id: conversation.id, title: "Overwrite", primaryAgent: "review",
+        usedAgents: ["review"], turns: [{ role: "you", text: "Overwrite attempted" }],
+      } });
+      expect(attack.status()).toBe(404);
+      const unchanged = await db.occMessage.findFirst({ where: { conversationId: conversation.id } });
+      expect(unchanged?.text).toBe("Confidential test");
+    } finally {
+      await db.user.delete({ where: { id: other.id } });
+    }
+  });
+
+  test("P6B requires independent snapshot consent, enforces conversation ownership and supports independent deletion", async ({ page, db, e2eUser }) => {
+
+    const privateReview = {
+      kind: "review", summary: "Synthetic grounded review.",
+      recommendations: [{ requirement: "Java payments", assessment: "supported",
+        cvEvidence: "Built secure Java services", suggestion: "Use only what is true.",
+        sampleWording: null, question: null }],
+      nextSteps: ["Check the evidence."], disclaimer: "Claims were not independently verified.",
+    };
+    const conversation = await db.occConversation.create({ data: {
+      userId: e2eUser.id, title: "Sensitive coaching history",
+      messages: { create: [
+        { sequence: 0, sender: "you", text: "Review my real experience." },
+        { sequence: 1, sender: "OCC", text: "I reviewed the supplied CV against the role. Here are the findings." },
+      ] },
+    } });
+    const url = "/api/occ/conversations/" + conversation.id + "/snapshots";
+    const nonConsented = await page.request.post(url, { data: { consent: false, snapshots: [{ messageSequence: 1, payload: privateReview }] } });
+    expect(nonConsented.status()).toBe(400);
+    const sneaky = await page.request.post(url, { data: { consent: true, snapshots: [{
+      messageSequence: 1, payload: { ...privateReview, cv: "Complete private CV" },
+    }] } });
+    expect(sneaky.status()).toBe(400);
+    expect(await db.occCoachingSnapshot.count({ where: { conversationId: conversation.id } })).toBe(0);
+    const saved = await page.request.post(url, { data: {
+      consent: true, snapshots: [{ messageSequence: 1, payload: privateReview }],
+    } });
+    expect(saved.status()).toBe(200);
+    expect((await saved.json()).saved).toBe(1);
+    const restored = await page.request.get("/api/occ/conversations/" + conversation.id);
+    expect(restored.status()).toBe(200);
+    const result = await restored.json();
+    expect(result.conversation.coachingSnapshots[0].payload).toEqual(privateReview);
+    expect(JSON.stringify(result)).not.toContain("Complete private CV");
+
+    const other = await db.user.create({ data: { name: "Isolated snapshot owner" } });
+    try {
+      const foreignConversation = await db.occConversation.create({ data: {
+        userId: other.id, title: "Other person's coaching",
+        messages: { create: { sequence: 0, sender: "OCC", text: "I reviewed the supplied CV against the role." } },
+      } });
+      expect((await page.request.post("/api/occ/conversations/" + foreignConversation.id + "/snapshots", {
+        data: { consent: true, snapshots: [{ messageSequence: 0, payload: privateReview }] },
+      })).status()).toBe(404);
+      expect((await page.request.delete("/api/occ/conversations/" + foreignConversation.id + "/snapshots")).status()).toBe(404);
+    } finally { await db.user.delete({ where: { id: other.id } }); }
+    const del = await page.request.delete(url);
+    expect(del.status()).toBe(200);
+    expect(await db.occCoachingSnapshot.count({ where: { conversationId: conversation.id } })).toBe(0);
+    expect(await db.occMessage.count({ where: { conversationId: conversation.id } })).toBe(2);
+  });
+
+  test("another user's document cannot be versioned", async ({ page, db, e2eUser }) => {
+
+    const other = await db.user.create({ data: { name: "Separate owner" } });
+    try {
+      const doc = await db.document.create({ data: {
+        userId: other.id, title: "Other CV", data: JSON.parse(JSON.stringify(sampleCV)),
+      } });
+        const res = await page.request.post("/api/occ/versions", { data: {
+        sourceId: doc.id, expectedUpdatedAt: doc.updatedAt.toISOString(),
+        field: { kind: "summary" }, expectedText: sampleCV.basics.summary,
+        replacement: "Changed summary text without account access.",
+      } });
+      expect(res.status()).toBe(404);
+      expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(0);
+    } finally { await db.user.delete({ where: { id: other.id } }); }
+  });
+
+  test("changed source CV cannot be used to create an outdated revision", async ({ page, db, e2eUser }) => {
+
+    const doc = await db.document.create({
+      data: { userId: e2eUser.id, title: "Snapshot", data: JSON.parse(JSON.stringify(sampleCV)) },
+    });
+    const snapshotTime = doc.updatedAt.toISOString();
+    await db.document.update({ where: { id: doc.id }, data: { title: "Edited after snapshot" } });
+    const res = await page.request.post("/api/occ/versions", { data: {
+      sourceId: doc.id, expectedUpdatedAt: snapshotTime,
+      field: { kind: "summary" }, expectedText: sampleCV.basics.summary,
+      replacement: "Updated and clarified professional summary.",
+    } });
+    expect(res.status()).toBe(409);
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+  });
+
+  test("undo refuses to remove an OCC version after it becomes active", async ({ page, db, e2eUser }) => {
+
+    const source = await db.document.create({
+      data: { userId: e2eUser.id, title: "Original", data: JSON.parse(JSON.stringify(sampleCV)) },
+    });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: source.id } });
+    const create = await page.request.post("/api/occ/versions", { data: {
+      sourceId: source.id, expectedUpdatedAt: source.updatedAt.toISOString(),
+      field: { kind: "summary" }, expectedText: sampleCV.basics.summary,
+      replacement: sampleCV.basics.summary + " Confirmed wording updated by the user.",
+    } });
+    expect(create.status()).toBe(201);
+    const { id, undoId } = await create.json();
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: id } });
+    expect((await page.request.delete(`/api/occ/versions/${undoId}`)).status()).toBe(409);
+    expect(await db.document.findUnique({ where: { id } })).not.toBeNull();
+    expect(await db.document.findUnique({ where: { id: source.id } })).not.toBeNull();
+  });
+
+  test("undo refuses a version that was edited after creation", async ({ page, db, e2eUser }) => {
+
+    const source = await db.document.create({
+      data: { userId: e2eUser.id, title: "Original", data: JSON.parse(JSON.stringify(sampleCV)) },
+    });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: source.id } });
+    const create = await page.request.post("/api/occ/versions", { data: {
+      sourceId: source.id, expectedUpdatedAt: source.updatedAt.toISOString(),
+      field: { kind: "summary" }, expectedText: sampleCV.basics.summary,
+      replacement: sampleCV.basics.summary + " User-approved change.",
+    } });
+    expect(create.status()).toBe(201);
+    const { id, undoId } = await create.json();
+    await db.document.update({ where: { id }, data: { title: "Edited after OCC saved" } });
+    expect((await page.request.delete(`/api/occ/versions/${undoId}`)).status()).toBe(409);
+    expect(await db.document.findUnique({ where: { id } })).not.toBeNull();
+  });
+
+  test("application list and mutations never reach another user's record", async ({ page, db, e2eUser }) => {
+    const other = await db.user.create({ data: { name: "Separate application owner" } });
+    try {
+      const foreign = await db.occApplication.create({ data: { userId: other.id, company: "Private employer", role: "Private role", status: "saved" } });
+      const mine = await page.request.post("/api/occ/applications", { data: { company: "Synthetic employer", role: "Engineer", status: "saved" } });
+      expect(mine.status()).toBe(201);
+      const ownId = (await mine.json()).application.id;
+      const list = await page.request.get("/api/occ/applications");
+      expect(list.status()).toBe(200);
+      expect((await list.json()).applications.map((a: { id: string }) => a.id)).toEqual([ownId]);
+      expect((await page.request.patch("/api/occ/applications/" + foreign.id, { data: { company: "Unauthorized change" } })).status()).toBe(404);
+      expect((await page.request.delete("/api/occ/applications/" + foreign.id)).status()).toBe(404);
+      expect((await db.occApplication.findUnique({ where: { id: foreign.id } }))?.company).toBe("Private employer");
+      expect(await db.occApplication.count({ where: { userId: e2eUser.id } })).toBe(1);
+      expect((await page.request.delete("/api/occ/applications/" + ownId)).status()).toBe(200);
+      expect(await db.occApplication.count({ where: { userId: e2eUser.id } })).toBe(0);
+    } finally { await db.user.delete({ where: { id: other.id } }); }
+  });
+
+  test("a conversation cannot retain a foreign CV reference", async ({ page, db, e2eUser }) => {
+    const other = await db.user.create({ data: { name: "Separate CV owner" } });
+    try {
+      const doc = await db.document.create({ data: { userId: other.id, title: "Private CV", data: JSON.parse(JSON.stringify(sampleCV)) } });
+      const saved = await page.request.post("/api/occ/conversations", { data: {
+        title: "Synthetic conversation", primaryAgent: "review", usedAgents: ["review"],
+        turns: [{ role: "you", text: "Review my experience." }], context: { cvDocumentId: doc.id, jobDescription: null },
+      } });
+      expect(saved.status()).toBe(201);
+      const { id } = await saved.json();
+      const record = await db.occConversation.findFirst({ where: { id, userId: e2eUser.id } });
+      expect(record).not.toBeNull();
+      expect(record?.cvDocumentId).toBeNull();
+      const detail = await page.request.get("/api/occ/conversations/" + id);
+      expect(detail.status()).toBe(200);
+      expect(JSON.stringify(await detail.json())).not.toContain(doc.id);
+    } finally { await db.user.delete({ where: { id: other.id } }); }
+  });
+});
+
+test.describe("V4 anonymous and unverified resource access", () => {
+  test.skip(process.env.ORIRE_V4_ENABLED !== "true" || process.env.ORIRE_V4_ROLLOUT_MODE !== "public" || process.env.ORIRE_OCC_ENABLED !== "true", "Run on the isolated public V4 regression server");
+  test("anonymous and unverified Free callers cannot read or mutate retained resources", async ({ page }) => {
+    for (const signedIn of [false, true]) {
+      if (signedIn) await signIn(page);
+      for (const url of ["/api/occ/applications", "/api/occ/versions", "/api/occ/conversations"]) {
+        expect((await page.request.get(url)).status(), url).toBe(403);
+        expect((await page.request.post(url, { data: {} })).status(), url).toBe(403);
+      }
+      for (const url of ["/api/occ/chat", "/api/occ/interview", "/api/occ/advise", "/api/occ/match"]) {
+        expect((await page.request.post(url, { data: {} })).status(), url).toBe(403);
+      }
+    }
+  });
+});
