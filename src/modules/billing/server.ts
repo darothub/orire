@@ -1,9 +1,14 @@
 import "server-only";
 import type { UsageSummary } from "./contracts";
-import { readCurrentUsage } from "./application/readUsage";
-import { usageReadPorts } from "./infrastructure/usage";
+import { readCurrentUsage, type UsageReadPorts } from "./application/readUsage";
 
-/** Public server facade: callers cannot select an account or alter entitlements. */
-export async function readBillingUsage(): Promise<UsageSummary | null> {
-  return readCurrentUsage(usageReadPorts);
+export type { UsageReadPorts } from "./application/readUsage";
+
+export interface BillingService {
+  readUsage(): Promise<UsageSummary | null>;
+}
+
+/** Host-only factory. No concrete infrastructure dependency or captured actor. */
+export function createBillingService(ports: UsageReadPorts): BillingService {
+  return Object.freeze({ readUsage: () => readCurrentUsage(ports) });
 }

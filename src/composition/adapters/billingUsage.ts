@@ -1,9 +1,9 @@
 import "server-only";
 import { auth } from "@/lib/auth/auth";
 import { getUsageSummary } from "@/lib/entitlement/entitlement";
-import type { UsageReadPorts } from "../application/readUsage";
+import type { UsageReadPorts } from "@/modules/billing/server";
 
-/** Transitional adapter: preserves the existing session and usage policy. */
+/** Host-owned transitional adapter: preserves the existing session and usage policy. */
 export const usageReadPorts: UsageReadPorts = {
   async currentUserId() {
     const session = await auth();
