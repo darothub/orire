@@ -64,7 +64,7 @@ No destructive schema change in retirement. Historical data compatibility, owner
 
 Existing e2e/v4-rollout.spec.ts tests Classic Career compatibility explicitly; replace that expectation only after retiring the legacy policy. e2e/v4-copilot.spec.ts covers V4 navigation, mocked replies, quota message, real saved transcript persistence and interview UI. Its mocked AI calls do not verify live API enforcement. Preserve existing e2e/occ.spec.ts API ownership and versioned-CV assertions in V4-targeted tests before retiring standalone UI specs. Map each occ3 spec's security, privacy, accessibility, interruption, retry, context continuity and grounding assertions to equivalent supported V4 behavior; do not blindly delete all tests or reduce security coverage. CI focused OCC suite and full regression selection require coordinated updates.
 
-Minimum R2.3 retirement acceptance:
+Minimum R2.5 retirement acceptance:
 - Retired standalone pages and launcher unavailable, eligible legacy links handled safely if redirects are used.
 - V4 Copilot works; Home/Studio/Library/Export/Billing and general Classic fallback unaffected.
 - Direct V4 APIs reject anonymous/unverified/non-allowlisted users, including legacy-only Career users; off mode blocks V4-only services.
@@ -77,4 +77,4 @@ Minimum R2.3 retirement acceptance:
 
 F015 product ambiguity resolved by owner direction; technical entitlement verification remains R4/R5. F016 P1 legacy authorization consolidation requirement; F017 P2 dual shell complexity; F018 P2 obsolete launcher; F019 P1 preservation requirement for historical data; F020 P2 regression migration risk. These are retirement risks, not proof of exploitation or data loss. Detailed security findings remain access-controlled.
 
-R2.1 records static mapping. R2.2 defines the independently versioned OCC domain in [ADR 0003](../../adr/0003-occ-domain-boundary-and-versioning.md). Retirement moves to R2.3; subsequent milestones follow the [migration plan](OCC_DOMAIN_MIGRATION.md). No production activation or database mutation in R2.1 or R2.2.
+R2.1 records static mapping. R2.2 defines OCC architecture in ADR 0003. R2.3 expands strategic DDD in [ADR 0004](../../adr/0004-orire-domain-driven-modular-architecture.md). Retirement is R2.5 after foundation R2.4; see [context map](DDD_CONTEXT_MAP.md) for authoritative roadmap and [OCC migration plan](OCC_DOMAIN_MIGRATION.md) for OCC constraints. No production activation or database mutation in these documentation milestones.
