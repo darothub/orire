@@ -23,6 +23,7 @@
 #   SOPS_ENV             which SOPS env bundle to pull (default: mirrors the
 #                        Vercel target; production→prod, preview/development→dev)
 set -euo pipefail
+umask 077
 
 TARGET="${1:-production}"
 case "$TARGET" in
@@ -70,6 +71,16 @@ trap cleanup EXIT
 echo "→ decrypting $PROJECT/$SOPS_ENV from $CENTRAL_CONFIG_DIR …"
 sh "$CENTRAL_CONFIG_DIR/scripts/pull.sh" "$PROJECT" "$SOPS_ENV" >"$TMP_ENV"
 
+# Validate the intended production snapshot before any remote mutation.
+if [[ "$TARGET" == "production" ]]; then
+  attestation="$(node "$REPO_ROOT/scripts/config-attestation.mjs" "$TMP_ENV")"
+  manifest="$(node "$REPO_ROOT/scripts/config-attestation.mjs" "$TMP_ENV" --manifest)"
+  # Invalidate the old marker first; partial syncs must not authorize a new build.
+  if ! printf '%s' "sync-in-progress" | vercel env add ORIRE_CONFIG_ATTESTATION "$TARGET" --force --type config --yes >/dev/null 2>&1; then
+    echo "error: could not invalidate configuration marker." >&2; exit 1
+  fi
+fi
+
 # NEXT_PUBLIC_* are inlined at build time, so they must exist in Vercel BEFORE
 # the build runs — this script handles that by pushing them like any other var.
 pushed=0
@@ -82,7 +93,8 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   key="${line%%=*}"
   value="${line#*=}"
   key="${key// /}"
-  [[ -z "$key" ]] && continue
+  [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+  [[ "$key" == ORIRE_CONFIG_ATTESTATION || "$key" == ORIRE_CONFIG_MANIFEST ]] && continue
   # Strip one layer of surrounding quotes if present.
   value="${value%\"}"; value="${value#\"}"
   value="${value%\'}"; value="${value#\'}"
@@ -115,7 +127,9 @@ done <"$TMP_ENV"
 # Publish attestation LAST: any failed variable write leaves old marker and
 # causes the deployment preflight to fail closed.
 if [[ "$TARGET" == "production" ]]; then
-  attestation="$(node "$REPO_ROOT/scripts/config-attestation.mjs" "$TMP_ENV")"
+  if ! printf '%s' "$manifest" | vercel env add ORIRE_CONFIG_MANIFEST "$TARGET" --force --type config --yes >/dev/null 2>&1; then
+    echo "error: failed to record configuration manifest." >&2; exit 1
+  fi
   if ! printf '%s' "$attestation" | vercel env add ORIRE_CONFIG_ATTESTATION "$TARGET" --force --type config --yes >/dev/null 2>&1; then
     echo "error: failed to record sync attestation; deployment is blocked." >&2
     exit 1
