@@ -45,3 +45,37 @@ test("dotenv parsing handles equals in values and safely rejects invalid names",
  assert.equal(parsed.get("AUTH_SECRET"),"abc=xyz");
  assert.equal(parsed.has("INVALID-NAME"),false);
 });
+
+import { manifest, snapshotErrors, rolloutErrors, MANIFEST_KEY } from "./release-config.mjs";
+
+function snapshot(extra = {}) {
+  const values = new Map(Object.entries({
+    AUTH_SECRET: "synthetic-test-secret-long-enough",
+    DATABASE_URL: "postgresql://synthetic:synthetic@localhost/test",
+    DIRECT_URL: "postgresql://synthetic:synthetic@localhost/test",
+    ORIRE_V4_ENABLED: "true",
+    ORIRE_V4_ROLLOUT_MODE: "beta",
+    ORIRE_V4_BETA_EMAILS: "test@example.invalid",
+    ...extra,
+  }));
+  return { ...Object.fromEntries(values), [MANIFEST_KEY]: manifest(values), [ATTESTATION_KEY]: attest(values) };
+}
+
+test("production snapshot verifies only with matching manifest and values", () => {
+  const env = snapshot();
+  assert.deepEqual(snapshotErrors(env), []);
+  assert.ok(snapshotErrors({ ...env, DATABASE_URL: "changed" }).length);
+  assert.ok(snapshotErrors({ ...env, [ATTESTATION_KEY]: "sync-in-progress" }).length);
+  assert.ok(snapshotErrors({ ...env, [MANIFEST_KEY]: undefined }).length);
+  assert.ok(snapshotErrors({ ...env, ORIRE_OCC_ENABLED: "true" }).length);
+  assert.ok(snapshotErrors({ ...env, DIRECT_URL: undefined }).length);
+});
+
+test("rollout configuration fails closed without printing values", () => {
+  assert.ok(rolloutErrors({ ORIRE_V4_ENABLED: "true" }).length);
+  assert.ok(rolloutErrors({ ORIRE_V4_ENABLED: "true", ORIRE_V4_ROLLOUT_MODE: "beta", ORIRE_V4_BETA_EMAILS: " , " }).length);
+  assert.ok(rolloutErrors({ ORIRE_V4_ROLLOUT_MODE: "invalid" }).length);
+  assert.ok(rolloutErrors({ ORIRE_E2E_BYPASS: "1" }).length);
+  assert.deepEqual(rolloutErrors({ ORIRE_V4_ENABLED: "false", ORIRE_V4_ROLLOUT_MODE: "off" }), []);
+  assert.deepEqual(rolloutErrors({ ORIRE_V4_ENABLED: "true", ORIRE_V4_ROLLOUT_MODE: "public" }), []);
+});
