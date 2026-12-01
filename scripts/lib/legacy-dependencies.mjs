@@ -4,8 +4,8 @@ import path from "node:path";
 const slash = p => p.split(path.sep).join("/");
 const testFile = p => /\.(test|spec)\.[cm]?[jt]sx?$/.test(p);
 export function owner(p) {
-  const module = /^src\/modules\/([^/]+)\//.exec(p);
-  if (module) return module[1];
+  const moduleMatch = /^src\/modules\/([^/]+)\//.exec(p);
+  if (moduleMatch) return moduleMatch[1];
   if (/^src\/composition\//.test(p)) return "composition";
   if (/^src\/shared\//.test(p)) return "shared";
   if (/^src\/lib\/(auth)\//.test(p) || /^src\/app\/api\/auth\//.test(p)) return "identity";
