@@ -13,8 +13,7 @@ test.describe("V4 retained OCC resource security", () => {
     await signIn(page);
   });
 
-  test("OCC transcript API rejects another Career user's conversation", async ({ page, db, e2eUser }) => {
-
+  test("OCC transcript API rejects another Career user's conversation", async ({ page, db }) => {
     const other = await db.user.create({ data: { name: "Isolated other user" } });
     try {
       const conversation = await db.occConversation.create({
@@ -109,7 +108,7 @@ test.describe("V4 retained OCC resource security", () => {
       data: { userId: e2eUser.id, title: "Snapshot", data: JSON.parse(JSON.stringify(sampleCV)) },
     });
     const snapshotTime = doc.updatedAt.toISOString();
-    await db.document.update({ where: { id: doc.id }, data: { title: "Edited after snapshot" } });
+    await db.document.update({ where: { id: doc.id }, data: { title: "Edited after snapshot", updatedAt: new Date(doc.updatedAt.getTime() + 1000) } });
     const res = await page.request.post("/api/occ/versions", { data: {
       sourceId: doc.id, expectedUpdatedAt: snapshotTime,
       field: { kind: "summary" }, expectedText: sampleCV.basics.summary,
