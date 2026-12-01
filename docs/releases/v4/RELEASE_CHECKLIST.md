@@ -5,7 +5,7 @@ This is a release-readiness record, not approval to activate V4. Existing rollou
 
 ## Phase tracker
 
-- [ ] R1 Release preparation and scope freeze
+- [x] R1 Release preparation and scope freeze (engineering; transferred operational gates remain mandatory)
 - [ ] R2 Architecture and code quality
 - [ ] R3 Database migration, backup and recovery
 - [ ] R4 Security, privacy and data protection
@@ -74,7 +74,7 @@ NO-GO for expanding access or formal public launch until gates are met. Existing
 - [x] R1.2 initial repository inspection (deeper audit in R2–R4)
 - [x] R1.3 release containment engineering
 - [x] R1.4 deployment hardening engineering
-- [ ] R1.5 release scope freeze: proposed [scope](RELEASE_SCOPE.md) recorded; owner approval and PR merge pending.
+- [x] R1.5 release scope freeze: PR #372 merged; owner clarified V4-only direction and standalone OCC retirement. See [scope](RELEASE_SCOPE.md).
 
 ## Transferred mandatory operational gates (owner agreed)
 
@@ -84,3 +84,16 @@ NO-GO for expanding access or formal public launch until gates are met. Existing
 - [ ] R8: Configure and verify required hosting deployment approval checks; enforce before public rollout.
 
 These are deferred to named phases, not waived. Production configuration snapshot verification does not prove the actual beta cohort or public eligibility. Public rollout remains NO-GO until all mandatory gates pass.
+
+## R2 architecture and code quality
+
+- [x] R2.1 static V4 dependency inventory and retirement boundaries recorded in [architecture inventory](ARCHITECTURE_INVENTORY.md); PR acceptance pending.
+- [ ] R2.2 standalone OCC retirement and regression transition.
+- [ ] R2.3 API and service consistency.
+- [ ] R2.4 authentication and authorization consolidation.
+- [ ] R2.5 AI orchestration and reliability.
+- [ ] R2.6 state management and consistency.
+- [ ] R2.7 error handling and fault tolerance.
+- [ ] R2.8 maintainability and duplication.
+- [ ] R2.9 dependency health.
+- [ ] R2.10 final architecture validation.
