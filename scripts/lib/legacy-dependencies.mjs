@@ -60,7 +60,7 @@ export function inventory(root) {
   const adapters=all.filter(e=>e.from.startsWith("src/composition/")&&e.to.startsWith("src/lib/"));
   const counts={};
   for(const f of files){const o=owner(rel(f));counts[o]=(counts[o]??0)+1;}
-  return {files:files.length,counts,edges:all,debt,adapters,unresolved:[...unresolved].sort(),dynamic:[...dynamic].sort()};
+  return {files:files.length,counts,unclassified:files.map(rel).filter(p=>owner(p)==="unclassified"),cycles:cycleEdges(all),edges:all,debt,adapters,unresolved:[...unresolved].sort(),dynamic:[...dynamic].sort()};
 }
 export function compareLegacy(current,baseline,exceptions){
   const errors=[];
@@ -79,5 +79,50 @@ export function compareLegacy(current,baseline,exceptions){
     else used.add(k);
   }
   for(const k of allowed.keys())if(!used.has(k))errors.push("Stale exception: "+k);
+  return errors.sort();
+}
+
+/** Strongly connected components: every internal edge of a cyclic component
+ * participates in a cycle, including self-loops. Type-only edges are included. */
+export function cycleEdges(edges) {
+  const graph=new Map();
+  for(const {from,to} of edges){
+    if(!graph.has(from))graph.set(from,[]);
+    if(!graph.has(to))graph.set(to,[]);
+    graph.get(from).push(to);
+  }
+  const index=new Map(),low=new Map(),stack=[],active=new Set(),components=new Map();
+  let next=0,component=0;
+  function visit(node){
+    index.set(node,next);low.set(node,next++);stack.push(node);active.add(node);
+    for(const to of graph.get(node)){
+      if(!index.has(to)){visit(to);low.set(node,Math.min(low.get(node),low.get(to)));}
+      else if(active.has(to))low.set(node,Math.min(low.get(node),index.get(to)));
+    }
+    if(low.get(node)===index.get(node)){
+      let member;
+      do{member=stack.pop();active.delete(member);components.set(member,component);}while(member!==node);
+      component++;
+    }
+  }
+  for(const node of graph.keys())if(!index.has(node))visit(node);
+  return edges.filter(e=>components.get(e.from)===components.get(e.to)).map(e=>e.from+" -> "+e.to).sort();
+}
+
+/** Compare against the immediate trusted predecessor as well as the original
+ * ceiling. This prevents removed edges from being restored in later PRs. */
+export function compareRegression(current,previous){
+  const errors=[];
+  const key=e=>e.from+" -> "+e.to;
+  for(const [label,now,before] of [
+    ["cross-domain dependency",current.debt.map(key),previous.debt.map(key)],
+    ["cyclic dependency",current.cycles,previous.cycles],
+    ["unresolved internal reference",current.unresolved,previous.unresolved],
+    ["nonliteral dynamic dependency",current.dynamic,previous.dynamic],
+    ["unclassified source file",current.unclassified,previous.unclassified]
+  ]){
+    const allowed=new Set(before);
+    for(const entry of now)if(!allowed.has(entry))errors.push("New "+label+": "+entry);
+  }
   return errors.sort();
 }

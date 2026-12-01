@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { owner, inventory, compareLegacy } from "./legacy-dependencies.mjs";
+import { owner, inventory, compareLegacy, cycleEdges, compareRegression } from "./legacy-dependencies.mjs";
 
 const edge={from:"src/lib/occ/chat.ts",to:"src/lib/plan/plan.ts"};
 const adapter={from:"src/composition/adapters/billingUsage.ts",to:"src/lib/auth/auth.ts"};
@@ -41,4 +41,16 @@ test("inventory resolves aliases, relative reexports and literal dynamic imports
     assert.equal(result.debt.length,2);
     assert.equal(result.files,3);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test("enumerates all cyclic edges including self loops but not outgoing edges",()=>{
+ const edges=[{from:"a",to:"b"},{from:"b",to:"a"},{from:"b",to:"c"},{from:"c",to:"c"}];
+ assert.deepEqual(cycleEdges(edges),["a -> b","b -> a","c -> c"]);
+});
+test("rejects restored debt and new hidden dependencies against predecessor",()=>{
+ const before={debt:[],cycles:[],unresolved:[],dynamic:[],unclassified:[]};
+ const now={debt:[edge],cycles:["a -> b"],unresolved:["x -> y"],dynamic:["z"],unclassified:["q"]};
+ assert.equal(compareRegression(now,before).length,5);
+ assert.deepEqual(compareRegression(before,now),[]);
+ assert.deepEqual(compareRegression(now,now),[]);
 });
