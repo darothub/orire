@@ -87,13 +87,18 @@ These are deferred to named phases, not waived. Production configuration snapsho
 
 ## R2 architecture and code quality
 
-- [x] R2.1 static V4 dependency inventory and retirement boundaries recorded in [architecture inventory](ARCHITECTURE_INVENTORY.md); PR acceptance pending.
-- [ ] R2.2 OCC domain architecture and versioning: [ADR 0003](../../adr/0003-occ-domain-boundary-and-versioning.md) and [migration plan](OCC_DOMAIN_MIGRATION.md) drafted; PR acceptance pending.
-- [ ] R2.3 Standalone OCC retirement and regression transition.
-- [ ] R2.4 Versioned API and service contracts.
-- [ ] R2.5 Authentication and entitlement integration.
-- [ ] R2.6 AI orchestration and agent reliability.
-- [ ] R2.7 State management and data consistency.
-- [ ] R2.8 Error handling and fault tolerance.
-- [ ] R2.9 Maintainability and technical debt.
-- [ ] R2.10 Dependency health and final architecture validation.
+- [x] R2.1 static dependency inventory — PR #373 merged to main.
+- [ ] R2.2 OCC domain architecture and versioning — PR #374 merged to inventory branch; ADR 0003 main integration pending.
+- [ ] R2.3 strategic DDD and context mapping — [ADR 0004](../../adr/0004-orire-domain-driven-modular-architecture.md), [context map](DDD_CONTEXT_MAP.md) recorded; PR acceptance pending.
+- [ ] R2.4 Modular monolith foundation and dependency enforcement.
+- [ ] R2.5 Standalone OCC retirement.
+- [ ] R2.6 Identity and access.
+- [ ] R2.7 Billing and entitlements.
+- [ ] R2.8 CV document management.
+- [ ] R2.9 OCC engine and versioned contracts.
+- [ ] R2.10 Application tracking.
+- [ ] R2.11 Templates and publishing.
+- [ ] R2.12 Privacy and account lifecycle.
+- [ ] R2.13 Cross-context orchestration and events.
+- [ ] R2.14 Reliability, consistency and error handling.
+- [ ] R2.15 Technical debt and architecture regression audit.
