@@ -33,7 +33,9 @@
     "deploy:prod": "bash scripts/deploy-production.sh",
     "deploy:prod:safe": "bash scripts/deploy-production.sh",
     "architecture:check": "node scripts/check-architecture.mjs",
-    "architecture:test": "node --test scripts/lib/architecture.test.mjs"
+    "architecture:test": "node --test scripts/lib/architecture.test.mjs scripts/lib/legacy-dependencies.test.mjs",
+    "architecture:inventory": "node scripts/legacy-dependencies.mjs --report",
+    "architecture:legacy": "node scripts/legacy-dependencies.mjs"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.3",
