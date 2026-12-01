@@ -76,4 +76,8 @@ Keep independent PRs targeting protected main; do not introduce a divergent long
 
 ## Approval
 
-Owner direction confirmed after PR #372: focus exclusively on V4 and retire standalone OCC. Conditional integrated AI activation and evaluation gates remain mandatory. See [architecture inventory](ARCHITECTURE_INVENTORY.md). Engineering work may continue against this proposed scope; public activation remains NO-GO.
+Owner direction confirmed after PR #372: focus exclusively on V4 and retire standalone OCC. Conditional integrated AI activation and evaluation gates remain mandatory. See [architecture inventory](ARCHITECTURE_INVENTORY.md). OCC remains an independently versioned internal career intelligence domain in the existing deployment, per [ADR 0003](../../adr/0003-occ-domain-boundary-and-versioning.md); only the standalone user experience and obsolete access policy are retired. No new public API or separate deployment is in launch scope. Engineering work may continue against this proposed scope; public activation remains NO-GO.
+
+## Platform architecture
+
+Owner-approved direction: strategic DDD and a modular monolith before formal public launch. See [ADR 0004](../../adr/0004-orire-domain-driven-modular-architecture.md) and [context map](DDD_CONTEXT_MAP.md). This is a structural migration, not expansion of public features or commercial entitlements.
