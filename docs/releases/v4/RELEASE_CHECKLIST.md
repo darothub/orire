@@ -88,12 +88,12 @@ These are deferred to named phases, not waived. Production configuration snapsho
 ## R2 architecture and code quality
 
 - [x] R2.1 static V4 dependency inventory and retirement boundaries recorded in [architecture inventory](ARCHITECTURE_INVENTORY.md); PR acceptance pending.
-- [ ] R2.2 standalone OCC retirement and regression transition.
-- [ ] R2.3 API and service consistency.
-- [ ] R2.4 authentication and authorization consolidation.
-- [ ] R2.5 AI orchestration and reliability.
-- [ ] R2.6 state management and consistency.
-- [ ] R2.7 error handling and fault tolerance.
-- [ ] R2.8 maintainability and duplication.
-- [ ] R2.9 dependency health.
-- [ ] R2.10 final architecture validation.
+- [ ] R2.2 OCC domain architecture and versioning: [ADR 0003](../../adr/0003-occ-domain-boundary-and-versioning.md) and [migration plan](OCC_DOMAIN_MIGRATION.md) drafted; PR acceptance pending.
+- [ ] R2.3 Standalone OCC retirement and regression transition.
+- [ ] R2.4 Versioned API and service contracts.
+- [ ] R2.5 Authentication and entitlement integration.
+- [ ] R2.6 AI orchestration and agent reliability.
+- [ ] R2.7 State management and data consistency.
+- [ ] R2.8 Error handling and fault tolerance.
+- [ ] R2.9 Maintainability and technical debt.
+- [ ] R2.10 Dependency health and final architecture validation.
