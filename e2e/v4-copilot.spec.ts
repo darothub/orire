@@ -1,15 +1,14 @@
 import { test, expect, signIn } from "./fixtures";
 
 /**
- * v4 Copilot and Interview. DRAFT: written from the component code without a
- * running server, so a selector or timing may need one adjustment on first run.
- * Needs the same setup as the other OCC specs (ORIRE_OCC_ENABLED=true; the e2e
- * user is allowed in by occIsolatedE2eFixtureAllowed).
+ * V4 Copilot and Interview browser regression against the isolated CI server.
+ * Requires explicit public rollout mode and the independent OCC flag in CI.
  */
 test.describe("v4 Copilot", () => {
-  test.skip(process.env.ORIRE_OCC_ENABLED !== "true", "Run with ORIRE_OCC_ENABLED=true");
+  test.skip(process.env.ORIRE_OCC_ENABLED !== "true" || process.env.ORIRE_V4_ROLLOUT_MODE !== "public", "Run with ORIRE_OCC_ENABLED=true");
 
   test.beforeEach(async ({ page, db, e2eUser }) => {
+    await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
     await db.entitlement.create({ data: { userId: e2eUser.id, plan: "career" } });
     await signIn(page);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -71,16 +70,17 @@ test.describe("v4 Copilot", () => {
     expect(saved[0].messages.map((m) => m.text)).toContain("Here is a short answer.");
 
     await page.reload();
-    await page.getByRole("button", { name: /What should I focus on this week\?/ }).click();
+    await page.getByRole("button", { name: /^What should I focus on this week\?/ }).click();
     await expect(page.getByText("Here is a short answer.")).toBeVisible();
   });
 });
 
 test.describe("v4 Interview page", () => {
-  test.skip(process.env.ORIRE_OCC_ENABLED !== "true", "Run with ORIRE_OCC_ENABLED=true");
+  test.skip(process.env.ORIRE_OCC_ENABLED !== "true" || process.env.ORIRE_V4_ROLLOUT_MODE !== "public", "Run with ORIRE_OCC_ENABLED=true");
   const jd = "We are hiring a secondary teacher. Responsibilities include curriculum development, lesson planning, and helping students with mathematics.";
 
   test("five-step practice: question, answer, feedback", async ({ page, db, e2eUser }) => {
+    await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
     await db.entitlement.create({ data: { userId: e2eUser.id, plan: "career" } });
     await signIn(page);
     await page.route("**/api/occ/interview", async (route) => {
@@ -93,6 +93,9 @@ test.describe("v4 Interview page", () => {
       }
     });
     await page.goto("/app/studio/interview");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(consent).not.toBeVisible();
     await page.getByPlaceholder("Paste the full job posting here.").fill(jd);
     await page.getByRole("button", { name: "Start the interview" }).click();
     await expect(page.getByRole("heading", { name: "Tell me about teaching a hard topic." })).toBeVisible();

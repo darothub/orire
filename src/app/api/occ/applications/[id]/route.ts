@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
-import { requireV4User } from "@/lib/v4/access";
+import { requireSharedOccUser } from "@/lib/v4/access";
 import { validateApplicationStatus } from "@/lib/occ/applicationSave";
 
 export const runtime = "nodejs";
@@ -11,7 +11,7 @@ const send = (body: unknown, status = 200) =>
 type Params = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: Params) {
-  const access = await requireV4User();
+  const access = await requireSharedOccUser();
   if (!access) return send({ error: "Not available" }, 403);
   const { id } = await params;
   if (id.length > 100) return send({ error: "Not found" }, 404);
@@ -41,7 +41,7 @@ export async function PATCH(request: Request, { params }: Params) {
 }
 
 export async function DELETE(_request: Request, { params }: Params) {
-  const access = await requireV4User();
+  const access = await requireSharedOccUser();
   if (!access) return send({ error: "Not available" }, 403);
   const { id } = await params;
   if (id.length > 100) return send({ error: "Not found" }, 404);

@@ -1,35 +1,29 @@
-# v4 release switches
+# V4 release switches
 
-v4 is hidden by default. Server-side environment only; never `NEXT_PUBLIC_`.
+Server-side only. The master switch must be exactly `true`. The rollout mode is `off`, `beta` or `public`; invalid modes are disabled. Missing mode defaults to beta for compatibility with existing allowlisted deployments. A missing or blank beta list grants no V4 access. Public mode requires explicit configuration.
 
 | Variable | Effect |
 |---|---|
-| `ORIRE_V4_ENABLED=true` | Turns v4 on for any account with a verified email. Anything else keeps v4 off. |
-| `ORIRE_V4_BETA_EMAILS` | Optional, comma-separated exact emails. When set, only these accounts get v4. Unset or empty means everyone (the full rollout). |
-| `ORIRE_OCC_ENABLED=true` | Also required for the AI Copilot parts (chat, review, match, interview, saved chats). This remains the owner decision described in `occ-m8-release-readiness.md` (issue #241). |
+| ORIRE_V4_ENABLED | Master switch for the /app workspace and /enter |
+| ORIRE_V4_ROLLOUT_MODE | Explicit rollout policy |
+| ORIRE_V4_BETA_EMAILS | Exact normalized beta identities |
+| ORIRE_OCC_ENABLED | Independent AI capability switch |
+| ORIRE_OCC_BETA_EMAILS | Existing Classic OCC cohort |
 
-Accounts that already pass the OCC beta (`ORIRE_OCC_BETA_EMAILS`, Career) keep their access whatever the v4 switch says.
+V4 requires a verified canonical database identity matching the authenticated session. Classic OCC remains separately authorized. Shared OCC endpoints continue to serve eligible Classic accounts, including chat, applications, versions, interview, advice, match and conversations. The historical /occ/v4 preview remains a Classic OCC route, not the /app release.
 
-## Who can call what
-- v4 pages, `/api/occ/versions`, `/api/occ/applications`: any v4 account (`requireV4User`).
-- `/api/occ/chat`: any v4 account, plus `ORIRE_OCC_ENABLED`. Reply allowance by plan (`PLAN_METERS.chat`).
-- `/api/occ/advise`, `/api/occ/match`, `/api/occ/conversations`: Career v4 accounts, plus `ORIRE_OCC_ENABLED` (`requireV4Career`). The OCC beta email list no longer applies to these for v4.
-- `/api/occ/interview`: any v4 account, plus `ORIRE_OCC_ENABLED`. Each interview question spends one of the plan's interview questions (`PLAN_METERS.interview`: Free none, Pro 15 a month = 3 five-question sessions, Career unlimited); reviewing an answer is included but needs a plan that has interviews. The daily OCC budget still applies on top.
+## Rollout and rollback
 
-## Rollout
-1. `ORIRE_V4_ENABLED=true` and `ORIRE_V4_BETA_EMAILS=<your email>`: only you.
-2. Check every page as Career, Pro and Free test accounts.
-3. Remove `ORIRE_V4_BETA_EMAILS`: everyone with a verified email.
+Before merge or deployment, verify the effective production master flag and intended cohort in Central Config and Vercel. Existing enabled deployments without a mode remain beta-only; existing implicit public access must be explicitly approved and configured before migration. Do not expand access during release preparation.
 
-## Rollback
-Set `ORIRE_V4_ENABLED` to anything but `true`. v4 reads and writes the same data as the current app.
+For beta set master true, mode beta and the intended nonempty allowlist. For public launch use mode public only after release approval. For emergency containment set master false or mode off and redeploy with the updated environment; verify /enter and /app deny access. Shared Classic services are intentionally not disabled by this switch. Disable the independent OCC flag if AI containment is required, subject to owner approval.
 
 ## Home-page redirect (and the hidden classic escape hatch)
 
 - `src/proxy.ts` runs before `/` renders. A browser with an Auth.js session cookie goes to `/enter`; anonymous visitors still get the static landing page.
 - `/enter` runs the real gate (`requireV4User`: verified email, beta list, flags) and redirects to `/app`, or to `/app/plan` with the query after a Stripe return. If the account can't use v4 it goes back to `/` and sets `orire_v4_skip` for 10 minutes so there is no loop.
 - There is no Classic link in the UI. `/?classic=1` still works for support and rollback: the proxy sets `orire_classic` for a year and the old app shows. Opening any v4 page clears it.
-- Rollback needs no deploy of code: set `ORIRE_V4_ENABLED` to anything but `true` and the proxy stops redirecting.
+- Rollback requires a deployment with updated environment configuration: set `ORIRE_V4_ENABLED` to anything but `true` and the proxy stops redirecting.
 - The landing-page buttons are unchanged: they open sign-in, and the redirect takes over once the person is signed in.
 
 ## Plan and billing
