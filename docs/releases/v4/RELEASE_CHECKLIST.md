@@ -30,7 +30,7 @@ This is a release-readiness record, not approval to activate V4. Existing rollou
 - [ ] Verify effective production flag values and environment isolation; configuration presence alone is insufficient.
 - [ ] Establish a tested rollback baseline (hosting rollback candidates alone are insufficient).
 - [ ] Decide release branch strategy with production deployment controls.
-- [x] Checklist recorded on independent documentation branch; review/merge pending.
+- [x] Checklist recorded and merged via PR #369.
 - [ ] Owner approves final feature scope.
 
 ## Release gates
@@ -53,6 +53,20 @@ NO-GO for expanding access or formal public launch until gates are met. Existing
 - [x] Map V4 pages and shared OCC route authorization.
 - [x] Implement explicit rollout modes and canonical identity checks on independent branch.
 - [x] Add unit and dedicated browser regression coverage and CI wiring.
-- [ ] Verify PR CI and full regression evidence.
-- [ ] Verify production configuration compatibility before merge/deploy.
+- [x] Verify PR CI and full regression evidence: PR #370 merged; [successful PR CI](https://github.com/darothub/orire/actions/runs/46601229026).
+- [ ] Verify effective production configuration compatibility (still outstanding after PR #370 merge).
 - [ ] Complete authorized non-production kill-switch drill.
+
+## R1.4 deployment hardening
+
+- [x] Inspect deployment and managed configuration scripts.
+- [x] Implement production build snapshot validation before migrations.
+- [x] Add manifest and invalidate marker during production sync.
+- [x] Detect stale release keys and validate explicit rollout settings.
+- [x] Align CI Node major with hosting runtime (24).
+- [x] Add synthetic configuration regression tests.
+- [ ] Verify PR CI and deployment gate in isolated environment.
+- [ ] Owner verifies current production rollout and bootstraps manifest before merge.
+- [ ] Configure and verify required hosting deployment checks.
+- [ ] Verify preview runtime database isolation and migration recovery.
+- [ ] Resolve stale release keys with owner approval; verify canonical config privately.
