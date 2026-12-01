@@ -17,7 +17,8 @@ describe("billing usage query", () => {
   it("uses only the authenticated actor and preserves the snapshot", async () => {
     const usageFor = vi.fn(async () => summary);
     expect(await readCurrentUsage({ currentUserId: async () => "actor", usageFor })).toEqual(summary);
-    expect(usageFor).toHaveBeenCalledExactlyOnceWith("actor");
+    expect(usageFor).toHaveBeenCalledTimes(1);
+    expect(usageFor).toHaveBeenCalledWith("actor");
   });
   it("keeps the display mirror null when usage storage fails", async () => {
     expect(await readCurrentUsage({
