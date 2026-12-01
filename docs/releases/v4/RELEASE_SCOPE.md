@@ -16,9 +16,9 @@ Baseline: 681999f0a7a394d15d46ef74202e48dadbc138ca (2026-12-01). This document f
 | Plan and billing | Pricing, subscribe/change/cancel/resume, payment updates, verified webhook and usage | Required; R4/R5 |
 | Public pages | Landing, pricing, guides, templates, support, privacy and terms | Required; R4/R5 |
 | Copilot and interview | Existing functionality only; independent OCC flag and evidence gates | Conditional, not approved for public activation |
-| Classic OCC preview routes | Existing restricted compatibility; no expansion | Preserve, regression-test |
+| Standalone OCC and preview routes | Retire in R2; preserve integrated V4 dependencies and historical data | Not part of supported launch scope |
 
-No new agent, autonomous application/email, live job discovery, new profession benchmark expansion, redesigned workspace, or unverified commercial claim is included. Existing preview routes are not public launch promises. If OCC remains disabled, UI must not advertise unavailable functionality as usable, and the owner must approve the reduced offering; verify shared services and navigation still behave correctly.
+No new agent, autonomous application/email, live job discovery, new profession benchmark expansion, redesigned workspace, or unverified commercial claim is included. Existing preview routes are not public launch promises. If OCC remains disabled, UI must not advertise unavailable functionality as usable, and the owner must approve the reduced offering; verify V4 services and general Classic fallback still behave correctly. Standalone OCC is to be retired, not expanded.
 
 ## Entitlement baseline
 
@@ -37,14 +37,14 @@ Source: src/lib/plan/plan.ts; actual Stripe price IDs, currencies, intervals, ch
 | Templates | All | All | All |
 | Cover letter, contextual bullet review, detailed grade | No | Yes | Yes |
 
-No plan cap does not mean unlimited throughput; rate limits and applicable budgets remain. OCC flag is independent of V4. Shared Career advice/match/conversation services require Career entitlement plus OCC flag; general chat and interviews are metered by plan. Historical Career-only Classic OCC authorization is retained. Do not silently change commercial policy: owner approval and cross-plan enforcement verification required.
+No plan cap does not mean unlimited throughput; rate limits and applicable budgets remain. OCC flag is independent of V4. Shared Career advice/match/conversation services require Career entitlement plus OCC flag; general chat and interviews are metered by plan. Historical Career-only standalone OCC policy is superseded by the owner's V4-only direction. Integrated V4 retains its current plan policy; verify cross-plan enforcement.
 
 ## Open issue disposition (all 12 open issues at baseline)
 
 | Issue | Disposition | Verification owner phase |
 |---|---|---|
 | #196 | Mandatory: disclose estimates, prohibit unsupported hiring statistics | R5/R12 |
-| #236 | Reconcile historical Career-only policy with V4 metered access; preserve Classic | R4/R5 |
+| #236 | Superseded standalone product requirement; retire standalone OCC in R2, verify V4 entitlements in R4/R5 | R2/R4/R5 |
 | #241 | Mandatory independent evaluation before OCC public activation or claims | R9 |
 | #291 | Frozen eight-case pilot, 16 real assessments; no expansion until findings | R9 |
 | #248 | Legacy umbrella; map to actual V4/Classic acceptance criteria; no automatic closure | R5 |
@@ -76,4 +76,4 @@ Keep independent PRs targeting protected main; do not introduce a divergent long
 
 ## Approval
 
-Owner review pending: confirm conditional OCC launch policy, commercial plan baseline and deferred backlog. Engineering work may continue against this proposed scope; public activation remains NO-GO.
+Owner direction confirmed after PR #372: focus exclusively on V4 and retire standalone OCC. Conditional integrated AI activation and evaluation gates remain mandatory. See [architecture inventory](ARCHITECTURE_INVENTORY.md). Engineering work may continue against this proposed scope; public activation remains NO-GO.
