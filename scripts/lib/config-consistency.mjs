@@ -21,7 +21,7 @@ export function parseEnv(text){
 export function deployedValues(text,target="production"){
   const out=new Map();
   for(const [key,value] of parseEnv(text)){
-    if(key===ATTESTATION_KEY||!value)continue;
+    if(key===ATTESTATION_KEY||key==="ORIRE_CONFIG_MANIFEST"||!value)continue;
     if(target==="production"&&key.startsWith("MAIL_SMTP_"))continue;
     out.set(key,value);
   }
