@@ -50,7 +50,7 @@ export function checkArchitecture(root, configFile = "tsconfig.json") {
       if (to.startsWith("src/")) { if (!edges.has(from)) edges.set(from,new Set()); edges.get(from).add(to); }
       if (a && !contexts.includes(a.context)) add(from,"unknown context "+a.context);
       if (a && ["domain","contracts","application","agents"].includes(a.layer)) {
-        if (!b && !to.startsWith("src/shared/")) add(from,"inner layer imports outside domain/shared: "+spec);
+        if (!b && !to.startsWith("src/shared/") && !(spec === "vitest" && /\.test\.tsx?$/.test(from))) add(from,"inner layer imports outside domain/shared: "+spec);
         if (b && b.context === a.context && !["domain","contracts",...(a.layer==="application"||a.layer==="agents"?["application","agents"]:[])].includes(b.layer)) add(from,"inner layer imports outer layer: "+spec);
         if (b && b.context === a.context && a.layer==="contracts" && b.layer!=="contracts") add(from,"contract imports implementation: "+spec);
       }
