@@ -2,8 +2,7 @@
 
 import { create } from "zustand";
 import { readUsage } from "@/app/actions/usage";
-import type { UsageSummary } from "@/lib/entitlement/entitlement";
-import type { Metric } from "@/lib/plan/plan";
+import type { UsageSummary, Metric } from "@/modules/billing/contracts";
 
 /**
  * Ambient mirror of the signed-in user's per-metric usage (server-authoritative
