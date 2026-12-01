@@ -93,8 +93,8 @@ These are deferred to named phases, not waived. Production configuration snapsho
 - [x] R2.2 OCC domain architecture and versioning — ADR 0003 integrated via PR #375.
 - [x] R2.3 strategic DDD and context mapping — ADR 0004 and context map merged via PR #375.
 - [ ] R2.4 Modular monolith foundation: TypeScript-aware dependency checker, fixture tests, CI and module conventions implemented; PR/CI acceptance pending. PR #376 merged; pre-merge CI passed (46701878107). Runtime domain migration and legacy boundary inventory remain subsequent work.
-  - [ ] R2.4.1 Billing usage public contract and server-only facade; implementation PR and acceptance pending.
-  - [ ] R2.4.2 Host composition and dependency injection: Billing factory, host-owned adapter and transport wiring implemented; CI and PR acceptance pending. PR #377 prerequisite remains mandatory.
+  - [x] R2.4.1 Billing usage public contract and server-only facade; PR #377 merged into main, CI run 46715519821 passed.
+  - [ ] R2.4.2 Host composition and dependency injection: PR #378 passed CI run 46715828145 and merged into predecessor branch. Main integration PR pending; verify CI against main before accepting. No runtime changes beyond the approved composition slice.
   - [ ] R2.4.3 Legacy dependency inventory and controlled exceptions.
   - [ ] R2.4.4 Checker hardening and final regression.
 - [ ] R2.5 Standalone OCC retirement.
