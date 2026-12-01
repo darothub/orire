@@ -45,6 +45,18 @@ jobs:
       - run: npm run lint
       - run: npm run architecture:test
       - run: npm run architecture:check
+      - name: Checkout fixed legacy architecture baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 56cb867b7f1349d799f551040c50e672905e6c0d
+          path: .architecture-baseline
+          persist-credentials: false
+      - name: Prevent growth of legacy cross-domain dependencies
+        env:
+          ORIRE_ARCH_BASELINE: ${{ github.workspace }}/.architecture-baseline
+        run: |
+          trap 'rm -rf .architecture-baseline' EXIT
+          npm run architecture:legacy
       # Generate Next's route/layout/page type defs (.next/types/**) that
       # tsconfig includes — without them a fresh checkout fails on the
       # generated globals (e.g. LayoutProps). Lighter than a full build.
