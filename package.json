@@ -31,7 +31,9 @@
     "config:check:prod": "node scripts/check-central-config.mjs",
     "config:check:test": "node --test scripts/lib/config-consistency.test.mjs",
     "deploy:prod": "bash scripts/deploy-production.sh",
-    "deploy:prod:safe": "bash scripts/deploy-production.sh"
+    "deploy:prod:safe": "bash scripts/deploy-production.sh",
+    "architecture:check": "node scripts/check-architecture.mjs",
+    "architecture:test": "node --test scripts/lib/architecture.test.mjs"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.3",
