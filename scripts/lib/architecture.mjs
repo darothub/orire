@@ -23,6 +23,8 @@ export function checkArchitecture(root, configFile = "tsconfig.json") {
   for (const file of files) {
     const from = relative(file), a = moduleInfo(from), source = ts.createSourceFile(file, ts.sys.readFile(file) ?? "", ts.ScriptTarget.Latest, true);
     const imports = [];
+    const governed = Boolean(a || from.startsWith("src/composition/") || from.startsWith("src/shared/"));
+    if (a && !contexts.includes(a.context)) add(from,"unknown context "+a.context);
     if (source.statements.some(s => ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression) && s.expression.text === "use client")) clientRoots.add(from);
     if (from.startsWith("src/app/") && source.statements.some(s => ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression) && s.expression.text === "use server")) actionRoots.add(from);
     function collect(node) {
@@ -34,12 +36,13 @@ export function checkArchitecture(root, configFile = "tsconfig.json") {
         imports.push(node.argument.literal);
       } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
         if (node.arguments.length && ts.isStringLiteralLike(node.arguments[0])) imports.push(node.arguments[0]);
-        else if (a || from.startsWith("src/composition/")) add(from,"nonliteral dynamic dependency");
+        else if (governed) add(from,"nonliteral dynamic dependency");
       }
       if (a && ["domain","contracts","application","agents"].includes(a.layer) && ts.isIdentifier(node) && ["process","globalThis"].includes(node.text)) add(from,"ambient runtime access in inner layer: "+node.text);
       ts.forEachChild(node,collect);
     }
     collect(source);
+    if ((facade(a) || from.startsWith("src/composition/")) && !imports.some(n=>ts.isStringLiteralLike(n)&&n.text==="server-only")) add(from,"missing server-only marker");
     for (const node of imports) {
       if (!ts.isStringLiteralLike(node)) continue;
       const spec = node.text;
@@ -48,7 +51,6 @@ export function checkArchitecture(root, configFile = "tsconfig.json") {
       const to = resolved ? relative(resolved.resolvedFileName) : "";
       const b = moduleInfo(to);
       if (to.startsWith("src/")) { if (!edges.has(from)) edges.set(from,new Set()); edges.get(from).add(to); }
-      if (a && !contexts.includes(a.context)) add(from,"unknown context "+a.context);
       if (a && ["domain","contracts","application","agents"].includes(a.layer)) {
         if (!b && !to.startsWith("src/shared/") && !(spec === "vitest" && /\.test\.tsx?$/.test(from))) add(from,"inner layer imports outside domain/shared: "+spec);
         if (b && b.context === a.context && !["domain","contracts",...(a.layer==="application"||a.layer==="agents"?["application","agents"]:[])].includes(b.layer)) add(from,"inner layer imports outer layer: "+spec);
@@ -59,8 +61,8 @@ export function checkArchitecture(root, configFile = "tsconfig.json") {
       if (b && (!a || a.context !== b.context)) {
         if (!contract(b) && !(facade(b) && !a && from.startsWith("src/composition/"))) add(from,"cross-context/private import: "+spec);
       }
-      if (from.startsWith("src/shared/") && (b || (to && to.startsWith("src/") && !to.startsWith("src/shared/")))) add(from,"shared primitive depends on application: "+spec);
-      if (a && (spec.startsWith("@/") || spec.startsWith(".")) && !resolved) add(from,"unresolved internal import: "+spec);
+      if (from.startsWith("src/shared/") && (b || (to && to.startsWith("src/") && !to.startsWith("src/shared/")) || /^(next|react|react-dom|zustand|@prisma\/client|stripe|server-only)(\/|$)/.test(spec))) add(from,"shared primitive depends on application: "+spec);
+      if (governed && (spec.startsWith("@/") || spec.startsWith(".")) && !resolved) add(from,"unresolved internal import: "+spec);
     }
   }
   // Reject cycles involving at least one newly governed module, not legacy-only cycles.
