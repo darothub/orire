@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireV4User, v4AiEnabled } from "@/lib/v4/access";
+import { requireSharedOccUser, v4AiEnabled } from "@/lib/v4/access";
 import { getPlanId } from "@/lib/entitlement/entitlement";
 import { gateMeter } from "@/lib/plan/meterGate";
 import { meterStore } from "@/lib/plan/meterStore";
@@ -22,7 +22,7 @@ Ask one question at a time. Keep feedback constructive and concise. Coach using 
 
 export async function POST(req: Request) {
   if (!v4AiEnabled()) return respond({ error: "Not available" }, 403);
-  const access = await requireV4User();
+  const access = await requireSharedOccUser();
   if (!access) return respond({ error: "Not available" }, 403);
   if (bodyTooLarge(req)) return respond({ error: "Request too large" }, 413);
   let payload: unknown;
