@@ -129,21 +129,8 @@ export async function getEntitlementSummary(userId: string): Promise<Entitlement
   return { plan, usedThisMonth, cap: refineCap(plan) };
 }
 
-/** Usage for one metric: how many used, the cap, and what's left. */
-export interface MetricUsage {
-  used: number;
-  cap: number | null;
-  /** cap - used, floored at 0; null when unlimited. */
-  remaining: number | null;
-  scope: "lifetime" | "monthly";
-}
-
-/** Per-metric usage snapshot for the signed-in user — drives the UI's
- *  remaining-count alerts (E2) and grey-out (E3). */
-export interface UsageSummary {
-  plan: PlanId;
-  metrics: Record<Metric, MetricUsage>;
-}
+export type { MetricUsage, UsageSummary } from "@/modules/billing/contracts";
+import type { UsageSummary, MetricUsage } from "@/modules/billing/contracts";
 
 const METRICS: Metric[] = ["refine", "simulate", "download", "coach", "chat", "interview"];
 
