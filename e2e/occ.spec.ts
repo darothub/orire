@@ -757,13 +757,14 @@ test.describe("Career-only OCC feature", () => {
   });
 
   for (const plan of ["free", "pro"] as const) {
-    test(`${plan} users cannot access OCC routes`, async ({ page, db, e2eUser }) => {
+    test(`${plan} users cannot access standalone OCC routes`, async ({ page, db, e2eUser }) => {
       await db.entitlement.create({ data: { userId: e2eUser.id, plan } });
       await signIn(page);
       expect((await (await page.request.get("/api/occ/access")).json()).permitted).toBe(false);
       expect((await page.request.get("/occ")).status()).toBe(404);
       expect((await page.request.get("/api/occ/profile")).status()).toBe(403);
-      expect((await page.request.post("/api/occ/versions", { data: {} })).status()).toBe(403);
+      // Retained version API is V4-owned; an eligible verified account reaches validation.
+      expect((await page.request.post("/api/occ/versions", { data: {} })).status()).toBe(process.env.E2E_OCC_TRANSITION_VERIFIED === "1" ? 400 : 403);
     });
   }
 

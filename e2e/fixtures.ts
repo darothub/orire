@@ -110,7 +110,11 @@ export const test = base.extend<{
   e2eUser: [async ({ db, context }, use) => {
     const id = `e2e-user-${randomUUID()}`;
     const user = { id, name: "E2E Tester", email: `${id}@orire.test` };
-    await db.user.create({ data: user });
+    await db.user.create({ data: {
+      ...user,
+      // Explicit transitional tier only: legacy UI tests still call retained V4 APIs.
+      ...(process.env.E2E_OCC_TRANSITION_VERIFIED === "1" ? { emailVerified: new Date() } : {}),
+    } });
     contextUsers.set(context, user);
     try {
       await use(user);

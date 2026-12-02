@@ -4,7 +4,6 @@ import { auth } from "@/lib/auth/auth";
 import { prisma } from "@/lib/db/prisma";
 import { occFeatureEnabled } from "@/lib/occ/access";
 import { getPlanId } from "@/lib/entitlement/entitlement";
-import { requireOccAccess } from "@/lib/occ/requireAccess";
 import { v4EmailAllowed, v4RolloutMode } from "./flags";
 
 /** Strict V4-only gate. Never inherit Classic OCC access. */
@@ -23,21 +22,16 @@ export async function requireV4User(): Promise<{ userId: string } | null> {
   return v4EmailAllowed(email, process.env.ORIRE_V4_BETA_EMAILS, mode) ? { userId } : null;
 }
 
-/** Only for endpoints also used by the Classic OCC experience. */
-export async function requireSharedOccUser(): Promise<{ userId: string } | null> {
-  return (await requireV4User()) ?? (await requireOccAccess());
-}
-
 export const v4AiEnabled = () => occFeatureEnabled();
 
 export async function requireV4Access(): Promise<void> {
   if (!(await requireV4User())) notFound();
 }
 
-/** Shared Career-only AI services retain Classic authorization. */
+/** Career-only OCC services require strict V4 authorization. */
 export async function requireV4Career(): Promise<{ userId: string } | null> {
   if (!v4AiEnabled()) return null;
-  const user = await requireSharedOccUser();
+  const user = await requireV4User();
   if (!user) return null;
   return (await getPlanId(user.userId)) === "career" ? user : null;
 }
