@@ -23,7 +23,6 @@ import type { CoverLetter } from "@/lib/cv/coverLetter";
 import { createVersion } from "@/app/actions/library";
 import { type CvField, readCvField, patchCvField, writeCvField } from "@/lib/occ/versionPatch";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
-import { BrandMark } from "@/components/BrandMark";
 import { Button } from "@/components/ui/Button";
 import { ChatMessage } from "@/components/ui/ChatMessage";
 import { CopilotCard } from "@/components/ui/CopilotCard";
@@ -62,7 +61,6 @@ import { V4_SIMULATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
  * the draft as a new private library version — all on the same draft.
  */
 
-const CANNED_HELP = "I can review your CV against a role, run a keyword comparison, or practise an interview — add your CV and the job description, then ask.";
 
 type Msg = { id: number; node: ReactNode };
 type Intent = "review" | "refine" | "match" | "simulate" | "template" | "interview" | "cover" | "save" | "library" | "export" | "applications" | "default";
@@ -111,11 +109,8 @@ type ConvSnapshot = {
   lastStructured: string; transcript: SavedOccTurn[]; cvDocId: string | null;
 };
 
-/**
- * `shell="v4"` hosts the same conversation inside the v4 shell: the v4 Copilot
- * panel replaces the classic conversation rail. Nothing else about the chat changes.
- */
-export function Occ4Workspace({ shell = "classic" }: { shell?: "classic" | "v4" }) {
+/** Integrated V4 conversation, hosted by the V4 shell. */
+export function Occ4Workspace() {
   const [agent, setAgent] = useState<Specialist>(DEFAULT_SPECIALIST);
   const [input, setInput] = useState("");
   const [cv, setCv] = useState("");
@@ -167,8 +162,7 @@ export function Occ4Workspace({ shell = "classic" }: { shell?: "classic" | "v4" 
   // What the server holds for a chat: its length and the context it was saved with.
   const saveSig = () => `${transcript.length}:${cvDocId ?? ""}:${roleReady ? description.length : 0}`;
 
-  // Every plan can chat, each with its own reply allowance (v4 shell only; the
-  // classic shell keeps its canned reply). Some quick actions need a higher plan.
+  // Every plan can chat with its own reply allowance. Some actions need a higher plan.
   const plan = useUsageStore((st) => st.summary?.plan);
   const chatUsage = useUsageStore((st) => st.summary?.metrics.chat);
   const access = chatAccess(chatUsage);
@@ -240,7 +234,7 @@ export function Occ4Workspace({ shell = "classic" }: { shell?: "classic" | "v4" 
 
   // Career chats save themselves a moment after each turn (text only). The
   // manual Save chat button is gone for them. Stops on an error until the next turn.
-  const autoSave = shell === "v4" && plan === "career";
+  const autoSave = plan === "career";
   const activeBackendId = conversations.find((c) => c.id === activeId)?.backendId;
   useEffect(() => {
     if (!autoSave || running || transcript.length === 0 || saveState === "saving" || saveState === "error") return;
@@ -380,8 +374,7 @@ export function Occ4Workspace({ shell = "classic" }: { shell?: "classic" | "v4" 
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: active?.backendId, title, primaryAgent: "review", usedAgents: ["review"], turns: transcript,
-          // The v4 Copilot also keeps what the chat was about; the classic one saves the transcript only.
-          ...(shell === "v4" ? { context: { cvDocumentId: cvDocId, jobDescription: roleReady ? description : null } } : {}),
+          context: { cvDocumentId: cvDocId, jobDescription: roleReady ? description : null },
         }),
       });
       const data = await r.json();
@@ -828,15 +821,12 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
 
   function handle(intent: Intent, text: string) {
     // The v4 Copilot follows the CV Studio's plan rules, however the action was asked for.
-    if (shell === "v4") {
-      const lock = intent in CHAT_ACTION_LABEL ? actionLock(plan, intent as ChatIntent) : null;
-      if (lock) return push(<CardRow>{renderActionLock(CHAT_ACTION_LABEL[intent as ChatIntent], lock)}</CardRow>);
-      if (intent === "simulate") return push(<CardRow>{renderSimulateHandoff()}</CardRow>);
-    }
+    const lock = intent in CHAT_ACTION_LABEL ? actionLock(plan, intent as ChatIntent) : null;
+    if (lock) return push(<CardRow>{renderActionLock(CHAT_ACTION_LABEL[intent as ChatIntent], lock)}</CardRow>);
+    if (intent === "simulate") return push(<CardRow>{renderSimulateHandoff()}</CardRow>);
     if (intent === "review") return void runReview(text);
     if (intent === "refine") return void runRefine();
     if (intent === "match") return void runMatch();
-    if (intent === "simulate") return void runSimulate();
     if (intent === "template") return runTemplates();
     if (intent === "interview") return void askQuestion(0);
     if (intent === "cover") return void runCover();
@@ -844,8 +834,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     if (intent === "library") return void runLibrary();
     if (intent === "export") return runExport();
     if (intent === "applications") return runApplications();
-    if (shell === "v4") return void runChat(text);
-    sayBot(CANNED_HELP);
+    return void runChat(text);
   }
   useEffect(() => { handleRef.current = handle; });
 
@@ -1259,87 +1248,14 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
         </aside>
   ) : null;
 
-  if (shell === "v4") {
-    return (
-      <V4CopilotFrame panel={panel} drawerOpen={navOpen} onCloseDrawer={() => setNavOpen(false)}>
-        <div className={`occ4-v4body${previewOpen ? " with-preview" : ""}`}>
-          {mainEl}
-          {paperEl}
-          {previewEl}
-        </div>
-      </V4CopilotFrame>
-    );
-  }
-
   return (
-    <div className={`occ4-layout${previewOpen ? " with-preview" : ""}${navOpen ? " nav-open" : ""}`}>
-      <button type="button" className="occ4-nav-backdrop" aria-label="Close conversations" onClick={() => setNavOpen(false)} />
-      <aside className="occ4-side">
-        <div className="occ4-brand">
-          <BrandMark size={28} />
-          <div>
-            <b>Orire</b>
-            <small>CAREER COPILOT</small>
-          </div>
-        </div>
-        <button type="button" className="occ4-newchat" onClick={newConversation} disabled={busy}>
-          ＋ New conversation
-        </button>
-        <div className="occ4-side-label">Conversations</div>
-        <div className="occ4-convlist">
-          {conversations.map((c) => (
-            <div key={c.id} className={`occ4-conv${c.id === activeId ? " on" : ""}`}>
-              <button
-                type="button"
-                className="occ4-conv-open"
-                aria-current={c.id === activeId}
-                disabled={busy}
-                onClick={() => switchConversation(c.id)}
-              >
-                {c.title}
-              </button>
-              {confirmDel === c.id ? (
-                <span className="occ4-conv-confirm">
-                  <button type="button" className="occ4-conv-yes" onClick={() => void deleteConversation(c.id)}>Delete</button>
-                  <button type="button" className="occ4-conv-no" aria-label="Keep conversation" onClick={() => setConfirmDel(null)}>✕</button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="occ4-conv-del"
-                  disabled={busy}
-                  aria-label={`Delete ${c.title}`}
-                  onClick={() => setConfirmDel(c.id)}
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-        <p className="occ4-side-hint">
-          Each conversation keeps its own CV, JD and draft — start a new one for a different job.
-        </p>
-        <button
-          type="button"
-          className="occ4-save-conv"
-          onClick={() => void saveActive()}
-          disabled={transcript.length === 0 || saveState === "saving"}
-        >
-          {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved ✓" : saveState === "error" ? "Save failed — retry" : "Save conversation"}
-        </button>
-        <div className="occ4-side-foot">
-          <Link href="/occ" className="occ4-back">
-            ← Current Career Copilot
-          </Link>
-        </div>
-      </aside>
-
-
-      {mainEl}
-      {paperEl}
-      {previewEl}
-    </div>
+    <V4CopilotFrame panel={panel} drawerOpen={navOpen} onCloseDrawer={() => setNavOpen(false)}>
+      <div className={`occ4-v4body${previewOpen ? " with-preview" : ""}`}>
+        {mainEl}
+        {paperEl}
+        {previewEl}
+      </div>
+    </V4CopilotFrame>
   );
 }
 
