@@ -1,19 +1,12 @@
-import { notFound } from "next/navigation";
-import Link from "next/link";
-import { requireOccAccess } from "@/lib/occ/requireAccess";
-import { OccWorkspace } from "@/components/occ/OccWorkspace";
+import { redirect } from "next/navigation";
+import { requireV4Access, v4Metadata } from "@/lib/v4/access";
+import { V4_COPILOT_HREF } from "@/lib/v4/nav";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Career Copilot | Orire", robots: { index: false, follow: false } };
+export const metadata = v4Metadata("Copilot");
 
-export default async function OccPage() {
-  if (!(await requireOccAccess())) notFound();
-  return (
-    <main style={{ maxWidth: 1620, margin: "0 auto", padding: "clamp(16px, 4vw, 48px)" }}>
-      <nav aria-label="Breadcrumb" style={{ marginBottom: 24 }}>
-        <Link href="/">← Back to Orire workspace</Link>
-      </nav>
-      <OccWorkspace />
-    </main>
-  );
+/** Historical bookmark only. The destination and this entry require V4 access. */
+export default async function RetiredOccPage() {
+  await requireV4Access();
+  redirect(V4_COPILOT_HREF);
 }

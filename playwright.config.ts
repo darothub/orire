@@ -42,6 +42,9 @@ const serverEnv: Record<string, string> = {
 
 export default defineConfig({
   testDir: "./e2e",
+  // Standalone pages now redirect. Preserve retired UI specs as historical
+  // evidence, not executable tests against a different product surface.
+  testIgnore: /(?:^|\/)occ(?:3(?:-[^/]+)?)?\.spec\.ts$/,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
