@@ -85,6 +85,27 @@ test.describe("V4 retained OCC resource security", () => {
     expect(await db.occMessage.count({ where: { conversationId: conversation.id } })).toBe(2);
   });
 
+  test("an approved revision creates a private inactive copy and can be undone", async ({ page, db, e2eUser }) => {
+    const data = JSON.parse(JSON.stringify(sampleCV));
+    const source = await db.document.create({ data: { userId: e2eUser.id, title: "Original", template: "aurora", data } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: source.id } });
+    const replacement = sampleCV.basics.summary + " Additional user-approved detail.";
+    const created = await page.request.post("/api/occ/versions", { data: {
+      sourceId: source.id, expectedUpdatedAt: source.updatedAt.toISOString(),
+      field: { kind: "summary" }, expectedText: sampleCV.basics.summary, replacement,
+    } });
+    expect(created.status()).toBe(201);
+    const { id, undoId } = await created.json();
+    const copy = await db.document.findUniqueOrThrow({ where: { id } });
+    expect(copy).toMatchObject({ userId: e2eUser.id, template: "aurora", shareToken: null,
+      data: { ...data, basics: { ...data.basics, summary: replacement } } });
+    expect(await db.document.findUnique({ where: { id: source.id } })).toEqual(source);
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(source.id);
+    expect((await page.request.delete(`/api/occ/versions/${undoId}`)).status()).toBe(200);
+    expect(await db.document.findUnique({ where: { id } })).toBeNull();
+    expect(await db.document.findUnique({ where: { id: source.id } })).toEqual(source);
+  });
+
   test("another user's document cannot be versioned", async ({ page, db, e2eUser }) => {
 
     const other = await db.user.create({ data: { name: "Separate owner" } });
