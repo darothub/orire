@@ -1,11 +1,12 @@
-import { notFound } from "next/navigation";
-import { requireOccAccess } from "@/lib/occ/requireAccess";
-import { Occ3Preview } from "@/components/occ3/Occ3Preview";
+import { redirect } from "next/navigation";
+import { requireV4Access, v4Metadata } from "@/lib/v4/access";
+import { V4_COPILOT_HREF } from "@/lib/v4/nav";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "OCC 3.0 Preview | Orire", robots: { index: false, follow: false } };
+export const metadata = v4Metadata("Copilot");
 
-export default async function Occ3PreviewPage() {
-  if (!(await requireOccAccess())) notFound();
-  return <Occ3Preview />;
+/** Historical bookmark only. The destination and this entry require V4 access. */
+export default async function RetiredOccPage() {
+  await requireV4Access();
+  redirect(V4_COPILOT_HREF);
 }
