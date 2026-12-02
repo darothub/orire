@@ -108,6 +108,7 @@ export function AccountButton() {
               >
                 View profile
               </button>
+              <a className="flow-btn ghost sm" href="/account/career-data">Career Data &amp; Privacy</a>
               <a
                 className="flow-btn ghost sm"
                 href="/support"
