@@ -6,5 +6,5 @@ export const metadata = v4Metadata("Copilot");
 
 export default async function V4CopilotPage() {
   await requireV4Access();
-  return <Occ4Workspace shell="v4" />;
+  return <Occ4Workspace />;
 }
