@@ -62,7 +62,7 @@ No destructive schema change in retirement. Historical data compatibility, owner
 
 ## Regression transition
 
-Existing e2e/v4-rollout.spec.ts tests Classic Career compatibility explicitly; replace that expectation only after retiring the legacy policy. e2e/v4-copilot.spec.ts covers V4 navigation, mocked replies, quota message, real saved transcript persistence and interview UI. Its mocked AI calls do not verify live API enforcement. Preserve existing e2e/occ.spec.ts API ownership and versioned-CV assertions in V4-targeted tests before retiring standalone UI specs. Map each occ3 spec's security, privacy, accessibility, interruption, retry, context continuity and grounding assertions to equivalent supported V4 behavior; do not blindly delete all tests or reduce security coverage. CI focused OCC suite and full regression selection require coordinated updates.
+The [regression transition matrix](OCC_REGRESSION_TRANSITION.md) records V4 coverage, standalone-specific behavior and the remaining retirement gates. The public V4 browser tier runs Copilot and retained-resource checks together. Keep the focused standalone OCC tier and the Classic Career compatibility assertions until their routes and access policy retire.
 
 Minimum R2.5 retirement acceptance:
 - Retired standalone pages and launcher unavailable, eligible legacy links handled safely if redirects are used.

@@ -92,12 +92,17 @@ These are deferred to named phases, not waived. Production configuration snapsho
 - [x] R2.1 static dependency inventory — PR #373 merged to main.
 - [x] R2.2 OCC domain architecture and versioning — ADR 0003 integrated via PR #375.
 - [x] R2.3 strategic DDD and context mapping — ADR 0004 and context map merged via PR #375.
-- [ ] R2.4 Modular monolith foundation: TypeScript-aware dependency checker, fixture tests, CI and module conventions implemented; PR/CI acceptance pending. PR #376 merged; pre-merge CI passed (46701878107). Runtime domain migration and legacy boundary inventory remain subsequent work.
+- [x] R2.4 Modular monolith foundation: PRs #376–#381 integrated; architecture checks, build and full Playwright passed in PR #381 run 46769796278. Runtime migration and security advisory triage remain subsequent work.
   - [x] R2.4.1 Billing usage public contract and server-only facade; PR #377 merged into main, CI run 46715519821 passed.
   - [x] R2.4.2 Host composition and dependency injection: PR #379 integrated #378 into main; CI 46764267153 passed.
-  - [ ] R2.4.3 Legacy dependency inventory and controlled exceptions: pinned baseline, exact-edge ratchet, adapter registry and CI fixtures implemented; PR #380 merged into main; generated inventory and CI acceptance evidence to be verified.
-  - [ ] R2.4.4 Checker hardening: predecessor ratchet, cyclic edge enumeration, unresolved/dynamic/unclassified regression and server marker checks implemented; actual inventory and full CI acceptance pending. R2.4.3 PR #380 integrated into main.
+  - [x] R2.4.3 Legacy dependency inventory and controlled exceptions: PR #380 merged; CI 46767994918 passed.
+  - [x] R2.4.4 Checker hardening and final regression: PR #381 merged; CI 46769796278 passed.
 - [ ] R2.5 Standalone OCC retirement.
+  - [x] R2.5.1 Regression transition matrix and V4 coverage for retained resources, chat isolation and lifecycle, interview recovery, and mobile layout. Required CI tiers passed locally on 2026-12-02. See the [transition matrix](OCC_REGRESSION_TRANSITION.md) for outstanding retirement gates and supplemental OCC3 results.
+  - [ ] R2.5.2 Strict V4 authorization consolidation.
+  - [ ] R2.5.3 Standalone pages and launcher retirement.
+  - [ ] R2.5.4 Legacy API cleanup and historical data access.
+  - [ ] R2.5.5 Dead code and final regression.
 - [ ] R2.6 Identity and access.
 - [ ] R2.7 Billing and entitlements.
 - [ ] R2.8 CV document management.

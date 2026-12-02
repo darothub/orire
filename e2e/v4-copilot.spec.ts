@@ -57,7 +57,40 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByRole("link", { name: "Compare plans" })).toBeVisible();
   });
 
-  test("a Career chat saves itself and is there after a reload", async ({ page, db, e2eUser }) => {
+  test("a pending reply stays in its original chat and the keyboard can start a clean chat afterward", async ({ page }) => {
+    let releaseReply!: () => void;
+    const pendingReply = new Promise<void>((resolve) => { releaseReply = resolve; });
+    await page.route("**/api/occ/chat", async (route) => {
+      await pendingReply;
+      await route.fulfill({ json: { intent: null, reply: "This reply belongs to the original chat." } });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/copilot");
+    await page.getByRole("button", { name: "Decline", exact: true }).click();
+    const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const newChat = page.getByRole("button", { name: "New chat", exact: true });
+    try {
+      await box.fill("What should I focus on this week?");
+      await box.press("Enter");
+      await page.getByRole("button", { name: "Conversations", exact: true }).click();
+      await expect(newChat).toBeDisabled();
+      await expect(box).toBeDisabled();
+    } finally {
+      releaseReply();
+    }
+    const reply = page.getByText("This reply belongs to the original chat.");
+    await expect(reply).toBeVisible();
+    await expect(newChat).toBeEnabled();
+    await newChat.press("Enter");
+    await expect(reply).toHaveCount(0);
+    await expect(box).toBeEnabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.setViewportSize({ width: 320, height: 720 });
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+
+  test("a Career chat autosaves, reopens after reload and can be deleted", async ({ page, db, e2eUser }) => {
     await page.route("**/api/occ/chat", (route) => route.fulfill({ json: { intent: null, reply: "Here is a short answer." } }));
     await page.goto("/app/copilot");
     await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What should I focus on this week?");
@@ -72,6 +105,10 @@ test.describe("v4 Copilot", () => {
     await page.reload();
     await page.getByRole("button", { name: /^What should I focus on this week\?/ }).click();
     await expect(page.getByText("Here is a short answer.")).toBeVisible();
+    await page.getByRole("button", { name: /^Delete What should I focus on this week\?/ }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect.poll(() => db.occConversation.count({ where: { id: saved[0].id } })).toBe(0);
+    await expect(page.getByText("Here is a short answer.")).toHaveCount(0);
   });
 });
 
@@ -79,16 +116,23 @@ test.describe("v4 Interview page", () => {
   test.skip(process.env.ORIRE_OCC_ENABLED !== "true" || process.env.ORIRE_V4_ROLLOUT_MODE !== "public", "Run with ORIRE_OCC_ENABLED=true");
   const jd = "We are hiring a secondary teacher. Responsibilities include curriculum development, lesson planning, and helping students with mathematics.";
 
-  test("five-step practice: question, answer, feedback", async ({ page, db, e2eUser }) => {
+  test("practice preserves the question and answer after a feedback failure", async ({ page, db, e2eUser }) => {
     await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
     await db.entitlement.create({ data: { userId: e2eUser.id, plan: "career" } });
     await signIn(page);
+    const answer = "I teach new topics with a worked example, then students practise in pairs.";
+    const question = "Tell me about teaching a hard topic.";
+    const feedbackRequests: unknown[] = [];
     await page.route("**/api/occ/interview", async (route) => {
       const data = route.request().postDataJSON();
       if (data.mode === "question") {
-        await route.fulfill({ json: { question: { question: "Tell me about teaching a hard topic.", focus: "Teaching approach", answerStarters: ["Start with a real example.", "Describe what you did."] } } });
+        await route.fulfill({ json: { question: { question, focus: "Teaching approach", answerStarters: ["Start with a real example.", "Describe what you did."] } } });
       } else {
-        expect(data.answer.length).toBeGreaterThanOrEqual(20);
+        feedbackRequests.push(data);
+        if (feedbackRequests.length === 1) {
+          await route.fulfill({ status: 503, json: { error: "Feedback temporarily unavailable." } });
+          return;
+        }
         await route.fulfill({ json: { feedback: { strength: "You gave a classroom example.", improvement: "Say what changed for the students.", example: null, followUp: "How did you check understanding?", betterWording: null, whyBetter: null } } });
       }
     });
@@ -98,13 +142,24 @@ test.describe("v4 Interview page", () => {
     await expect(consent).not.toBeVisible();
     await page.getByPlaceholder("Paste the full job posting here.").fill(jd);
     await page.getByRole("button", { name: "Start the interview" }).click();
-    await expect(page.getByRole("heading", { name: "Tell me about teaching a hard topic." })).toBeVisible();
+    const currentQuestion = page.getByRole("heading", { name: question });
+    await expect(currentQuestion).toBeVisible();
     const send = page.getByRole("button", { name: "Get feedback" });
     await expect(send).toBeDisabled();
-    await page.getByPlaceholder("Write your answer here.").fill("I teach new topics with a worked example, then students practise in pairs.");
+    const answerBox = page.getByPlaceholder("Write your answer here.");
+    await answerBox.fill(answer);
     await send.click();
+    const error = page.getByRole("alert").filter({ hasText: "Feedback temporarily unavailable." });
+    await expect(error).toBeVisible();
+    await expect(currentQuestion).toBeVisible();
+    await expect(answerBox).toHaveValue(answer);
+    await send.click();
+    await expect(error).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Feedback" })).toBeVisible();
     await expect(page.getByText("You gave a classroom example.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Next question" })).toBeVisible();
+    expect(feedbackRequests).toHaveLength(2);
+    expect(feedbackRequests[0]).toMatchObject({ mode: "feedback", description: jd, question, answer, turnIndex: 0 });
+    expect(feedbackRequests[1]).toEqual(feedbackRequests[0]);
   });
 });

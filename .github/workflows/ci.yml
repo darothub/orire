@@ -219,7 +219,7 @@ jobs:
           ORIRE_V4_ROLLOUT_MODE: "public"
           ORIRE_OCC_ENABLED: "true"
           ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test"
-        run: npx playwright test e2e/v4-copilot.spec.ts --project=chromium
+        run: npx playwright test e2e/v4-copilot.spec.ts e2e/v4-occ-resources.spec.ts --project=chromium
       - name: Preserve OCC screenshots before the full regression replaces the report
         if: ${{ !cancelled() && steps.docs.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v4
