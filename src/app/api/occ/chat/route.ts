@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireSharedOccUser, v4AiEnabled } from "@/lib/v4/access";
+import { requireV4User, v4AiEnabled } from "@/lib/v4/access";
 import { meterStore } from "@/lib/plan/meterStore";
 import { runRoutedWithFailover } from "@/lib/ai/server/failover";
 import { DETERMINISTIC } from "@/lib/ai/server/providerCall";
@@ -21,7 +21,7 @@ const respond = (body: unknown, status: number) => NextResponse.json(body, { sta
  */
 export async function POST(req: Request) {
   if (!v4AiEnabled()) return respond({ error: "Not available" }, 403);
-  const access = await requireSharedOccUser();
+  const access = await requireV4User();
   if (!access) return respond({ error: "Not available" }, 403);
   if (bodyTooLarge(req)) return respond({ error: "Request too large" }, 413);
   const { provider } = routeTask("chat");
