@@ -1,7 +1,6 @@
 import "server-only";
 import { notFound } from "next/navigation";
-import { auth } from "@/lib/auth/auth";
-import { prisma } from "@/lib/db/prisma";
+import { requireCanonicalUser } from "@/lib/auth/canonicalUser";
 import { occFeatureEnabled } from "@/lib/occ/access";
 import { getPlanId } from "@/lib/entitlement/entitlement";
 import { v4EmailAllowed, v4RolloutMode } from "./flags";
@@ -10,16 +9,9 @@ import { v4EmailAllowed, v4RolloutMode } from "./flags";
 export async function requireV4User(): Promise<{ userId: string } | null> {
   const mode = v4RolloutMode();
   if (mode === "off") return null;
-  const session = await auth();
-  const userId = session?.user?.id;
-  const sessionEmail = session?.user?.email?.trim().toLowerCase();
-  if (!userId || !sessionEmail) return null;
-  const user = await prisma.user.findUnique({
-    where: { id: userId }, select: { email: true, emailVerified: true },
-  });
-  const email = user?.email?.trim().toLowerCase();
-  if (!user?.emailVerified || !email || email !== sessionEmail) return null;
-  return v4EmailAllowed(email, process.env.ORIRE_V4_BETA_EMAILS, mode) ? { userId } : null;
+  const user = await requireCanonicalUser();
+  if (!user) return null;
+  return v4EmailAllowed(user.email, process.env.ORIRE_V4_BETA_EMAILS, mode) ? { userId: user.userId } : null;
 }
 
 export const v4AiEnabled = () => occFeatureEnabled();
