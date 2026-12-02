@@ -42,6 +42,7 @@ export function V4Shell({ active, label, children }: { active: V4NavKey; label: 
               <span className="v4-navlabel">{n.label}</span>
             </Link>
           ))}
+          <Link href="/account/career-data" className="v4-navitem" aria-label="Career Data & Privacy" title="Career Data & Privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3zM9 12l2 2 4-4" /></svg><span className="v4-navlabel">Career Data &amp; Privacy</span></Link>
         </nav>
         <button
           type="button"
