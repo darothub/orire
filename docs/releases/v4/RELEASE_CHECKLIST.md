@@ -98,8 +98,8 @@ These are deferred to named phases, not waived. Production configuration snapsho
   - [x] R2.4.3 Legacy dependency inventory and controlled exceptions: PR #380 merged; CI 46767994918 passed.
   - [x] R2.4.4 Checker hardening and final regression: PR #381 merged; CI 46769796278 passed.
 - [ ] R2.5 Standalone OCC retirement.
-  - [x] R2.5.1 Regression transition matrix and V4 coverage for retained resources, chat isolation and lifecycle, interview recovery, and mobile layout. Required CI tiers passed locally on 2026-12-02. See the [transition matrix](OCC_REGRESSION_TRANSITION.md) for outstanding retirement gates and supplemental OCC3 results.
-  - [ ] R2.5.2 Strict V4 authorization consolidation.
+  - [x] R2.5.1 Regression transition matrix and V4 coverage for retained resources, chat isolation and lifecycle, interview recovery, and mobile layout. Required CI tiers passed locally on 2026-12-02; PR #382 merged and CI 46778022624 passed. See the [transition matrix](OCC_REGRESSION_TRANSITION.md) for outstanding retirement gates and supplemental OCC3 results.
+  - [ ] R2.5.2 Strict V4 authorization consolidation: retained routes use canonical V4 guard, plan and AI controls preserved, direct rollout/entitlement regressions added; fresh CI and merge pending. Standalone UI retirement and historical access remain mandatory R2.5.3–R2.5.5 gates.
   - [ ] R2.5.3 Standalone pages and launcher retirement.
   - [ ] R2.5.4 Legacy API cleanup and historical data access.
   - [ ] R2.5.5 Dead code and final regression.
