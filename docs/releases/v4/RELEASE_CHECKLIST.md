@@ -100,8 +100,8 @@ These are deferred to named phases, not waived. Production configuration snapsho
 - [ ] R2.5 Standalone OCC retirement.
   - [x] R2.5.1 Regression transition matrix and V4 coverage for retained resources, chat isolation and lifecycle, interview recovery, and mobile layout. Required CI tiers passed locally on 2026-12-02; PR #382 merged and CI 46778022624 passed. See the [transition matrix](OCC_REGRESSION_TRANSITION.md) for outstanding retirement gates and supplemental OCC3 results.
   - [x] R2.5.2 Strict V4 authorization consolidation: retained routes use canonical V4 guard, plan and AI controls preserved, direct rollout/entitlement regressions added; PR #383 merged; CI 46873008946 passed. Standalone UI retirement and historical access remain mandatory R2.5.3–R2.5.5 gates.
-  - [ ] R2.5.3 Standalone pages and launcher retirement: strict bookmark redirects, removed Classic launcher and alternate OCC4 shell, redirect/visual regression and historical API checks added. See [retirement disposition](OCC_UI_RETIREMENT.md). CI and merge pending.
-  - [ ] R2.5.4 Legacy API cleanup and historical data access.
+  - [x] R2.5.3 Standalone pages and launcher retirement: strict bookmark redirects, removed Classic launcher and alternate OCC4 shell, redirect/visual regression and historical API checks added. See [retirement disposition](OCC_UI_RETIREMENT.md). PR #384 merged; CI 46882709730 passed.
+  - [ ] R2.5.4 Legacy API cleanup and historical data access: canonical verified identity, account career data page/API, OCC export coverage, snapshot append protection and four obsolete endpoints removed. Fresh CI and merge pending. See [historical data disposition](OCC_HISTORICAL_DATA.md).
   - [ ] R2.5.5 Dead code and final regression.
 - [ ] R2.6 Identity and access.
 - [ ] R2.7 Billing and entitlements.
