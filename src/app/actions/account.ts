@@ -12,7 +12,7 @@
 "use server";
 
 import { auth } from "@/lib/auth/auth";
-import { requireVerifiedAction } from "@/lib/auth/guard";
+import { requireCanonicalUser } from "@/lib/auth/canonicalUser";
 import { prisma } from "@/lib/db/prisma";
 import { cancelSubscriptionWithRetry, isStripeConfigured } from "@/lib/billing/stripe";
 import { getEntitlementRow } from "@/lib/entitlement/entitlement";
@@ -33,17 +33,15 @@ export type ExportAccountResult = { ok: true; data: unknown } | { ok: false; err
  * serialize to ISO via the caller's JSON.stringify.
  */
 export async function exportAccountData(): Promise<ExportAccountResult> {
-  // Browse-only: full data export is a product feature, not a bare auth action.
-  // Account *deletion* stays sign-in-only so unverified users can leave.
-  const gate = await requireVerifiedAction("export your account data");
-  if (!gate.ok) return { ok: false, error: gate.message };
+  const gate = await requireCanonicalUser();
+  if (!gate) return { ok: false, error: "Sign in with a verified email to export your account data." };
   const userId = gate.userId;
 
-  const [user, accounts, entitlement, documents, refineRuns, exportEvents, usage] =
+  const [user, accounts, entitlement, documents, refineRuns, exportEvents, usage, careerProfile, adviceRuns, cvVersions, applications, conversations] =
     await Promise.all([
       prisma.user.findUnique({
         where: { id: userId },
-        select: { id: true, name: true, email: true, emailVerified: true, image: true, createdAt: true, activeDocumentId: true },
+        select: { id: true, name: true, email: true, emailVerified: true, image: true, createdAt: true, activeDocumentId: true, factLedger: true },
       }),
       // OAuth links: provider identity only — never the stored tokens.
       prisma.account.findMany({ where: { userId }, select: { provider: true, type: true, providerAccountId: true } }),
@@ -55,6 +53,11 @@ export async function exportAccountData(): Promise<ExportAccountResult> {
       prisma.refineRun.findMany({ where: { userId }, orderBy: { createdAt: "desc" } }),
       prisma.exportEvent.findMany({ where: { userId }, orderBy: { createdAt: "desc" } }),
       prisma.usageCounter.findMany({ where: { userId }, select: { metric: true, period: true, count: true } }),
+      prisma.occCareerProfile.findUnique({ where: { userId } }),
+      prisma.occAdviceRun.findMany({ where: { userId } }),
+      prisma.occCvVersion.findMany({ where: { userId } }),
+      prisma.occApplication.findMany({ where: { userId } }),
+      prisma.occConversation.findMany({ where: { userId }, include: { messages: { orderBy: { sequence: "asc" } }, coachingSnapshots: true } }),
     ]);
 
   if (!user) return { ok: false, error: "Account not found." };
@@ -71,6 +74,7 @@ export async function exportAccountData(): Promise<ExportAccountResult> {
       documents,
       refineRuns,
       exportEvents,
+      careerData: { careerProfile, adviceRuns, cvVersions, applications, conversations },
     },
   };
 }
