@@ -191,15 +191,18 @@ jobs:
           echo "Selected $MODE Playwright coverage" >> "$GITHUB_STEP_SUMMARY"
       # Run OCC's focused E2E first: fast feedback for UI/selector regressions,
       # without an extra build, new job or more tests.
-      - name: Run OCC Career-only authorization and versioned-CV E2E
+      - name: Run transitional standalone OCC browser regression
         if: steps.docs.outputs.skip != 'true'
         timeout-minutes: 8
         env:
+          E2E_OCC_TRANSITION_VERIFIED: "1"
+          ORIRE_V4_ENABLED: "true"
+          ORIRE_V4_ROLLOUT_MODE: "public"
           ORIRE_OCC_ENABLED: "true"
           # Synthetic CI account only; never use production beta emails in tests.
           ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test"
         run: npx playwright test e2e/occ.spec.ts e2e/occ3.spec.ts e2e/occ3-preview.spec.ts e2e/occ3-interview.spec.ts e2e/occ3-coach.spec.ts e2e/occ3-bubbles.spec.ts e2e/occ3-fluid.spec.ts e2e/occ3-improve.spec.ts e2e/occ3-composer-motion.spec.ts --project=chromium
-      - name: Verify V4 rollout modes and Classic compatibility
+      - name: Verify strict V4 rollout modes and legacy-only denial
         if: steps.docs.outputs.skip != 'true'
         timeout-minutes: 10
         env:
@@ -211,6 +214,14 @@ jobs:
           for mode in off beta public; do
             ORIRE_V4_ROLLOUT_MODE="$mode" npx playwright test e2e/v4-rollout.spec.ts --project=chromium || exit 1
           done
+      - name: Verify independent OCC AI kill switch
+        if: steps.docs.outputs.skip != 'true'
+        timeout-minutes: 5
+        env:
+          ORIRE_V4_ENABLED: "true"
+          ORIRE_V4_ROLLOUT_MODE: "public"
+          ORIRE_OCC_ENABLED: "false"
+        run: npx playwright test e2e/v4-occ-authorization.spec.ts --project=chromium
       - name: Run V4 Copilot browser regression
         if: steps.docs.outputs.skip != 'true'
         timeout-minutes: 8
@@ -219,7 +230,7 @@ jobs:
           ORIRE_V4_ROLLOUT_MODE: "public"
           ORIRE_OCC_ENABLED: "true"
           ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test"
-        run: npx playwright test e2e/v4-copilot.spec.ts e2e/v4-occ-resources.spec.ts --project=chromium
+        run: npx playwright test e2e/v4-copilot.spec.ts e2e/v4-occ-resources.spec.ts e2e/v4-occ-authorization.spec.ts --project=chromium
       - name: Preserve OCC screenshots before the full regression replaces the report
         if: ${{ !cancelled() && steps.docs.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v4
