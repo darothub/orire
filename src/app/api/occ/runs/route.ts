@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireCanonicalUser } from "@/lib/auth/canonicalUser";
+import { identity } from "@/composition/identity";
 import { prisma } from "@/lib/db/prisma";
 
 export const runtime = "nodejs";
 export async function GET() {
-  const access = await requireCanonicalUser();
+  const access = await identity.requireCanonicalUser();
   if (!access) return NextResponse.json({ error: "Not available" }, { status: 403 });
   const runs = await prisma.occAdviceRun.findMany({
     where: { userId: access.userId },
