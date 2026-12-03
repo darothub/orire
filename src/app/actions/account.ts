@@ -12,7 +12,7 @@
 "use server";
 
 import { auth } from "@/lib/auth/auth";
-import { requireCanonicalUser } from "@/lib/auth/canonicalUser";
+import { identity } from "@/composition/identity";
 import { prisma } from "@/lib/db/prisma";
 import { cancelSubscriptionWithRetry, isStripeConfigured } from "@/lib/billing/stripe";
 import { getEntitlementRow } from "@/lib/entitlement/entitlement";
@@ -33,7 +33,7 @@ export type ExportAccountResult = { ok: true; data: unknown } | { ok: false; err
  * serialize to ISO via the caller's JSON.stringify.
  */
 export async function exportAccountData(): Promise<ExportAccountResult> {
-  const gate = await requireCanonicalUser();
+  const gate = await identity.requireCanonicalUser();
   if (!gate) return { ok: false, error: "Sign in with a verified email to export your account data." };
   const userId = gate.userId;
 
