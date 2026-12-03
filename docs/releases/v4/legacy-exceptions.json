@@ -21,6 +21,13 @@
       "owner": "billing",
       "reason": "Existing synthetic test compatibility retained until billing migration.",
       "removeBy": "R2.7"
+    },
+    {
+      "from": "src/composition/identity.ts",
+      "to": "src/lib/auth/canonicalUser.ts",
+      "owner": "identity",
+      "reason": "Canonical verified actor adapter during identity bounded-context migration.",
+      "removeBy": "R2.6"
     }
   ]
 }
