@@ -1,12 +1,12 @@
 import Link from "next/link";
-import { requireCanonicalUser } from "@/lib/auth/canonicalUser";
+import { identity } from "@/composition/identity";
 import { CareerDataPanel } from "@/components/privacy/CareerDataPanel";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Career Data & Privacy | Orire", robots: { index: false, follow: false } };
 
 export default async function CareerDataPage() {
-  const actor = await requireCanonicalUser();
+  const actor = await identity.requireCanonicalUser();
   return (
     <main className="career-data-page">
       <Link href="/">← Back to Orire</Link>
