@@ -1,6 +1,6 @@
 import "server-only";
 import { notFound } from "next/navigation";
-import { requireCanonicalUser } from "@/lib/auth/canonicalUser";
+import { identity } from "@/composition/identity";
 import { occFeatureEnabled } from "@/lib/occ/access";
 import { getPlanId } from "@/lib/entitlement/entitlement";
 import { v4EmailAllowed, v4RolloutMode } from "./flags";
@@ -9,7 +9,7 @@ import { v4EmailAllowed, v4RolloutMode } from "./flags";
 export async function requireV4User(): Promise<{ userId: string } | null> {
   const mode = v4RolloutMode();
   if (mode === "off") return null;
-  const user = await requireCanonicalUser();
+  const user = await identity.requireCanonicalUser();
   if (!user) return null;
   return v4EmailAllowed(user.email, process.env.ORIRE_V4_BETA_EMAILS, mode) ? { userId: user.userId } : null;
 }
