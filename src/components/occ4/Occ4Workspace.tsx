@@ -348,9 +348,9 @@ export function Occ4Workspace() {
       const doc = ctx?.cv ?? null;
       if (job) { setDescription(job); setRoleFileName(""); }
       if (doc) openVersion(doc, true);
-      // The intro line below is appended to the transcript too; none of it needs saving again.
-      savedSig.current.set(backendId, `${msgs.length + 1}:${doc?.id ?? ""}:${job.length}`);
-      sayBot(restoredNote(!!doc, !!job, !!ctx?.cvDocumentId && !doc, doc?.title));
+      // Restoration notice is presentation only; never insert it into saved history.
+      savedSig.current.set(backendId, `${msgs.length}:${doc?.id ?? ""}:${job.length}`);
+      push(<ChatMessage role="bot">{restoredNote(!!doc, !!job, !!ctx?.cvDocumentId && !doc, doc?.title)}</ChatMessage>);
       for (const m of msgs) {
         push(
           <ChatMessage role={m.sender === "you" ? "user" : "bot"} avatar={m.sender === "you" ? "You" : undefined}>

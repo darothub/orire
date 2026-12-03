@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireOccAccess } from "@/lib/occ/requireAccess";
+import { identity } from "@/composition/identity";
 import { prisma } from "@/lib/db/prisma";
 export const runtime = "nodejs";
 
 export async function DELETE(_request: Request, ctx: { params: Promise<{ id: string }> }) {
-  const access = await requireOccAccess();
+  const access = await identity.requireCanonicalUser();
   if (!access) return NextResponse.json({ error: "Not available" }, { status: 403 });
   const { id } = await ctx.params;
   if (id.length > 100 || !id) return NextResponse.json({ error: "Invalid run" }, { status: 400 });

@@ -45,21 +45,22 @@ export async function POST(request: Request) {
       if (data.id) {
         const existing = await tx.occConversation.findFirst({
           where: { id: data.id, userId: access.userId },
-          select: { id: true },
+          select: { id: true, messages: { orderBy: { sequence: "asc" }, select: { sequence: true, sender: true, text: true } }, _count: { select: { coachingSnapshots: true } } },
         });
         if (!existing) return null;
+        // Consented results are tied to message sequences. Preserve them only
+        // on exact-prefix appends; never silently erase or relink them.
+        const prefix = existing.messages.every((m, i) => m.sequence === i && data.turns[i]?.role === m.sender && data.turns[i]?.text === m.text);
+        if (existing._count.coachingSnapshots && !prefix) return "snapshot-conflict" as const;
         await tx.occConversation.update({
           where: { id: existing.id },
           data: { title: data.title, primaryAgent: data.primaryAgent, usedAgents: data.usedAgents, ...contextData },
         });
-        // Old structured results can no longer be trusted after a transcript rewrite.
-        // Delete independently consented snapshots rather than reconnecting them to
-        // different messages by stale sequence numbers.
-        await tx.occCoachingSnapshot.deleteMany({ where: { conversationId: existing.id } });
-        await tx.occMessage.deleteMany({ where: { conversationId: existing.id } });
-        await tx.occMessage.createMany({ data: data.turns.map((t, i) => ({
+        if (!prefix) await tx.occMessage.deleteMany({ where: { conversationId: existing.id } });
+        const offset = prefix ? existing.messages.length : 0;
+        await tx.occMessage.createMany({ data: data.turns.slice(offset).map((t, i) => ({
           conversationId: existing.id, sender: t.role, text: t.text,
-          sequence: i, agentId: t.role === "OCC" ? data.primaryAgent : null,
+          sequence: offset + i, agentId: t.role === "OCC" ? data.primaryAgent : null,
         })) });
         return existing;
       }
@@ -75,6 +76,7 @@ export async function POST(request: Request) {
       return created;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     if (!conversation) return send({ error: "Conversation not found" }, 404);
+    if (conversation === "snapshot-conflict") return send({ error: "This conversation contains saved coaching results. Start a new conversation or explicitly delete its coaching history before rewriting it." }, 409);
     return send({ id: conversation.id, saved: true }, data.id ? 200 : 201);
   } catch {
     return send({ error: "Could not save the conversation" }, 503);

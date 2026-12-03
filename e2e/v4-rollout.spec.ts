@@ -25,9 +25,7 @@ test.describe("V4 rollout containment", () => {
     await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
     await db.entitlement.create({ data: { userId: e2eUser.id, plan: "career" } });
     await signIn(page);
-    const legacy = await page.request.get("/api/occ/access");
-    expect(legacy.status()).toBe(200);
-    expect((await legacy.json()).permitted).toBe(true);
+    expect((await page.request.get("/api/occ/access")).status()).toBe(404);
     expect((await page.request.get("/api/occ/versions")).status()).toBe(mode === "public" ? 200 : 403);
     expect((await page.request.get("/api/occ/conversations")).status()).toBe(mode === "public" ? 200 : 403);
     const result = await page.request.get("/enter", { headers: { Accept: "application/json" } });

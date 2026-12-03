@@ -208,7 +208,7 @@ jobs:
           ORIRE_V4_ENABLED: "true"
           ORIRE_V4_ROLLOUT_MODE: "public"
           ORIRE_OCC_ENABLED: "false"
-        run: npx playwright test e2e/v4-occ-authorization.spec.ts --project=chromium
+        run: npx playwright test e2e/v4-occ-authorization.spec.ts e2e/career-data.spec.ts --project=chromium
       - name: Run V4 Copilot browser regression
         if: steps.docs.outputs.skip != 'true'
         timeout-minutes: 8
@@ -217,7 +217,7 @@ jobs:
           ORIRE_V4_ROLLOUT_MODE: "public"
           ORIRE_OCC_ENABLED: "true"
           ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test"
-        run: npx playwright test e2e/v4-copilot.spec.ts e2e/v4-occ-resources.spec.ts e2e/v4-occ-authorization.spec.ts e2e/occ-legacy-api.spec.ts --project=chromium
+        run: npx playwright test e2e/v4-copilot.spec.ts e2e/v4-occ-resources.spec.ts e2e/v4-occ-authorization.spec.ts e2e/occ-legacy-api.spec.ts e2e/career-data.spec.ts --project=chromium
       - name: Preserve OCC screenshots before the full regression replaces the report
         if: ${{ !cancelled() && steps.docs.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v4
