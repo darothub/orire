@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireCanonicalUser } from "@/lib/auth/canonicalUser";
+import { identity } from "@/composition/identity";
 import { prisma } from "@/lib/db/prisma";
 
 export const runtime = "nodejs";
@@ -8,7 +8,7 @@ const send = (data: unknown, status = 200) => NextResponse.json(data, { status, 
 
 /** Historical data, not a product capability. Never consult AI or plan flags. */
 export async function GET() {
-  const actor = await requireCanonicalUser();
+  const actor = await identity.requireCanonicalUser();
   if (!actor) return send({ error: "Sign in with a verified email." }, 403);
   const { userId } = actor;
   const [profile, advice, conversations, versions, applications] = await Promise.all([
@@ -24,7 +24,7 @@ export async function GET() {
 
 /** Delete only the explicitly named owned record. No CV/document deletion here. */
 export async function DELETE(request: Request) {
-  const actor = await requireCanonicalUser();
+  const actor = await identity.requireCanonicalUser();
   if (!actor) return send({ error: "Sign in with a verified email." }, 403);
   const { userId } = actor;
   const url = new URL(request.url);
