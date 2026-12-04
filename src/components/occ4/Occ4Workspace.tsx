@@ -152,6 +152,7 @@ export function Occ4Workspace() {
   const [historyBusy, setHistoryBusy] = useState(false);
   const historyLock = useRef(false);
   const [historyError, setHistoryError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   // An action the user asked for that's waiting on missing CV/JD context. Once
   // both are present it runs automatically (resume effect), so a gated action
   // never dead-ends.
@@ -251,12 +252,14 @@ export function Occ4Workspace() {
     return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId };
   }
   function resetActiveState() {
+    setLoadFailed(false); setInput("");
     setMessages([]); setAgent(DEFAULT_SPECIALIST); setCv(""); setCvDocId(null); setDraft(null); setDescription("");
     setCvFileName(""); setRoleFileName(""); setCoverage(null); setTemplateId("aurora");
     setIntPhase("idle"); setIntIndex(0); setIntQuestion(null); lastStructuredRef.current = "";
     setContextOpen(false); setPreviewOpen(false); setEditMode(false); setUploadError(""); setTranscript([]); setSaveState("idle"); setPending(null);
   }
   function applySnapshot(s: ConvSnapshot) {
+    setLoadFailed(false); setInput("");
     setMessages(s.messages); setAgent(s.agent); setCv(s.cv); setCvDocId(s.cvDocId); setDraft(s.draft); setDescription(s.description);
     setCvFileName(s.cvFileName); setRoleFileName(s.roleFileName); setCoverage(s.coverage); setTemplateId(s.templateId);
     setIntPhase(s.intPhase); setIntIndex(s.intIndex); setIntQuestion(s.intQuestion); lastStructuredRef.current = s.lastStructured;
@@ -281,7 +284,7 @@ export function Occ4Workspace() {
     if (isEmptyConversation(activeId)) return;
     const existingEmpty = conversations.find((c) => c.id !== activeId && isEmptyConversation(c.id));
     if (existingEmpty) return switchConversation(existingEmpty.id);
-    snapshots.current.set(activeId, captureSnapshot());
+    if (!loadFailed) snapshots.current.set(activeId, captureSnapshot());
     const id = "c" + (++convSeq.current);
     setConversations((cs) => [...cs, { id, title: "New conversation" }]);
     setActiveId(id);
@@ -375,6 +378,7 @@ export function Occ4Workspace() {
         );
       }
     } catch {
+      setLoadFailed(true);
       setHistoryError("Could not load this conversation. Reload before continuing.");
       setSaveState("error");
     } finally {
@@ -385,7 +389,7 @@ export function Occ4Workspace() {
   // Explicit save of the active conversation's transcript (text only; CV/JD are
   // never persisted). Upserts by the stored backend id.
   async function saveActive() {
-    if (busy || historyLock.current || transcript.length === 0) return;
+    if (busy || loadFailed || historyLock.current || transcript.length === 0) return;
     historyLock.current = true;
     setSaveState("saving");
     const active = conversations.find((c) => c.id === activeId);
@@ -895,7 +899,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
 
   function send(text: string, intent?: Intent) {
     const value = text.trim();
-    if (!value || busy || historyLock.current) return;
+    if (!value || busy || loadFailed || historyLock.current) return;
     sayUser(value);
     // Name the conversation from its first message.
     setConversations((cs) => cs.map((c) => (c.id === activeId && c.title === "New conversation" ? { ...c, title: value.length > 40 ? value.slice(0, 40) + "…" : value } : c)));
@@ -934,7 +938,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   async function uploadDocument(kind: "cv" | "jobDescription", event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
-    if (!file || busy || historyLock.current) return;
+    if (!file || busy || loadFailed || historyLock.current) return;
     const ext = file.name.split(".").pop()?.toLowerCase();
     if (!ext || !["pdf", "docx", "txt"].includes(ext)) {
       setUploadError("Upload a PDF, DOCX or TXT document.");
@@ -1002,7 +1006,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       onOpen={switchConversation}
       onDelete={(id) => void deleteConversation(id)}
       onAsk={(a) => {
-        if (busy || historyLock.current) return;
+        if (busy || loadFailed || historyLock.current) return;
         const lock = actionLock(plan, a.intent);
         if (lock) { sayUser(a.label); return push(<CardRow>{renderActionLock(a.label, lock)}</CardRow>); }
         send(a.label, a.intent);
@@ -1010,7 +1014,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       autoSave={autoSave}
       onSave={() => void saveActive()}
       saveLabel={plan !== undefined && plan !== "career" ? "Saved chats are on Career" : saveLabelFor(saveState, autoSave)}
-      canSave={!busy && transcript.length > 0 && plan === "career"}
+      canSave={!busy && !loadFailed && transcript.length > 0 && plan === "career"}
       onChoose={() => setNavOpen(false)}
     />
   );
@@ -1079,7 +1083,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
           </button>
         </header>
 
-        <div className="occ4-thread" ref={threadRef} aria-busy={running}>
+        <div className="occ4-thread" ref={threadRef} aria-busy={busy}>
           <ChatMessage role="bot">
             Add your CV and the job description, then pick a specialist or ask me to review, simulate the
             gap, preview a template or draft a cover letter. Everything stays grounded in what&rsquo;s
@@ -1111,7 +1115,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                     <input
                       type="file"
                       accept=".pdf,.docx,.txt"
-                      disabled={busy}
+                      disabled={busy || loadFailed}
                       onChange={(e) => void uploadDocument("cv", e)}
                     />
                   </label>
@@ -1136,7 +1140,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                     <input
                       type="file"
                       accept=".pdf,.docx,.txt"
-                      disabled={busy}
+                      disabled={busy || loadFailed}
                       onChange={(e) => void uploadDocument("jobDescription", e)}
                     />
                   </label>
@@ -1192,7 +1196,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
               {contextOpen ? "Hide CV & JD" : cvReady && roleReady ? "CV & JD ✓" : "Add CV & JD"}
             </button>
             {CHIPS.map((c) => (
-              <button key={c.intent} type="button" className="occ4-chip" title={c.hint} disabled={busy} onClick={() => send(c.label, c.intent)}>
+              <button key={c.intent} type="button" className="occ4-chip" title={c.hint} disabled={busy || loadFailed} onClick={() => send(c.label, c.intent)}>
                 {c.label}
               </button>
             ))}
@@ -1215,13 +1219,13 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                     : "Ask Orire to do something…"
               }
               aria-label="Message the Career Copilot"
-              disabled={busy}
+              disabled={busy || loadFailed}
             />
             <button
               type="button"
               className="occ4-send"
               aria-label="Send"
-              disabled={busy}
+              disabled={busy || loadFailed}
               onClick={() => {
                 send(input);
                 setInput("");
