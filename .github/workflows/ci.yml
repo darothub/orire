@@ -62,8 +62,6 @@ jobs:
     needs: evidence
     if: needs.evidence.outputs.reuse != 'true'
     runs-on: ubuntu-latest
-    env:
-      ORIRE_VALIDATION_REPORT_DIR: ${{ runner.temp }}/orire-checks
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,6 +70,8 @@ jobs:
           cache: npm
       - name: Integration target ${{ needs.evidence.outputs.base }}
         run: git rev-parse HEAD
+      - name: Initialize diagnostic directory
+        run: echo "ORIRE_VALIDATION_REPORT_DIR=$RUNNER_TEMP/orire-checks" >> "$GITHUB_ENV"
       - run: npm ci
         id: install
       - run: node scripts/validation/run.mjs static
@@ -131,7 +131,6 @@ jobs:
     env:
       CI: "true"
       ORIRE_FULL_FALLBACK: "true"
-      ORIRE_VALIDATION_REPORT_DIR: ${{ runner.temp }}/orire-e2e
       E2E_PREBUILT: "1"
       NEXT_PUBLIC_PASSWORD_AUTH: "true"
       NEXT_PUBLIC_TURNSTILE_SITE_KEY: ""
