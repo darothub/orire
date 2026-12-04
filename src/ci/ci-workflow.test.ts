@@ -75,7 +75,10 @@ describe("GitHub Actions CI workflow", () => {
   it("runs independent E2E checks in parallel and caches Next builds", () => {
     const e2e = workflow.split("\n  e2e:\n")[1];
     expect(e2e).toBeDefined();
-    expect(e2e).not.toMatch(/^\s*needs:/m);
+    expect(e2e).toContain("needs: evidence");
+    expect(e2e).not.toContain("needs: checks");
+    expect(workflow).toContain("needs: [evidence, checks, e2e]");
+    expect(workflow).toContain("Validation · Integration gate");
     expect(e2e).toContain('E2E_PREBUILT: "1"');
     expect(e2e).toContain("name: Cache Next.js incremental build data");
     expect(e2e).toContain("path: .next/cache");
