@@ -18,7 +18,7 @@ export function verifyAttestation(envelope, expected, trust, now = Date.now()) {
         !digest.test(expected.lockfileDigest ?? "") || !digest.test(expected.policyDigest ?? "")) return false;
     if (!envelope || typeof envelope.payload !== "string" || envelope.payload.length > 65536 ||
         typeof envelope.signature !== "string" || !/^[A-Za-z0-9+/]{86}==$/.test(envelope.signature)) return false;
-    const key = createPublicKey(trust.publicKey);
+    const key = trust.publicKey?.type === "public" ? trust.publicKey : createPublicKey(trust.publicKey);
     if (key.asymmetricKeyType !== "ed25519" || !verify(null, Buffer.from(envelope.payload, "utf8"), key, Buffer.from(envelope.signature, "base64"))) return false;
     const p = JSON.parse(envelope.payload);
     if (p.version !== 1 || p.kind !== "orire.trusted-validation" ||
