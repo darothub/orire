@@ -1,0 +1,23 @@
+# Initial repository steward. Before enforcing mandatory owner approval,
+# replace/add a verified second maintainer with write access.
+# Last matching pattern wins; keep policy ownership explicit.
+* @darothub
+/.github/ @darothub
+/.githooks/ @darothub
+/scripts/ @darothub
+/e2e/ @darothub
+/src/ci/ @darothub
+/package.json @darothub
+/package-lock.json @darothub
+/playwright.config.ts @darothub
+/vitest.config.ts @darothub
+/eslint.config.mjs @darothub
+/tsconfig.json @darothub
+/next.config.ts @darothub
+/prisma/ @darothub
+/prisma.config.ts @darothub
+/vercel.json @darothub
+/AGENTS.md @darothub
+/CONTRIBUTING.md @darothub
+/SECURITY.md @darothub
+/docs/releases/v4/ @darothub
