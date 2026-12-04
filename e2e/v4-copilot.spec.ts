@@ -84,10 +84,10 @@ test.describe("v4 Copilot", () => {
     await newChat.press("Enter");
     await expect(reply).toHaveCount(0);
     await expect(box).toBeEnabled();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.setViewportSize({ width: 320, height: 720 });
     await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });
 
   test("saved history locks navigation during loading and retains a chat on deletion failure", async ({ page, db, e2eUser }, testInfo) => {
@@ -125,7 +125,7 @@ test.describe("v4 Copilot", () => {
     await page.getByRole("button", { name: "Delete History isolation fixture" }).click();
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(saved).toHaveCount(0);
-    expect(await db.occConversation.count({ where: { id: chat.id } })).toBe(0);
+    await expect.poll(() => db.occConversation.count({ where: { id: chat.id } })).toBe(0);
   });
 
   test("a Career chat autosaves, reopens after reload and can be deleted", async ({ page, db, e2eUser }) => {

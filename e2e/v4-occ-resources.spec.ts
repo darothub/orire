@@ -171,7 +171,7 @@ test.describe("V4 retained OCC resource security", () => {
     } });
     expect(create.status()).toBe(201);
     const { id, undoId } = await create.json();
-    await db.document.update({ where: { id }, data: { title: "Edited after OCC saved" } });
+    await db.document.update({ where: { id }, data: { title: "Edited after OCC saved", updatedAt: new Date((await db.document.findUniqueOrThrow({ where: { id } })).updatedAt.getTime() + 1000) } });
     expect((await page.request.delete(`/api/occ/versions/${undoId}`)).status()).toBe(409);
     expect(await db.document.findUnique({ where: { id } })).not.toBeNull();
   });
