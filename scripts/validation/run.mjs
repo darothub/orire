@@ -22,7 +22,7 @@ function run(command, args, extra = {}) {
 const npm = (...args) => run("npm", args);
 const npx = (...args) => run("npx", ["--no-install", ...args]);
 function browser(label, args, flags) {
-  const env = { ORIRE_V4_ENABLED: "false", ORIRE_V4_ROLLOUT_MODE: "off", ORIRE_V4_BETA_EMAILS: "", ORIRE_OCC_ENABLED: "false", ORIRE_OCC_BETA_EMAILS: "", E2E_PREBUILT: "1", ...flags };
+  const env = { ORIRE_V4_ENABLED: "false", ORIRE_V4_ROLLOUT_MODE: "off", ORIRE_V4_BETA_EMAILS: "", ORIRE_OCC_ENABLED: "false", E2E_PREBUILT: "1", ...flags };
   const out = reportDir ? resolve(reportDir, label) : null;
   if (out) {
     mkdirSync(out, { recursive: true, mode: 0o700 });
@@ -50,9 +50,9 @@ export function execute(stage) {
     case "browser-install": npx("playwright", "install", "chromium"); break;
     case "browser-verify": run("node", ["-e", 'require("@playwright/test").chromium.launch({headless:true}).then(b=>b.close()).catch(e=>{console.error(e);process.exit(1)})']); break;
     case "prepare-e2e": execute("migrate"); execute("browser-install"); execute("browser-verify"); break;
-    case "rollout": checkDb(); for (const mode of rollout) browser("rollout-" + mode, ["e2e/v4-rollout.spec.ts", "e2e/v4-occ-retirement.spec.ts", "--project=chromium"], { ORIRE_V4_ENABLED: "true", ORIRE_V4_ROLLOUT_MODE: mode, ORIRE_V4_BETA_EMAILS: "v4-beta-ci@orire.test", ORIRE_OCC_ENABLED: "true", ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test" }); break;
+    case "rollout": checkDb(); for (const mode of rollout) browser("rollout-" + mode, ["e2e/v4-rollout.spec.ts", "e2e/v4-occ-retirement.spec.ts", "--project=chromium"], { ORIRE_V4_ENABLED: "true", ORIRE_V4_ROLLOUT_MODE: mode, ORIRE_V4_BETA_EMAILS: "v4-beta-ci@orire.test", ORIRE_OCC_ENABLED: "true" }); break;
     case "ai-off": checkDb(); browser(stage, [...tiers[stage], "--project=chromium"], { ORIRE_V4_ENABLED: "true", ORIRE_V4_ROLLOUT_MODE: "public" }); break;
-    case "copilot": checkDb(); browser(stage, [...tiers[stage], "--project=chromium"], { ORIRE_V4_ENABLED: "true", ORIRE_V4_ROLLOUT_MODE: "public", ORIRE_OCC_ENABLED: "true", ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test" }); break;
+    case "copilot": checkDb(); browser(stage, [...tiers[stage], "--project=chromium"], { ORIRE_V4_ENABLED: "true", ORIRE_V4_ROLLOUT_MODE: "public", ORIRE_OCC_ENABLED: "true" }); break;
     case "full": checkDb(); browser(stage, [], {}); break;
     case "smoke": checkDb(); browser(stage, ["--grep", "@smoke"], {}); break;
     default: throw new Error("Unknown validation stage: " + stage);
