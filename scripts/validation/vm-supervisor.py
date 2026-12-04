@@ -68,7 +68,7 @@ def destroy(name, folder):
         raise RuntimeError("Domain still exists")
     if folder.exists():
         # Only our known files, never follow arbitrary guest-created paths.
-        for filename in ("disk.qcow2", "domain.xml"):
+        for filename in ("disk.qcow2", "domain.xml", "candidate.bundle"):
             (folder / filename).unlink(missing_ok=True)
         folder.rmdir()
     return {"id": name, "destroyed": True, "processAbsent": True, "diskAbsent": not folder.exists()}
@@ -104,9 +104,7 @@ def create(name, folder, args, cfg):
     ET.SubElement(d, "driver", name="qemu", type="qcow2")
     ET.SubElement(d, "source", file=str(disk))
     ET.SubElement(d, "target", dev="vda", bus="virtio")
-    nic = ET.SubElement(devices, "interface", type="network")
-    ET.SubElement(nic, "source", network=network)
-    ET.SubElement(nic, "model", type="virtio")
+    # No guest NIC: all source and evidence cross the guest-agent channel.
     ch = ET.SubElement(devices, "channel", type="unix")
     ET.SubElement(ch, "target", type="virtio", name="org.qemu.guest_agent.0")
     xml = folder / "domain.xml"
@@ -121,6 +119,31 @@ def create(name, folder, args, cfg):
             time.sleep(1)
     raise RuntimeError("Guest agent unavailable")
 
+def transfer_bundle(name, folder, cfg, commit, base):
+    # This mirror is administrator configured, shared only with the controller.
+    # Do not execute candidate code on the host.
+    mirror = cfg["mirror"]
+    if not pathlib.Path(mirror).is_absolute():
+        raise ValueError("Absolute protected mirror required")
+    git = ["/usr/bin/git", "--git-dir=" + mirror, "-c", "core.hooksPath=/dev/null"]
+    if run(git + ["rev-parse", "refs/orire/candidate^{commit}"]).strip() != commit or run(git + ["rev-parse", "refs/orire/main^{commit}"]).strip() != base:
+        raise RuntimeError("Mirror changed before transfer")
+    bundle = folder / "candidate.bundle"
+    run(git + ["bundle", "create", str(bundle), "refs/orire/candidate", "refs/orire/main"], timeout=300)
+    if bundle.stat().st_size > 512 * 1024 * 1024:
+        raise RuntimeError("Bundle too large")
+    handle = agent(name, "guest-file-open", {"path": "/var/lib/orire-guest/candidate.bundle", "mode": "wb"})
+    try:
+        with bundle.open("rb") as stream:
+            while chunk := stream.read(128 * 1024):
+                result = agent(name, "guest-file-write", {"handle": handle, "buf-b64": base64.b64encode(chunk).decode()})
+                if result.get("count") != len(chunk):
+                    raise RuntimeError("Incomplete guest bundle write")
+        agent(name, "guest-file-flush", {"handle": handle})
+    finally:
+        agent(name, "guest-file-close", {"handle": handle})
+    bundle.unlink()
+
 def main():
     action, name, *args = sys.argv[1:]
     if not re.fullmatch(r"orire-[a-f0-9]{32}", name):
@@ -134,6 +157,7 @@ def main():
     if not folder.is_dir() or name not in domains():
         raise RuntimeError("Unknown VM")
     if action == "prepare" and len(args) == 5 and all(SHA.fullmatch(s) for s in args[:3]) and all(DIGEST.fullmatch(s) for s in args[3:]):
+        transfer_bundle(name, folder, cfg, args[0], args[1])
         return guest(name, action, *args)
     if action == "stage" and len(args) == 1 and args[0] in STAGES:
         return guest(name, action, *args)
