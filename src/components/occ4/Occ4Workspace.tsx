@@ -206,7 +206,7 @@ export function Occ4Workspace() {
   // run it and clear the flag (inside rAF, off the effect body), so the user
   // never has to re-issue the command.
   useEffect(() => {
-    if (busy || !pending || !cvReady || !roleReady) return;
+    if (busy || loadFailed || !pending || !cvReady || !roleReady) return;
     const next = pending;
     const id = requestAnimationFrame(() => {
       setPending(null);
@@ -214,7 +214,7 @@ export function Occ4Workspace() {
       handleRef.current(next, "");
     });
     return () => cancelAnimationFrame(id);
-  }, [pending, cvReady, roleReady, busy]);
+  }, [pending, cvReady, roleReady, busy, loadFailed]);
 
   // On mount, list the user's saved conversations in the sidebar (metadata only).
   // Opening one fetches its transcript on demand.
@@ -240,13 +240,13 @@ export function Occ4Workspace() {
   const autoSave = plan === "career";
   const activeBackendId = conversations.find((c) => c.id === activeId)?.backendId;
   useEffect(() => {
-    if (!autoSave || busy || transcript.length === 0 || saveState === "saving" || saveState === "error") return;
+    if (!autoSave || busy || loadFailed || transcript.length === 0 || saveState === "saving" || saveState === "error") return;
     if (savedSig.current.get(activeBackendId ?? activeId) === saveSig()) return;
     const t = setTimeout(() => void saveActive(), 1500);
     return () => clearTimeout(t);
     // saveActive reads the latest state through its own closure on each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoSave, busy, transcript, saveState, activeBackendId, activeId, cvDocId, description]);
+  }, [autoSave, busy, loadFailed, transcript, saveState, activeBackendId, activeId, cvDocId, description]);
 
   function captureSnapshot(): ConvSnapshot {
     return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId };
@@ -339,7 +339,7 @@ export function Occ4Workspace() {
     // busy; this locks navigation for the same reason.
     if (busy || historyLock.current) return;
     if (id === activeId) return;
-    snapshots.current.set(activeId, captureSnapshot());
+    if (!loadFailed) snapshots.current.set(activeId, captureSnapshot());
     const snap = snapshots.current.get(id);
     const target = conversations.find((c) => c.id === id);
     setActiveId(id);
@@ -847,6 +847,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   }
 
   function handle(intent: Intent, text: string) {
+    if (busy || loadFailed || historyLock.current) return;
     // The v4 Copilot follows the CV Studio's plan rules, however the action was asked for.
     const lock = intent in CHAT_ACTION_LABEL ? actionLock(plan, intent as ChatIntent) : null;
     if (lock) return push(<CardRow>{renderActionLock(CHAT_ACTION_LABEL[intent as ChatIntent], lock)}</CardRow>);
@@ -1121,6 +1122,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                   </label>
                 </div>
                 <textarea
+                  disabled={busy || loadFailed}
                   value={cv}
                   onChange={(e) => { setCv(e.target.value); setCvDocId(null); }}
                   onBlur={structurePastedCv}
@@ -1146,6 +1148,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                   </label>
                 </div>
                 <textarea
+                  disabled={busy || loadFailed}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="…or paste the role's job description"
@@ -1162,7 +1165,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                 <Button
                   variant="gold"
                   size="sm"
-                  disabled={!cvReady || !roleReady || busy}
+                  disabled={!cvReady || !roleReady || busy || loadFailed}
                   onClick={() => {
                     setContextOpen(false);
                     send("Review my CV against the JD", "review");
@@ -1173,7 +1176,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={!cvReady || !roleReady || busy}
+                  disabled={!cvReady || !roleReady || busy || loadFailed}
                   onClick={() => {
                     setContextOpen(false);
                     send("Keyword coverage", "match");
