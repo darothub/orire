@@ -240,7 +240,7 @@ export function Occ4Workspace() {
   const autoSave = plan === "career";
   const activeBackendId = conversations.find((c) => c.id === activeId)?.backendId;
   useEffect(() => {
-    if (!autoSave || busy || loadFailed || transcript.length === 0 || saveState === "saving" || saveState === "error") return;
+    if (!autoSave || busy || loadFailed || transcript.length === 0 || saveState === "error") return;
     if (savedSig.current.get(activeBackendId ?? activeId) === saveSig()) return;
     const t = setTimeout(() => void saveActive(), 1500);
     return () => clearTimeout(t);
