@@ -42,9 +42,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run lint
-      - run: npm run architecture:test
-      - run: npm run architecture:check
+      - run: node scripts/validation/run.mjs static
       - name: Checkout fixed legacy architecture baseline
         uses: actions/checkout@v4
         with:
@@ -64,13 +62,11 @@ jobs:
           ORIRE_ARCH_PREVIOUS_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '56cb867b7f1349d799f551040c50e672905e6c0d' }}
         run: |
           trap 'rm -rf .architecture-baseline .architecture-previous' EXIT
-          npm run architecture:legacy
+          node scripts/validation/run.mjs legacy
       # Generate Next's route/layout/page type defs (.next/types/**) that
       # tsconfig includes — without them a fresh checkout fails on the
       # generated globals (e.g. LayoutProps). Lighter than a full build.
-      - run: npx next typegen
-      - run: npx tsc --noEmit
-      - run: npm test
+      - run: node scripts/validation/run.mjs types-unit
 
   e2e:
     name: E2E · Playwright
@@ -124,7 +120,7 @@ jobs:
         if: steps.docs.outputs.skip != 'true'
       - name: Apply Prisma schema to CI Postgres
         if: steps.docs.outputs.skip != 'true'
-        run: npx prisma migrate deploy
+        run: node scripts/validation/run.mjs migrate
       - name: Cache Playwright browsers
         if: steps.docs.outputs.skip != 'true'
         uses: actions/cache@v4
@@ -140,11 +136,11 @@ jobs:
       - name: Install Playwright Chromium browser
         if: steps.docs.outputs.skip != 'true'
         timeout-minutes: 8
-        run: npx playwright install chromium
+        run: node scripts/validation/run.mjs browser-install
       - name: Verify Chromium can launch
         if: steps.docs.outputs.skip != 'true'
         timeout-minutes: 2
-        run: node -e 'const { chromium } = require("@playwright/test"); chromium.launch({headless:true}).then(b => b.close()).catch(e => { console.error(e); process.exit(1); });'
+        run: node scripts/validation/run.mjs browser-verify
       - name: Cache Next.js incremental build data
         if: steps.docs.outputs.skip != 'true'
         uses: actions/cache@v4
@@ -160,7 +156,7 @@ jobs:
       - name: Build once for browser tests
         if: steps.docs.outputs.skip != 'true'
         timeout-minutes: 8
-        run: npm run build
+        run: node scripts/validation/run.mjs build
       - name: Record build elapsed time
         if: steps.docs.outputs.skip != 'true'
         env:
@@ -197,10 +193,7 @@ jobs:
           ORIRE_V4_BETA_EMAILS: "v4-beta-ci@orire.test"
           ORIRE_OCC_ENABLED: "true"
           ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test"
-        run: |
-          for mode in off beta public; do
-            ORIRE_V4_ROLLOUT_MODE="$mode" npx playwright test e2e/v4-rollout.spec.ts e2e/v4-occ-retirement.spec.ts --project=chromium || exit 1
-          done
+        run: node scripts/validation/run.mjs rollout
       - name: Verify independent OCC AI kill switch
         if: steps.docs.outputs.skip != 'true'
         timeout-minutes: 5
@@ -208,7 +201,7 @@ jobs:
           ORIRE_V4_ENABLED: "true"
           ORIRE_V4_ROLLOUT_MODE: "public"
           ORIRE_OCC_ENABLED: "false"
-        run: npx playwright test e2e/v4-occ-authorization.spec.ts e2e/career-data.spec.ts --project=chromium
+        run: node scripts/validation/run.mjs ai-off
       - name: Run V4 Copilot browser regression
         if: steps.docs.outputs.skip != 'true'
         timeout-minutes: 8
@@ -217,7 +210,7 @@ jobs:
           ORIRE_V4_ROLLOUT_MODE: "public"
           ORIRE_OCC_ENABLED: "true"
           ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test"
-        run: npx playwright test e2e/v4-copilot.spec.ts e2e/v4-occ-resources.spec.ts e2e/v4-occ-authorization.spec.ts e2e/occ-legacy-api.spec.ts e2e/career-data.spec.ts --project=chromium
+        run: node scripts/validation/run.mjs copilot
       - name: Preserve OCC screenshots before the full regression replaces the report
         if: ${{ !cancelled() && steps.docs.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v4
@@ -231,11 +224,11 @@ jobs:
       - name: Run PR critical smoke
         if: steps.docs.outputs.skip != 'true' && steps.tier.outputs.mode == 'smoke'
         timeout-minutes: 12
-        run: npx playwright test --grep '@smoke'
+        run: node scripts/validation/run.mjs smoke
       - name: Run full Playwright regression
         if: steps.docs.outputs.skip != 'true' && steps.tier.outputs.mode == 'full'
         timeout-minutes: 18
-        run: npm run test:e2e
+        run: node scripts/validation/run.mjs full
       - name: Upload Playwright report
         if: ${{ !cancelled() && steps.docs.outputs.skip != 'true' }}
         uses: actions/upload-artifact@v4
