@@ -17,7 +17,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, 'feat/occ-*']
+    branches: [main, 'feat/**', 'fix/**', 'refactor/**', 'test/**', 'chore/**']
   workflow_dispatch:
 
 # Cancel superseded runs on the same ref (e.g. rapid pushes to a PR branch).
@@ -52,16 +52,16 @@ jobs:
       - name: Checkout trusted predecessor
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.event.before || '56cb867b7f1349d799f551040c50e672905e6c0d' }}
+          ref: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || 'main' }}
           path: .architecture-previous
           persist-credentials: false
       - name: Prevent growth of legacy cross-domain dependencies
         env:
           ORIRE_ARCH_BASELINE: ${{ github.workspace }}/.architecture-baseline
           ORIRE_ARCH_PREVIOUS: ${{ github.workspace }}/.architecture-previous
-          ORIRE_ARCH_PREVIOUS_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '56cb867b7f1349d799f551040c50e672905e6c0d' }}
         run: |
           trap 'rm -rf .architecture-baseline .architecture-previous' EXIT
+          export ORIRE_ARCH_PREVIOUS_SHA=$(git -C .architecture-previous rev-parse HEAD)
           node scripts/validation/run.mjs legacy
       # Generate Next's route/layout/page type defs (.next/types/**) that
       # tsconfig includes — without them a fresh checkout fails on the
