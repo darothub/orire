@@ -149,7 +149,9 @@ export function Occ4Workspace() {
   const [activeId, setActiveId] = useState("c1");
   const [transcript, setTranscript] = useState<SavedOccTurn[]>([]);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const historyLock = useRef(false);
+  const [historyError, setHistoryError] = useState("");
   // An action the user asked for that's waiting on missing CV/JD context. Once
   // both are present it runs automatically (resume effect), so a gated action
   // never dead-ends.
@@ -160,7 +162,7 @@ export function Occ4Workspace() {
   // Transcript length last written to the server, per saved conversation (or local id before its first save).
   const savedSig = useRef<Map<string, string>>(new Map());
   // What the server holds for a chat: its length and the context it was saved with.
-  const saveSig = () => `${transcript.length}:${cvDocId ?? ""}:${roleReady ? description.length : 0}`;
+  const saveSig = () => JSON.stringify([transcript, cvDocId, roleReady ? description : ""]);
 
   // Every plan can chat with its own reply allowance. Some actions need a higher plan.
   const plan = useUsageStore((st) => st.summary?.plan);
@@ -171,7 +173,7 @@ export function Occ4Workspace() {
   const roleReady = description.trim().length >= 30;
   // In-flight work on the active conversation. While busy, navigation between
   // conversations is locked so a resolving run can't write into another thread.
-  const busy = running || !!uploading;
+  const busy = running || !!uploading || historyBusy || saveState === "saving";
 
   useEffect(() => { descriptionRef.current = description; }, [description]);
   useEffect(() => { liveDraftRef.current = draft; }, [draft]);
@@ -237,13 +239,13 @@ export function Occ4Workspace() {
   const autoSave = plan === "career";
   const activeBackendId = conversations.find((c) => c.id === activeId)?.backendId;
   useEffect(() => {
-    if (!autoSave || running || transcript.length === 0 || saveState === "saving" || saveState === "error") return;
+    if (!autoSave || busy || transcript.length === 0 || saveState === "saving" || saveState === "error") return;
     if (savedSig.current.get(activeBackendId ?? activeId) === saveSig()) return;
     const t = setTimeout(() => void saveActive(), 1500);
     return () => clearTimeout(t);
     // saveActive reads the latest state through its own closure on each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoSave, running, transcript, saveState, activeBackendId, activeId, cvDocId, description]);
+  }, [autoSave, busy, transcript, saveState, activeBackendId, activeId, cvDocId, description]);
 
   function captureSnapshot(): ConvSnapshot {
     return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId };
@@ -272,8 +274,8 @@ export function Occ4Workspace() {
   }
   function newConversation() {
     setNavOpen(false);
-    setConfirmDel(null);
-    if (busy) return;
+    setHistoryError("");
+    if (busy || historyLock.current) return;
     // Don't stack empty conversations: if the current one is untouched, stay on
     // it; otherwise reuse any existing empty one before creating a fresh one.
     if (isEmptyConversation(activeId)) return;
@@ -289,14 +291,26 @@ export function Occ4Workspace() {
   // saved ones are also removed server-side (userId-scoped). The active one is
   // replaced by the next in the list, and we always keep at least one.
   async function deleteConversation(id: string) {
-    if (busy) return;
+    if (busy || historyLock.current) return;
     const c = conversations.find((x) => x.id === id);
     if (!c) return;
-    setConfirmDel(null);
-    snapshots.current.delete(id);
+    setHistoryError("");
     if (c.backendId) {
-      void fetch(`/api/occ/conversations/${encodeURIComponent(c.backendId)}`, { method: "DELETE" }).catch(() => {});
+      historyLock.current = true;
+      setHistoryBusy(true);
+      try {
+        const response = await fetch(`/api/occ/conversations/${encodeURIComponent(c.backendId)}`, { method: "DELETE" });
+        if (!response.ok) throw new Error("Delete failed");
+      } catch {
+        setHistoryError("Could not delete this conversation. Your chat has been kept; retry or reload.");
+        return;
+      } finally {
+        historyLock.current = false;
+        setHistoryBusy(false);
+      }
     }
+    snapshots.current.delete(id);
+    savedSig.current.delete(c.backendId ?? id);
     const remaining = conversations.filter((x) => x.id !== id);
     if (remaining.length === 0) {
       const nid = "c" + (++convSeq.current);
@@ -316,11 +330,11 @@ export function Occ4Workspace() {
   }
   function switchConversation(id: string) {
     setNavOpen(false);
-    setConfirmDel(null);
+    setHistoryError("");
     // Don't switch mid-run: a conversation's in-flight result must land in its
     // own thread, never leak into another. The composer is already locked while
     // busy; this locks navigation for the same reason.
-    if (busy) return;
+    if (busy || historyLock.current) return;
     if (id === activeId) return;
     snapshots.current.set(activeId, captureSnapshot());
     const snap = snapshots.current.get(id);
@@ -336,9 +350,11 @@ export function Occ4Workspace() {
     }
   }
   async function loadSavedTranscript(backendId: string) {
+    historyLock.current = true;
+    setHistoryBusy(true);
     try {
       const r = await fetch(`/api/occ/conversations/${encodeURIComponent(backendId)}`, { cache: "no-store" });
-      if (!r.ok) return;
+      if (!r.ok) throw new Error("Load failed");
       const data = await r.json();
       const msgs: { sender: string; text: string }[] = Array.isArray(data.conversation?.messages) ? data.conversation.messages : [];
       setTranscript(msgs.map((m) => ({ role: m.sender === "you" ? "you" : "OCC", text: m.text })));
@@ -349,7 +365,7 @@ export function Occ4Workspace() {
       if (job) { setDescription(job); setRoleFileName(""); }
       if (doc) openVersion(doc, true);
       // Restoration notice is presentation only; never insert it into saved history.
-      savedSig.current.set(backendId, `${msgs.length}:${doc?.id ?? ""}:${job.length}`);
+      savedSig.current.set(backendId, JSON.stringify([msgs.map(m => ({ role: m.sender === "you" ? "you" : "OCC", text: m.text })), doc?.id ?? null, job]));
       push(<ChatMessage role="bot">{restoredNote(!!doc, !!job, !!ctx?.cvDocumentId && !doc, doc?.title)}</ChatMessage>);
       for (const m of msgs) {
         push(
@@ -359,13 +375,18 @@ export function Occ4Workspace() {
         );
       }
     } catch {
-      // Offline or gone — leave the fresh conversation as-is.
+      setHistoryError("Could not load this conversation. Reload before continuing.");
+      setSaveState("error");
+    } finally {
+      historyLock.current = false;
+      setHistoryBusy(false);
     }
   }
   // Explicit save of the active conversation's transcript (text only; CV/JD are
   // never persisted). Upserts by the stored backend id.
   async function saveActive() {
-    if (saveState === "saving" || transcript.length === 0) return;
+    if (busy || historyLock.current || transcript.length === 0) return;
+    historyLock.current = true;
     setSaveState("saving");
     const active = conversations.find((c) => c.id === activeId);
     const title = active && active.title !== "New conversation" ? active.title : (transcript[0]?.text.slice(0, 60) || "Conversation");
@@ -385,6 +406,8 @@ export function Occ4Workspace() {
       setSaveState("saved");
     } catch {
       setSaveState("error");
+    } finally {
+      historyLock.current = false;
     }
   }
 
@@ -911,7 +934,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   async function uploadDocument(kind: "cv" | "jobDescription", event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
-    if (!file || uploading || running) return;
+    if (!file || busy || historyLock.current) return;
     const ext = file.name.split(".").pop()?.toLowerCase();
     if (!ext || !["pdf", "docx", "txt"].includes(ext)) {
       setUploadError("Upload a PDF, DOCX or TXT document.");
@@ -986,12 +1009,13 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       autoSave={autoSave}
       onSave={() => void saveActive()}
       saveLabel={plan !== undefined && plan !== "career" ? "Saved chats are on Career" : saveLabelFor(saveState, autoSave)}
-      canSave={transcript.length > 0 && saveState !== "saving" && plan === "career"}
+      canSave={!busy && transcript.length > 0 && plan === "career"}
       onChoose={() => setNavOpen(false)}
     />
   );
   const mainEl = (
       <main className="occ4-main">
+        {historyError && <p role="alert">{historyError}</p>}
         <header className="occ4-head">
           <button type="button" className="occ4-navtoggle" aria-label="Conversations" onClick={() => setNavOpen(true)}>☰</button>
           <div className="occ4-modepick">
@@ -1086,7 +1110,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                     <input
                       type="file"
                       accept=".pdf,.docx,.txt"
-                      disabled={!!uploading || running}
+                      disabled={busy}
                       onChange={(e) => void uploadDocument("cv", e)}
                     />
                   </label>
@@ -1111,7 +1135,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                     <input
                       type="file"
                       accept=".pdf,.docx,.txt"
-                      disabled={!!uploading || running}
+                      disabled={busy}
                       onChange={(e) => void uploadDocument("jobDescription", e)}
                     />
                   </label>
@@ -1133,7 +1157,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                 <Button
                   variant="gold"
                   size="sm"
-                  disabled={!cvReady || !roleReady || !!uploading || running}
+                  disabled={!cvReady || !roleReady || busy}
                   onClick={() => {
                     setContextOpen(false);
                     send("Review my CV against the JD", "review");
@@ -1144,7 +1168,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={!cvReady || !roleReady || !!uploading || running}
+                  disabled={!cvReady || !roleReady || busy}
                   onClick={() => {
                     setContextOpen(false);
                     send("Keyword coverage", "match");
@@ -1167,7 +1191,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
               {contextOpen ? "Hide CV & JD" : cvReady && roleReady ? "CV & JD ✓" : "Add CV & JD"}
             </button>
             {CHIPS.map((c) => (
-              <button key={c.intent} type="button" className="occ4-chip" title={c.hint} disabled={running} onClick={() => send(c.label, c.intent)}>
+              <button key={c.intent} type="button" className="occ4-chip" title={c.hint} disabled={busy} onClick={() => send(c.label, c.intent)}>
                 {c.label}
               </button>
             ))}
@@ -1190,13 +1214,13 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                     : "Ask Orire to do something…"
               }
               aria-label="Message the Career Copilot"
-              disabled={running}
+              disabled={busy}
             />
             <button
               type="button"
               className="occ4-send"
               aria-label="Send"
-              disabled={running}
+              disabled={busy}
               onClick={() => {
                 send(input);
                 setInput("");
