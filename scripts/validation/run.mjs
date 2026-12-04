@@ -36,9 +36,10 @@ function browser(label, args, flags) {
     if (out && existsSync("test-results")) cpSync("test-results", resolve(out, "attachments"), { recursive: true });
   }
 }
-function checkDb() {
-  const url = validateDatabase(process.env.DATABASE_URL);
-  if (validateDatabase(process.env.DIRECT_URL) !== url) throw new Error("DATABASE_URL and DIRECT_URL must match.");
+export function checkDb(env = process.env) {
+  if (!env.DATABASE_URL || !env.DIRECT_URL) throw new Error("Both disposable DATABASE_URL and DIRECT_URL are required.");
+  const url = validateDatabase(env.DATABASE_URL);
+  if (validateDatabase(env.DIRECT_URL) !== url) throw new Error("DATABASE_URL and DIRECT_URL must match.");
 }
 export function execute(stage) {
   switch (stage) {
