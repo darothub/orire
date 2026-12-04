@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { requiredStages, browserTiers, evidenceErrors, readBrowserReport } from "./evidence.mjs";
 
 const mode = process.argv[2] ?? "pr";
@@ -19,10 +19,15 @@ if (!Object.hasOwn(modes, mode)) throw new Error("Expected fast, build, e2e, pr 
 if (Number(process.versions.node.split(".")[0]) !== 24) throw new Error("Node.js 24 is required (same as CI).");
 if (git("status", "--porcelain", "--untracked-files=all")) throw new Error("Commit your changes and clean untracked files before candidate validation.");
 const branch = git("symbolic-ref", "--short", "HEAD");
+if (mode === "ready") {
+  const remote = git("remote", "get-url", "origin");
+  if (!/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)darothub\/orire(?:\.git)?\/?$/i.test(remote)) throw new Error("PR reporting requires the Orire GitHub origin.");
+  cmd("gh", ["auth", "status", "--hostname", "github.com"]);
+}
 if (mode === "ready" && branch === "main") throw new Error("PR creation requires a feature branch.");
 const commit = git("rev-parse", "HEAD");
 const tree = git("rev-parse", "HEAD^{tree}");
-git("fetch", "origin", "main");
+git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main");
 const base = git("rev-parse", "refs/remotes/origin/main");
 git("merge-base", "--is-ancestor", base, commit);
 const baseline = JSON.parse(readFileSync("docs/releases/v4/legacy-exceptions.json", "utf8")).baseline;
@@ -34,7 +39,7 @@ const reportDir = resolve(root, ".orire-validation", commit, new Date().toISOStr
 mkdirSync(reportDir, { recursive: true, mode: 0o700 });
 const created = [];
 let container;
-const report = { version: 1, commit, base, tree, nodeMajor: 24, node: process.version, platform: process.platform, architecture: process.arch, startedAt: new Date().toISOString(), stages: [], browsers: [], passed: false, source: "local-untrusted" };
+const report = { version: 1, commit, base, tree, lockfileDigest: createHash("sha256").update(readFileSync("package-lock.json")).digest("hex"), nodeMajor: 24, node: process.version, platform: process.platform, architecture: process.arch, startedAt: new Date().toISOString(), stages: [], browsers: [], passed: false, source: "local-untrusted" };
 function worktree(path, revision) { git("worktree", "add", "--detach", path, revision); created.push(path); }
 function sleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
 try {
@@ -76,8 +81,11 @@ try {
   cmd("npm", ["ci"], { cwd: checkout, env });
   report.npm = cmd("npm", ["--version"], { capture: true, cwd: checkout, env });
   for (const stage of modes[mode]) {
-    cmd("node", ["scripts/validation/run.mjs", stage], { cwd: checkout, env });
-    report.stages.push(JSON.parse(readFileSync(join(reportDir, stage + ".json"), "utf8")));
+    try { cmd("node", ["scripts/validation/run.mjs", stage], { cwd: checkout, env }); }
+    finally {
+      const stagePath = join(reportDir, stage + ".json");
+      if (existsSync(stagePath)) report.stages.push(JSON.parse(readFileSync(stagePath, "utf8")));
+    }
   }
   if (modes[mode].includes("full")) report.browsers = browserTiers.map(tier => readBrowserReport(reportDir, tier));
   report.passed = true;
@@ -86,7 +94,7 @@ try {
     if (errors.length) throw new Error(errors.join("; "));
   }
   if (git("rev-parse", "HEAD") !== commit || git("status", "--porcelain", "--untracked-files=all")) throw new Error("Working checkout changed during validation.");
-  git("fetch", "origin", "main");
+  git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main");
   if (git("rev-parse", "refs/remotes/origin/main") !== base) throw new Error("main changed during validation; rebase and run again.");
 } catch (error) {
   report.passed = false;
@@ -106,7 +114,11 @@ if (report.passed && mode === "ready") {
   // This is a developer-side gate, not trusted remote attestation.
   // GitHub CI still verifies independently until a restricted reporter is provisioned.
   if (git("rev-parse", "HEAD") !== commit || git("status", "--porcelain", "--untracked-files=all")) throw new Error("Candidate changed before push.");
-  cmd("git", ["push", "-u", "origin", commit + ":refs/heads/" + branch]);
+  git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main");
+  if (git("rev-parse", "refs/remotes/origin/main") !== base) throw new Error("main advanced before push; revalidate.");
+  cmd("git", ["push", "-u", "origin", commit + ":refs/heads/" + branch], { env: { ...process.env, ORIRE_VALIDATED_REPORT: join(reportDir, "evidence.json") } });
+  // Advisory status only: a developer credential is NOT a trusted validator.
+  cmd("gh", ["api", "--method", "POST", "repos/darothub/orire/statuses/" + commit, "-f", "state=success", "-f", "context=orire/local-evidence", "-f", "description=Local checks passed; base " + base]);
   const body = ["Local validation passed (developer-provided evidence; independent CI still required).", "", "Candidate: " + commit, "Base: " + base, "Tree: " + tree, "", ...report.stages.map(s => "- " + s.stage + ": passed"), "", ...report.browsers.map(b => "- " + b.tier + ": " + b.passed + " passed, " + b.skipped + " skipped, 0 failed, 0 flaky")].join("\n");
   cmd("gh", ["pr", "create", "--base", "main", "--head", branch, "--title", git("log", "-1", "--format=%s", commit), "--body", body]);
 }
