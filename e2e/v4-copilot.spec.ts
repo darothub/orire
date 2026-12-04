@@ -90,6 +90,44 @@ test.describe("v4 Copilot", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });
 
+  test("saved history locks navigation during loading and retains a chat on deletion failure", async ({ page, db, e2eUser }, testInfo) => {
+    const chat = await db.occConversation.create({ data: { userId: e2eUser.id, title: "History isolation fixture", messages: { create: { sequence: 0, sender: "OCC", text: "Private saved response" } } } });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/occ/conversations/" + chat.id, async route => {
+      if (route.request().method() === "GET") {
+        await gate;
+        await route.continue();
+      } else {
+        await route.fulfill({ status: 503, json: { error: "Temporary failure" } });
+      }
+    });
+    await page.goto("/app/copilot");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    const saved = page.getByRole("button", { name: /^History isolation fixture/ });
+    const newChat = page.getByRole("button", { name: "New chat", exact: true });
+    const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    try {
+      await saved.click();
+      await expect(newChat).toBeDisabled();
+      await expect(composer).toBeDisabled();
+    } finally { release(); }
+    await expect(page.getByText("Private saved response")).toBeVisible();
+    await expect(newChat).toBeEnabled();
+    await page.getByRole("button", { name: "Delete History isolation fixture" }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Could not delete this conversation" })).toBeVisible();
+    await expect(saved).toBeVisible();
+    expect(await db.occConversation.count({ where: { id: chat.id } })).toBe(1);
+    await testInfo.attach("history-delete-failure", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.unroute("**/api/occ/conversations/" + chat.id);
+    await page.getByRole("button", { name: "Delete History isolation fixture" }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(saved).toHaveCount(0);
+    expect(await db.occConversation.count({ where: { id: chat.id } })).toBe(0);
+  });
+
   test("a Career chat autosaves, reopens after reload and can be deleted", async ({ page, db, e2eUser }) => {
     await page.route("**/api/occ/chat", (route) => route.fulfill({ json: { intent: null, reply: "Here is a short answer." } }));
     await page.goto("/app/copilot");
