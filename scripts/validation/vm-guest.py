@@ -27,7 +27,7 @@ ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/home
 
 def command(args, cwd=None, env=None, worker=False, timeout=600, check=True):
     argv = ["/usr/sbin/runuser", "-u", USER, "--", *args] if worker else args
-    return subprocess.run(argv, cwd=cwd, env=env or ENV, stdout=subprocess.PIPE,
+    return subprocess.run(argv, cwd=cwd, env=env or ENV, stdout=subprocess.DEVNULL if worker and args[0] in ("node", "npm") and "-p" not in args else subprocess.PIPE,
                           stderr=subprocess.DEVNULL, timeout=timeout, check=check)
 
 def git(*args, cwd=None):
@@ -40,8 +40,9 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 def save(state):
-    STATE.write_text(json.dumps(state))
-    STATE.chmod(0o600)
+    fd = os.open(STATE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump(state, stream)
 
 def load():
     return json.loads(STATE.read_text())
@@ -61,6 +62,8 @@ def prepare(commit, base, tree, lock_digest, policy_digest):
         raise ValueError("Invalid identity")
     if not stat.S_ISREG(BUNDLE.lstat().st_mode) or BUNDLE.is_symlink():
         raise RuntimeError("Missing bundle")
+    if ROOT.stat().st_uid != 0 or ROOT.stat().st_mode & 0o022:
+        raise RuntimeError("Unsafe guest state directory")
     WORK.mkdir(mode=0o755)
     mirror = ROOT / "source.git"
     git("clone", "--bare", "--no-local", str(BUNDLE), str(mirror))
@@ -82,7 +85,7 @@ def prepare(commit, base, tree, lock_digest, policy_digest):
         git("checkout", "--detach", revision, cwd=dest)
         git("remote", "remove", "origin", cwd=dest)
     REPORT.mkdir()
-    command(["/usr/bin/chown", "-R", USER + ":" + USER, str(WORK)])
+    command(["/usr/bin/chown", "-R", "--no-dereference", USER + ":" + USER, str(WORK)])
     # Image must already contain offline package/browser/Prisma caches.
     # No guest NIC or controller credentials are available.
     url = "postgresql://orire:orire@127.0.0.1:5432/orire_e2e_vm?schema=public"

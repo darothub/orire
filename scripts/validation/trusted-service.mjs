@@ -33,7 +33,11 @@ try {
     withLease: async (_head, run) => {
       const lease = join(lockRoot, "active");
       mkdirSync(lease, { mode: 0o700 });
-      try { return await run(); } finally { rmdirSync(lease); }
+      const result = await run();
+      // On any failure retain the lease for operator inspection; do not start
+      // a second guest while the previous cleanup may be uncertain.
+      rmdirSync(lease);
+      return result;
     },
   });
   console.log(JSON.stringify({ checkId: result.check.id, runId: result.runId }));

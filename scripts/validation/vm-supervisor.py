@@ -78,15 +78,10 @@ def create(name, folder, args, cfg):
         raise ValueError("Invalid VM policy")
     if args[0] != cfg["imageDigest"] or sha256_file(IMAGE) != args[0]:
         raise ValueError("Guest image digest mismatch")
-    # Network policy must be enforced outside libvirt by the administrator.
-    # A network name alone does not establish host isolation.
-    network = cfg["network"]
-    if network != "orire-validation" or cfg.get("isolationApproved") is not True:
-        raise RuntimeError("Isolated network not approved")
-    net = ET.fromstring(virsh("net-dumpxml", network))
-    if net.find("forward") is not None:
-        raise RuntimeError("Guest network must not use libvirt forwarding")
-    folder.mkdir(mode=0o700)
+    # No NIC is attached. Operator approval still requires a real isolation test.
+    if cfg.get("isolationApproved") is not True:
+        raise RuntimeError("Isolation not approved")
+    folder.mkdir(mode=0o750)
     disk = folder / "disk.qcow2"
     run([QEMU_IMG, "create", "-f", "qcow2", "-F", "qcow2", "-b", str(IMAGE), str(disk), "40G"])
     domain = ET.Element("domain", type="kvm")
@@ -111,6 +106,9 @@ def create(name, folder, args, cfg):
     ET.ElementTree(domain).write(xml, encoding="unicode")
     virsh("define", str(xml))
     virsh("start", name)
+    active = ET.fromstring(virsh("dumpxml", name))
+    if any(active.findall("devices/" + kind) for kind in ("interface", "filesystem", "hostdev", "redirdev")):
+        raise RuntimeError("Unexpected guest device")
     for _ in range(30):
         try:
             agent(name, "guest-ping")
@@ -135,7 +133,7 @@ def transfer_bundle(name, folder, cfg, commit, base):
     handle = agent(name, "guest-file-open", {"path": "/var/lib/orire-guest/candidate.bundle", "mode": "wb"})
     try:
         with bundle.open("rb") as stream:
-            while chunk := stream.read(128 * 1024):
+            while chunk := stream.read(48 * 1024):
                 result = agent(name, "guest-file-write", {"handle": handle, "buf-b64": base64.b64encode(chunk).decode()})
                 if result.get("count") != len(chunk):
                     raise RuntimeError("Incomplete guest bundle write")

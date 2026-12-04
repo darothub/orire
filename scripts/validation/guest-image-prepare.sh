@@ -11,7 +11,7 @@ test "$(node -p 'process.versions.node.split(".")[0]')" = 24
 test -f "$SOURCE/package-lock.json"
 test -f "$SOURCE/scripts/validation/vm-guest.py"
 id orire-worker >/dev/null 2>&1 || useradd --create-home --shell /usr/sbin/nologin orire-worker
-install -d -m 0700 /var/lib/orire-guest
+install -d -o root -g root -m 0711 /var/lib/orire-guest
 install -d -m 0755 /opt/orire-cache /usr/local/libexec
 install -m 0755 "$SOURCE/scripts/validation/vm-guest.py" /usr/local/libexec/orire-guest
 # Cache dependencies only from reviewed policy. Build as worker, never root.
@@ -23,6 +23,7 @@ install -d -o orire-worker -g orire-worker -m 0755 /opt/orire-cache/browsers
 runuser -u orire-worker -- env HOME=/home/orire-worker PATH=/usr/local/bin:/usr/bin:/bin PLAYWRIGHT_BROWSERS_PATH=/opt/orire-cache/browsers bash -c 'cd "$1"; npm ci --no-audit --no-fund; npx --no-install playwright install chromium; npm cache verify' _ "$TMP"
 # Prisma's generated engines and browser executables must be available offline.
 # npm ci --offline in a fresh checkout must pass before approving the image.
+systemctl start postgresql
 runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "CREATE ROLE orire LOGIN PASSWORD 'orire';"
 runuser -u postgres -- createdb -O orire orire_e2e_vm
 systemctl enable postgresql qemu-guest-agent

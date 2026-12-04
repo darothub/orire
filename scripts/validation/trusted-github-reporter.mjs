@@ -11,7 +11,7 @@ const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url")
 // environments. Installation tokens are restricted to this repository.
 export function createAppReporter({ appId, installationId, repositoryId, appPrivateKey, fetchImpl = fetch, now = Date.now }) {
   if (![appId, installationId, repositoryId].every(integer)) throw new Error("Invalid GitHub App configuration");
-  const key = createPrivateKey(appPrivateKey);
+  const key = appPrivateKey?.type === "private" ? appPrivateKey : createPrivateKey(appPrivateKey);
   if (key.asymmetricKeyType !== "rsa") throw new Error("GitHub App requires an RSA private key");
   async function request(path, token, method = "GET", body) {
     const response = await fetchImpl(origin + path, {
