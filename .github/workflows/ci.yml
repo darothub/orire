@@ -196,7 +196,6 @@ jobs:
           ORIRE_V4_ENABLED: "true"
           ORIRE_V4_BETA_EMAILS: "v4-beta-ci@orire.test"
           ORIRE_OCC_ENABLED: "true"
-          ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test"
         run: |
           for mode in off beta public; do
             ORIRE_V4_ROLLOUT_MODE="$mode" npx playwright test e2e/v4-rollout.spec.ts e2e/v4-occ-retirement.spec.ts --project=chromium || exit 1
@@ -216,7 +215,6 @@ jobs:
           ORIRE_V4_ENABLED: "true"
           ORIRE_V4_ROLLOUT_MODE: "public"
           ORIRE_OCC_ENABLED: "true"
-          ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test"
         run: npx playwright test e2e/v4-copilot.spec.ts e2e/v4-occ-resources.spec.ts e2e/v4-occ-authorization.spec.ts e2e/occ-legacy-api.spec.ts e2e/career-data.spec.ts --project=chromium
       - name: Preserve OCC screenshots before the full regression replaces the report
         if: ${{ !cancelled() && steps.docs.outputs.skip != 'true' }}
