@@ -50,7 +50,10 @@ export function execute(stage) {
     case "legacy": npm("run", "architecture:legacy"); break;
     case "types-unit": npx("next", "typegen"); npx("tsc", "--noEmit"); npm("test"); break;
     case "build": checkDb(); npm("run", "build"); break;
-    case "prepare-e2e": checkDb(); npx("prisma", "migrate", "deploy"); npx("playwright", "install", "chromium"); run("node", ["-e", 'require("@playwright/test").chromium.launch({headless:true}).then(b=>b.close()).catch(e=>{console.error(e);process.exit(1)})']); break;
+    case "migrate": checkDb(); npx("prisma", "migrate", "deploy"); break;
+    case "browser-install": npx("playwright", "install", "chromium"); break;
+    case "browser-verify": run("node", ["-e", 'require("@playwright/test").chromium.launch({headless:true}).then(b=>b.close()).catch(e=>{console.error(e);process.exit(1)})']); break;
+    case "prepare-e2e": execute("migrate"); execute("browser-install"); execute("browser-verify"); break;
     case "rollout": checkDb(); for (const mode of rollout) browser("rollout-" + mode, ["e2e/v4-rollout.spec.ts", "e2e/v4-occ-retirement.spec.ts", "--project=chromium"], { ORIRE_V4_ENABLED: "true", ORIRE_V4_ROLLOUT_MODE: mode, ORIRE_V4_BETA_EMAILS: "v4-beta-ci@orire.test", ORIRE_OCC_ENABLED: "true", ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test" }); break;
     case "ai-off": checkDb(); browser(stage, [...tiers[stage], "--project=chromium"], { ORIRE_V4_ENABLED: "true", ORIRE_V4_ROLLOUT_MODE: "public" }); break;
     case "copilot": checkDb(); browser(stage, [...tiers[stage], "--project=chromium"], { ORIRE_V4_ENABLED: "true", ORIRE_V4_ROLLOUT_MODE: "public", ORIRE_OCC_ENABLED: "true", ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test" }); break;
