@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { evidenceErrors, browserTiers, requiredStages, readBrowserReport } from "./evidence.mjs";
 
@@ -28,12 +28,13 @@ export function verifyLocalEvidence(file, identity) {
   }
 }
 export function findLocalEvidence(root, identity, explicit) {
-  if (explicit) return verifyLocalEvidence(explicit, identity);
   const dir = join(root, ".orire-validation", identity.commit);
   if (!existsSync(dir)) return { errors: ["No local evidence for this commit"] };
   // Only use the most recent attempt: a later failure invalidates older success.
   const attempts = readdirSync(dir, { withFileTypes: true }).filter(x => x.isDirectory()).map(x => x.name).sort().reverse();
   if (!attempts.length) return { errors: ["No validation attempts"] };
-  return verifyLocalEvidence(join(dir, attempts[0], "evidence.json"), identity);
+  const latest = join(dir, attempts[0], "evidence.json");
+  if (explicit && resolve(explicit) !== resolve(latest)) return { errors: ["Explicit evidence must reference the latest attempt"] };
+  return verifyLocalEvidence(latest, identity);
 }
 export const digest = bytes => createHash("sha256").update(bytes).digest("hex");
