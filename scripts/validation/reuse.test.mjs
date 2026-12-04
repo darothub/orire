@@ -55,9 +55,10 @@ test("nonzero command exit cannot qualify even when stage is marked passed", t =
   assert.notEqual(verifyLocalEvidence(file, identity).errors.length, 0);
 });
 test("latest failed or incomplete attempt prevents reuse of older success", t => {
-  const { root, parent } = fixture(t);
+  const { root, parent, file } = fixture(t);
   mkdirSync(join(parent, "2026-12-04T09-00-00.000Z"));
   assert.notEqual(findLocalEvidence(root, identity).errors.length, 0);
+  assert.notEqual(findLocalEvidence(root, identity, file).errors.length, 0);
 });
 test("untrusted developer evidence cannot claim a trusted source", t => {
   const { file, report } = fixture(t);
