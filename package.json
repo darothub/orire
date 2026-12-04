@@ -41,7 +41,7 @@
     "validate:build": "node scripts/validation/local.mjs build",
     "validate:e2e": "node scripts/validation/local.mjs e2e",
     "validate:pr": "node scripts/validation/local.mjs pr",
-    "pr:ready": "node scripts/validation/local.mjs ready"
+    "pr:ready": "node scripts/validation/pr-ready.mjs"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.3",
