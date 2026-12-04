@@ -67,7 +67,7 @@ describe("GitHub Actions CI workflow", () => {
     expect(stepBlock(workflow, "Verify Chromium can launch")).toMatch(/^\s*timeout-minutes: 2$/m);
     expect(stepBlock(workflow, "Install Playwright Chromium browser")).toMatch(/^\s*timeout-minutes: 8$/m);
     expect(workflow).toContain("name: Run full Playwright regression");
-    expect(workflow).toContain("run: node scripts/validation/run.mjs smoke");
+    expect(workflow).not.toContain("run: node scripts/validation/run.mjs smoke");
     expect(stage("smoke")).toContain('["--grep", "@smoke"]');
     for (const name of ["rollout", "ai-off", "copilot"]) expect(workflow).toContain("run: node scripts/validation/run.mjs " + name);
   });
@@ -84,27 +84,20 @@ describe("GitHub Actions CI workflow", () => {
     expect(e2e).toContain("path: .next/cache");
     expect(e2e).toContain("name: Build once for browser tests");
     expect(e2e).toContain("name: Record build elapsed time");
-    expect(e2e).toContain("Choose PR smoke or full regression");
+    expect(e2e).not.toContain("Choose PR smoke or full regression");
   });
 
-  it("selects full regression when shared fixtures or any E2E spec changes", () => {
-    const selection = stepBlock(workflow, "Choose PR smoke or full regression");
-    const expression = selection.match(/grep -Eq '([^']+)'/);
-    expect(expression).not.toBeNull();
-    const fullSuite = new RegExp(expression![1]);
-    for (const path of ["e2e/fixtures.ts", "e2e/session.ts", "e2e/database.ts", "e2e/onboarding-tour-a11y.spec.ts", "playwright.config.ts"]) {
-      expect(fullSuite.test(path), path).toBe(true);
-    }
-    expect(fullSuite.test("src/lib/content/guides.ts")).toBe(false);
-  });
-
-  it("preserves the required E2E job for documentation-only PRs", () => {
-    expect(workflow).toContain("name: Classify documentation-only PR");
-    expect(workflow).toContain("id: docs");
-    expect(workflow).toContain("git diff --name-only");
-    expect(workflow).toContain("steps.docs.outputs.skip != 'true'");
+  it("runs the full suite unconditionally whenever hosted reuse is unavailable", () => {
+    const full = stepBlock(workflow, "Run full Playwright regression");
+    expect(full).not.toMatch(/^\s*if:/m);
+    expect(workflow).not.toContain("Classify documentation-only PR");
+    expect(workflow).not.toContain("steps.docs.outputs.skip");
     expect(workflow).not.toContain("paths-ignore:");
-    expect(workflow).toContain("name: Run full Playwright regression");
+    expect(full).toContain('ORIRE_E2E_WORKERS: "3"');
+    expect(workflow.match(/run: npm ci --prefer-offline/g)).toHaveLength(2);
+    const config = readFileSync(resolve(root, "playwright.config.ts"), "utf8");
+    expect(config).toContain('process.env.ORIRE_E2E_WORKERS ?? "2"');
+    expect(config).toContain("![2, 3].includes(workers)");
   });
 
   it("does not deploy from CI (Vercel Git integration owns deploys)", () => {

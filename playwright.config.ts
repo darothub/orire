@@ -13,6 +13,8 @@ import { e2eDatabaseUrl } from "./e2e/database";
  */
 const PORT = Number(process.env.E2E_PORT ?? 3100);
 const databaseUrl = e2eDatabaseUrl();
+const workers = Number(process.env.ORIRE_E2E_WORKERS ?? "2");
+if (![2, 3].includes(workers)) throw new Error("Expected 2 or 3 E2E workers");
 
 /**
  * Env for the E2E server. Explicitly validate the disposable database before
@@ -49,7 +51,7 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   // Each test/retry owns its database rows; exercise parallel isolation locally too.
-  workers: 2,
+  workers,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   timeout: 30_000,
   expect: { timeout: 7_000 },
