@@ -1,27 +1,22 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, cpSync, existsSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { e2eDatabaseUrl } from "../../e2e/database.ts";
 
 export const rollout = ["off", "beta", "public"];
 export const tiers = {
   "ai-off": ["e2e/v4-occ-authorization.spec.ts", "e2e/career-data.spec.ts"],
   copilot: ["e2e/v4-copilot.spec.ts", "e2e/v4-occ-resources.spec.ts", "e2e/v4-occ-authorization.spec.ts", "e2e/occ-legacy-api.spec.ts", "e2e/career-data.spec.ts"],
 };
-export function validateDatabase(value) {
-  const url = new URL(value ?? "");
-  if (!["postgres:", "postgresql:"].includes(url.protocol) ||
-      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
-      !/^\/orire_e2e(?:_[a-z0-9_]+)?$/.test(url.pathname) ||
-      [...url.searchParams.keys()].some(key => !["schema", "connection_limit", "pool_timeout", "connect_timeout"].includes(key))) {
-    throw new Error("Validation requires a disposable loopback orire_e2e database.");
-  }
-  return value;
-}
+export const validateDatabase = e2eDatabaseUrl;
 
 const reportDir = process.env.ORIRE_VALIDATION_REPORT_DIR;
+const commands = [];
 function run(command, args, extra = {}) {
   console.log(">", command, ...args);
+  const startedAt = new Date().toISOString();
   const result = spawnSync(command, args, { stdio: "inherit", env: { ...process.env, ...extra } });
+  commands.push({ command, args, startedAt, finishedAt: new Date().toISOString(), exitCode: result.status, signal: result.signal });
   if (result.error || result.status !== 0) throw new Error(command + " failed (" + (result.status ?? result.signal ?? "spawn error") + ")");
 }
 const npm = (...args) => run("npm", args);
@@ -33,9 +28,10 @@ function browser(label, args, flags) {
     mkdirSync(out, { recursive: true, mode: 0o700 });
     env.PLAYWRIGHT_JSON_OUTPUT_FILE = resolve(out, "results.json");
     env.PLAYWRIGHT_HTML_OUTPUT_DIR = resolve(out, "html");
+    env.PLAYWRIGHT_HTML_OPEN = "never";
   }
   try {
-    run("npx", ["--no-install", "playwright", "test", ...args, ...(out ? ["--reporter=list,json,html"] : [])], env);
+    run("npx", ["--no-install", "playwright", "test", "--fail-on-flaky-tests", ...args, ...(out ? ["--reporter=list,json,html"] : [])], env);
   } finally {
     if (out && existsSync("test-results")) cpSync("test-results", resolve(out, "attachments"), { recursive: true });
   }
@@ -70,7 +66,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
   finally {
     if (reportDir && /^[a-z-]+$/.test(stage ?? "")) {
       mkdirSync(reportDir, { recursive: true, mode: 0o700 });
-      writeFileSync(resolve(reportDir, stage + ".json"), JSON.stringify({ stage, startedAt, finishedAt: new Date().toISOString(), passed }, null, 2), { mode: 0o600 });
+      writeFileSync(resolve(reportDir, stage + ".json"), JSON.stringify({ stage, startedAt, finishedAt: new Date().toISOString(), passed, commands }, null, 2), { mode: 0o600 });
     }
   }
 }
