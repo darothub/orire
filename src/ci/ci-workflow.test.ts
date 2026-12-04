@@ -11,6 +11,12 @@ import { describe, expect, it } from "vitest";
 const root = process.cwd();
 const workflowPath = resolve(root, ".github/workflows/ci.yml");
 const workflow = existsSync(workflowPath) ? readFileSync(workflowPath, "utf8") : "";
+const runner = readFileSync(resolve(root, "scripts/validation/run.mjs"), "utf8");
+const stage = (name: string) => {
+  const line = runner.split("\n").find(line => line.trimStart().startsWith(`case "${name}":`));
+  if (!line) throw new Error("Missing shared stage: " + name);
+  return line;
+};
 
 /** Locate a named workflow step without depending on YAML property order. */
 function stepBlock(yaml: string, name: string): string {
@@ -30,26 +36,40 @@ describe("GitHub Actions CI workflow", () => {
     expect(pushBranches).not.toBeNull();
     const branches = pushBranches![1].split(",").map(branch => branch.trim().replace(/^["\x27]|["\x27]$/g, ""));
     expect(branches).toContain("main");
-    expect(branches.every(branch => branch === "main" || branch === "feat/occ-*")).toBe(true);
+    expect(branches.sort()).toEqual(["main", "feat/**", "fix/**", "refactor/**", "test/**", "chore/**"].sort());
   });
 
   it("runs lint, typegen, typecheck and unit tests", () => {
-    expect(workflow).toContain("npm run lint");
-    expect(workflow).toContain("npx next typegen");
-    expect(workflow).toContain("npx tsc --noEmit");
-    expect(workflow).toContain("npm test");
+    expect(workflow).toContain("run: node scripts/validation/run.mjs static");
+    expect(workflow).toContain("run: node scripts/validation/run.mjs types-unit");
+    expect(stage("static")).toContain('npm("run", "lint")');
+    expect(stage("static")).toContain('npm("run", "architecture:test")');
+    expect(stage("static")).toContain('npm("run", "architecture:check")');
+    expect(stage("types-unit")).toContain('npx("next", "typegen")');
+    expect(stage("types-unit")).toContain('npx("tsc", "--noEmit")');
+    expect(stage("types-unit")).toContain('npm("test")');
+    expect(workflow).toContain("node scripts/validation/run.mjs legacy");
+    expect(stage("legacy")).toContain('npm("run", "architecture:legacy")');
   });
 
   it("runs a production build and the Playwright e2e suite", () => {
-    expect(workflow).toContain("npm run build");
-    expect(workflow).toContain("npm run test:e2e");
+    expect(workflow).toContain("run: node scripts/validation/run.mjs build");
+    expect(stage("build")).toContain('npm("run", "build")');
+    expect(workflow).toContain("run: node scripts/validation/run.mjs full");
+    expect(stage("full")).toContain("browser(stage, [], {})");
+    expect(runner).toContain('"playwright", "test", "--fail-on-flaky-tests"');
     expect(workflow).not.toMatch(/^\s*run:\s*npx playwright install-deps chromium\s*$/m);
-    expect(workflow).toContain("playwright install chromium");
+    expect(stepBlock(workflow, "Install Playwright Chromium browser")).toContain("node scripts/validation/run.mjs browser-install");
+    expect(stage("browser-install")).toContain('npx("playwright", "install", "chromium")');
+    expect(stepBlock(workflow, "Verify Chromium can launch")).toContain("node scripts/validation/run.mjs browser-verify");
+    expect(stage("browser-verify")).toContain("chromium.launch");
     expect(workflow).not.toContain("playwright install --with-deps chromium");
     expect(stepBlock(workflow, "Verify Chromium can launch")).toMatch(/^\s*timeout-minutes: 2$/m);
     expect(stepBlock(workflow, "Install Playwright Chromium browser")).toMatch(/^\s*timeout-minutes: 8$/m);
     expect(workflow).toContain("name: Run full Playwright regression");
-    expect(workflow).toContain("npx playwright test --grep '@smoke'");
+    expect(workflow).toContain("run: node scripts/validation/run.mjs smoke");
+    expect(stage("smoke")).toContain('["--grep", "@smoke"]');
+    for (const name of ["rollout", "ai-off", "copilot"]) expect(workflow).toContain("run: node scripts/validation/run.mjs " + name);
   });
 
   it("runs independent E2E checks in parallel and caches Next builds", () => {
