@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { eligibleRun } from "./hosted-reuse.mjs";
+import { validationPolicyPaths } from "./policy-paths.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
@@ -31,7 +32,7 @@ try {
   git("merge-base", "--is-ancestor", base, pr.head.sha);
   const sameTree = git("rev-parse", pr.head.sha + "^{tree}") === git("rev-parse", "HEAD^{tree}");
   // Changes to the gate itself must be reviewed and tested independently.
-  const samePolicy = !git("diff", "--name-only", base, pr.head.sha, "--", ".github/workflows", "scripts/validation", "src/ci", "package.json", "package-lock.json", "playwright.config.ts", "vitest.config.ts", "eslint.config.mjs", "tsconfig.json");
+  const samePolicy = !git("diff", "--name-only", base, pr.head.sha, "--", ...validationPolicyPaths);
   if (!sameTree || !samePolicy) throw new Error("Integration tree or validation policy changed");
   const workflow = await api("actions/workflows/ci.yml");
   const params = new URLSearchParams({ event: "push", head_sha: pr.head.sha, branch: pr.head.ref, per_page: "30" });
