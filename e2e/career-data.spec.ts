@@ -28,7 +28,7 @@ test("verified Free owner manages historical records without AI or rollout eligi
     if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
     await testInfo.attach("career-data-desktop", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
     await page.setViewportSize({ width: 390, height: 844 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await testInfo.attach("career-data-mobile", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Export my data" }).click();
@@ -47,7 +47,7 @@ test("verified Free owner manages historical records without AI or rollout eligi
     await page.getByRole("button", { name: "Delete coaching snapshot", exact: true }).click();
     await page.getByRole("button", { name: "Delete permanently" }).click();
     await expect(page.getByText("Selected data deleted.")).toBeVisible();
-    expect(await db.occCoachingSnapshot.count({ where: { conversationId: chat.id } })).toBe(0);
+    await expect.poll(() => db.occCoachingSnapshot.count({ where: { conversationId: chat.id } })).toBe(0);
     expect(await db.occMessage.count({ where: { conversationId: chat.id } })).toBe(1);
     expect(await db.occCoachingSnapshot.count({ where: { conversationId: foreign.id } })).toBe(1);
     expect(await db.usageCounter.count({ where: { userId: e2eUser.id } })).toBe(0);
