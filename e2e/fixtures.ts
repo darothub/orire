@@ -84,7 +84,9 @@ export async function waitForShell(page: Page) {
   });
   // The server-rendered rail can be visible before client keyboard handlers
   // attach. The shell marks hydration complete after the mount effect.
-  await expect(page.locator(".app.has-rail")).toHaveAttribute("data-hydrated", "true");
+  await expect(page.locator(".app.has-rail")).toHaveAttribute("data-hydrated", "true", {
+    timeout: SHELL_READY_TIMEOUT,
+  });
 }
 
 export const test = base.extend<{
@@ -116,9 +118,14 @@ export const test = base.extend<{
       await use(user);
     } finally {
       // Stop browser requests before cascading only this test's rows.
-      await context.close();
-      contextUsers.delete(context);
-      await db.user.delete({ where: { id } });
+      try {
+        await context.close();
+      } finally {
+        contextUsers.delete(context);
+        // Idempotent, scoped to this fixture only. Some account tests delete
+        // their own user; teardown must not fail on an already absent row.
+        await db.user.deleteMany({ where: { id } });
+      }
     }
   }, { auto: true }],
 

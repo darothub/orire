@@ -4,10 +4,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomBytes, createHash } from "node:crypto";
 import { requiredStages, browserTiers, evidenceErrors, readBrowserReport } from "./evidence.mjs";
-import { findLocalEvidence, digest } from "./reuse.mjs";
 
 const mode = process.argv[2] ?? "pr";
-const modes = { fast: ["static", "legacy", "types-unit"], build: ["build"], e2e: ["prepare-e2e", "build", "rollout", "ai-off", "copilot", "full"], pr: requiredStages, ready: requiredStages };
+const modes = { fast: ["static", "legacy", "types-unit"], build: ["build"], e2e: ["prepare-e2e", "build", "rollout", "ai-off", "copilot", "full"], pr: requiredStages };
 function cmd(program, args, options = {}) {
   const result = spawnSync(program, args, { encoding: "utf8", stdio: options.capture ? ["ignore", "pipe", "inherit"] : "inherit", cwd: options.cwd, env: options.env });
   if (result.error || result.status !== 0) throw new Error(program + " failed: " + (result.status ?? result.signal ?? "spawn error"));
@@ -16,28 +15,15 @@ function cmd(program, args, options = {}) {
 const git = (...args) => cmd("git", args, { capture: true });
 const root = git("rev-parse", "--show-toplevel");
 process.chdir(root);
-if (!Object.hasOwn(modes, mode)) throw new Error("Expected fast, build, e2e, pr or ready");
+if (!Object.hasOwn(modes, mode)) throw new Error("Expected fast, build, e2e or pr");
 if (Number(process.versions.node.split(".")[0]) !== 24) throw new Error("Node.js 24 is required (same as CI).");
 if (git("status", "--porcelain", "--untracked-files=all")) throw new Error("Commit your changes and clean untracked files before candidate validation.");
 const branch = git("symbolic-ref", "--short", "HEAD");
-if (mode === "ready") {
-  const remote = git("remote", "get-url", "origin");
-  if (!/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)darothub\/orire(?:\.git)?\/?$/i.test(remote)) throw new Error("PR reporting requires the Orire GitHub origin.");
-  cmd("gh", ["auth", "status", "--hostname", "github.com"]);
-}
-if (mode === "ready" && !/^(feat|fix|refactor|test|chore)\/.+/.test(branch)) throw new Error("PR creation requires a supported feature branch.");
 const commit = git("rev-parse", "HEAD");
 const tree = git("rev-parse", "HEAD^{tree}");
 git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main");
 const base = git("rev-parse", "refs/remotes/origin/main");
 git("merge-base", "--is-ancestor", base, commit);
-const identity = { commit, base, tree, lockfileDigest: digest(readFileSync("package-lock.json")) };
-const cached = mode === "ready" ? findLocalEvidence(root, identity) : { errors: ["Fresh run requested"] };
-if (!cached.errors.length) {
-  console.log("Reusing full local evidence for unchanged candidate.");
-  publish(cached.report, cached.file);
-  process.exit(0);
-}
 const baseline = JSON.parse(readFileSync("docs/releases/v4/legacy-exceptions.json", "utf8")).baseline;
 const temp = mkdtempSync(join(tmpdir(), "orire-validation-"));
 const checkout = join(temp, "candidate");
@@ -97,7 +83,7 @@ try {
   }
   if (modes[mode].includes("full")) report.browsers = browserTiers.map(tier => readBrowserReport(reportDir, tier));
   report.passed = true;
-  if (["pr", "ready"].includes(mode)) {
+  if (mode === "pr") {
     const errors = evidenceErrors(report, commit, base, tree);
     if (errors.length) throw new Error(errors.join("; "));
   }
@@ -117,20 +103,4 @@ try {
   }
   if (!created.some(path => existsSync(path))) rmSync(temp, { recursive: true, force: true });
   console.log("Validation evidence:", reportDir);
-}
-if (report.passed && mode === "ready") publish(report, join(reportDir, "evidence.json"));
-
-function publish(report, evidenceFile) {
-  const verified = findLocalEvidence(root, identity, evidenceFile);
-  if (verified.errors.length) throw new Error(verified.errors.join("; "));
-  // This is a developer-side gate, not trusted remote attestation.
-  // GitHub CI still verifies independently until a restricted reporter is provisioned.
-  if (git("rev-parse", "HEAD") !== commit || git("status", "--porcelain", "--untracked-files=all")) throw new Error("Candidate changed before push.");
-  git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main");
-  if (git("rev-parse", "refs/remotes/origin/main") !== base) throw new Error("main advanced before push; revalidate.");
-  cmd("git", ["push", "-u", "origin", commit + ":refs/heads/" + branch], { env: { ...process.env, ORIRE_VALIDATED_REPORT: evidenceFile } });
-  // Advisory status only: a developer credential is NOT a trusted validator.
-  cmd("gh", ["api", "--method", "POST", "repos/darothub/orire/statuses/" + commit, "-f", "state=success", "-f", "context=orire/local-evidence", "-f", "description=Local checks passed; base " + base]);
-  const body = ["Local validation passed (developer-provided evidence; independent CI still required).", "", "Candidate: " + commit, "Base: " + base, "Tree: " + tree, "", ...report.stages.map(s => "- " + s.stage + ": passed"), "", ...report.browsers.map(b => "- " + b.tier + ": " + b.passed + " passed, " + b.skipped + " skipped, 0 failed, 0 flaky")].join("\n");
-  cmd("gh", ["pr", "create", "--base", "main", "--head", branch, "--title", git("log", "-1", "--format=%s", commit), "--body", body]);
 }

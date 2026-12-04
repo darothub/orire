@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Require exact candidate evidence. Do not repeat the full test suite.
+# Optional direct-main guard. Hosted CI is authoritative.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 exec node scripts/validation/pre-push.mjs "$@"
