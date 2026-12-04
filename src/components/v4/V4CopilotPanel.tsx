@@ -81,7 +81,7 @@ export function V4CopilotPanel({ chats, activeId, busy, onNew, onOpen, onDelete,
                 </button>
                 {confirmDel === c.id ? (
                   <span className="v4-cop-confirm">
-                    <button type="button" className="or-btn danger" onClick={() => { setConfirmDel(null); onDelete(c.id); }}>Delete</button>
+                    <button type="button" className="or-btn danger" disabled={busy} onClick={() => { setConfirmDel(null); onDelete(c.id); }}>Delete</button>
                     <button type="button" className="v4-iconbtn" aria-label="Keep chat" onClick={() => setConfirmDel(null)}>✕</button>
                   </span>
                 ) : (

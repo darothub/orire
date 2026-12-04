@@ -192,7 +192,6 @@ jobs:
           ORIRE_V4_ENABLED: "true"
           ORIRE_V4_BETA_EMAILS: "v4-beta-ci@orire.test"
           ORIRE_OCC_ENABLED: "true"
-          ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test"
         run: node scripts/validation/run.mjs rollout
       - name: Verify independent OCC AI kill switch
         if: steps.docs.outputs.skip != 'true'
@@ -209,7 +208,6 @@ jobs:
           ORIRE_V4_ENABLED: "true"
           ORIRE_V4_ROLLOUT_MODE: "public"
           ORIRE_OCC_ENABLED: "true"
-          ORIRE_OCC_BETA_EMAILS: "occ-beta-ci@orire.test"
         run: node scripts/validation/run.mjs copilot
       - name: Preserve OCC screenshots before the full regression replaces the report
         if: ${{ !cancelled() && steps.docs.outputs.skip != 'true' }}
