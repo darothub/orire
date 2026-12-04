@@ -62,6 +62,8 @@ jobs:
     needs: evidence
     if: needs.evidence.outputs.reuse != 'true'
     runs-on: ubuntu-latest
+    env:
+      ORIRE_VALIDATION_REPORT_DIR: ${{ runner.temp }}/orire-checks
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -71,6 +73,7 @@ jobs:
       - name: Integration target ${{ needs.evidence.outputs.base }}
         run: git rev-parse HEAD
       - run: npm ci
+        id: install
       - run: node scripts/validation/run.mjs static
       - name: Checkout fixed legacy architecture baseline
         uses: actions/checkout@v4
@@ -96,6 +99,13 @@ jobs:
       # tsconfig includes — without them a fresh checkout fails on the
       # generated globals (e.g. LayoutProps). Lighter than a full build.
       - run: node scripts/validation/run.mjs types-unit
+      - name: Summarize code quality diagnostics
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          DIAGNOSTIC_JOB_STATUS: ${{ job.status }}
+          DIAGNOSTIC_INSTALL_STATUS: ${{ steps.install.outcome }}
+        run: node scripts/validation/failure-summary.mjs checks "$ORIRE_VALIDATION_REPORT_DIR"
 
   e2e:
     name: E2E · Playwright
@@ -121,6 +131,7 @@ jobs:
     env:
       CI: "true"
       ORIRE_FULL_FALLBACK: "true"
+      ORIRE_VALIDATION_REPORT_DIR: ${{ runner.temp }}/orire-e2e
       E2E_PREBUILT: "1"
       NEXT_PUBLIC_PASSWORD_AUTH: "true"
       NEXT_PUBLIC_TURNSTILE_SITE_KEY: ""
@@ -151,6 +162,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+        id: install
         if: steps.docs.outputs.skip != 'true'
       - name: Apply Prisma schema to CI Postgres
         if: steps.docs.outputs.skip != 'true'
@@ -251,6 +263,7 @@ jobs:
           path: |
             playwright-report/**
             test-results/**
+            ${{ runner.temp }}/orire-e2e/**
           retention-days: 7
           if-no-files-found: warn
       - name: Run PR critical smoke
@@ -269,7 +282,16 @@ jobs:
           path: |
             playwright-report/**
             test-results/**
+            ${{ runner.temp }}/orire-e2e/**
           retention-days: 7
+
+      - name: Summarize browser diagnostics
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          DIAGNOSTIC_JOB_STATUS: ${{ job.status }}
+          DIAGNOSTIC_INSTALL_STATUS: ${{ steps.install.outcome }}
+        run: node scripts/validation/failure-summary.mjs e2e "$ORIRE_VALIDATION_REPORT_DIR"
 
   validated:
     name: Validation · Integration gate
