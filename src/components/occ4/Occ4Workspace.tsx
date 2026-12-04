@@ -195,7 +195,7 @@ export function Occ4Workspace() {
       }
     })();
     return () => { cancelled = true; };
-  }, [draft, roleReady]);
+  }, [draft, roleReady, description]);
 
   // `handle` is declared later in render; keep a live ref so the resume effect
   // can dispatch without referencing it before declaration.
@@ -205,7 +205,7 @@ export function Occ4Workspace() {
   // run it and clear the flag (inside rAF, off the effect body), so the user
   // never has to re-issue the command.
   useEffect(() => {
-    if (!pending || !cvReady || !roleReady) return;
+    if (busy || !pending || !cvReady || !roleReady) return;
     const next = pending;
     const id = requestAnimationFrame(() => {
       setPending(null);
@@ -213,7 +213,7 @@ export function Occ4Workspace() {
       handleRef.current(next, "");
     });
     return () => cancelAnimationFrame(id);
-  }, [pending, cvReady, roleReady]);
+  }, [pending, cvReady, roleReady, busy]);
 
   // On mount, list the user's saved conversations in the sidebar (metadata only).
   // Opening one fetches its transcript on demand.
@@ -895,7 +895,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
 
   function send(text: string, intent?: Intent) {
     const value = text.trim();
-    if (!value || running) return;
+    if (!value || busy || historyLock.current) return;
     sayUser(value);
     // Name the conversation from its first message.
     setConversations((cs) => cs.map((c) => (c.id === activeId && c.title === "New conversation" ? { ...c, title: value.length > 40 ? value.slice(0, 40) + "…" : value } : c)));
@@ -1002,6 +1002,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       onOpen={switchConversation}
       onDelete={(id) => void deleteConversation(id)}
       onAsk={(a) => {
+        if (busy || historyLock.current) return;
         const lock = actionLock(plan, a.intent);
         if (lock) { sayUser(a.label); return push(<CardRow>{renderActionLock(a.label, lock)}</CardRow>); }
         send(a.label, a.intent);
