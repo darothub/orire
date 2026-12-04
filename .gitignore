@@ -61,3 +61,6 @@ next-env.d.ts
 
 # real CVs for the coach trial
 .trial/
+
+# Private local validation evidence (never commit reports or screenshots)
+/.orire-validation/
