@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import type { CVData } from "@/lib/cv/schema";
 import { prisma } from "@/lib/db/prisma";
+import { retrySerializable } from "@/lib/db/serializableRetry";
 import { requireV4User } from "@/lib/v4/access";
 import { parseCvField, patchCvField } from "@/lib/occ/versionPatch";
 
@@ -39,7 +40,7 @@ export async function POST(request: Request) {
       typeof replacement !== "string" || replacement.length > 1500) return send({ error: "Invalid change" }, 400);
 
   try {
-    const created = await prisma.$transaction(async tx => {
+    const created = await retrySerializable(() => prisma.$transaction(async tx => {
       const source = await tx.document.findFirst({ where: { id: sourceId, userId: access.userId } });
       if (!source) return { error: "Source CV not found", status: 404 } as const;
       if (source.updatedAt.toISOString() !== expectedUpdatedAt) {
@@ -86,7 +87,7 @@ export async function POST(request: Request) {
         },
       });
       return { id: saved.id, undoId: tracked.id } as const;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
     if ("error" in created) return send({ error: created.error }, created.status);
     return send({ ...created, message: "New private CV version saved. Original CV and active editor remain unchanged." }, 201);
   } catch {
