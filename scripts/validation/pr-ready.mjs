@@ -38,6 +38,25 @@ function cmd(program, args, capture = true) {
   if (result.error || result.status !== 0) throw new Error(program + " command failed (" + (result.status ?? result.signal ?? "spawn error") + ")");
   return result.stdout?.trim() ?? "";
 }
+// Separate the final submission decision from CLI transport for race regression tests.
+export async function submitValidated({ validate, assertCurrent, findExisting, create, identity }) {
+  const run = await validate();
+  await assertCurrent();
+  const confirmed = await validate();
+  if (confirmed.id !== run.id || confirmed.run_attempt !== run.run_attempt) throw new Error("Validation attempt changed; run pr:ready again");
+  await assertCurrent();
+  const existing = await findExisting();
+  if (existing.length) {
+    if (existing.length !== 1 || existing[0].headRefOid !== identity.head) throw new Error("Existing PR identity mismatch");
+    return { existing: existing[0] };
+  }
+  // Check again after the PR lookup; GitHub's strict merge gate handles the
+  // unavoidable race between this read and the subsequent create request.
+  await assertCurrent();
+  await create(run);
+  return { run };
+}
+
 export async function main() {
   const git = (...args) => cmd("git", args);
   process.chdir(git("rev-parse", "--show-toplevel"));
@@ -61,20 +80,15 @@ export async function main() {
   };
   cmd("git", ["push", "-u", "origin", head + ":refs/heads/" + branch], false);
   await assertCurrent();
-  const run = await awaitValidation({ api, identity: { head, base, branch }, deadline: Date.now() + 45 * 60 * 1000 });
-  await assertCurrent();
-  // Recheck latest run after the remote identity check; never use an older
-  // successful attempt if a later attempt is pending or failed.
-  const confirmed = await awaitValidation({ api, identity: { head, base, branch }, deadline: Date.now() + 60000 });
-  if (confirmed.id !== run.id || confirmed.run_attempt !== run.run_attempt) throw new Error("Validation attempt changed; run pr:ready again");
-  await assertCurrent();
-  const existing = JSON.parse(cmd("gh", ["pr", "list", "--repo", repo, "--head", branch, "--base", "main", "--state", "open", "--json", "url,headRefOid"]));
-  if (existing.length) {
-    if (existing.length !== 1 || existing[0].headRefOid !== head) throw new Error("Existing PR identity mismatch");
-    console.log("Existing validated PR: " + existing[0].url);
-    return;
-  }
-  cmd("gh", ["pr", "create", "--repo", repo, "--base", "main", "--head", branch, "--title", git("log", "-1", "--format=%s", head), "--body", "Full authoritative branch CI passed: " + run.html_url + "\n\nCandidate: " + head + "\nIntegration target: " + base + "\n\nRequired PR integration gate remains authoritative."], false);
+  let calls = 0;
+  const result = await submitValidated({
+    identity: { head, base, branch },
+    validate: () => awaitValidation({ api, identity: { head, base, branch }, deadline: Date.now() + (++calls === 1 ? 45 * 60 * 1000 : 60000) }),
+    assertCurrent,
+    findExisting: () => JSON.parse(cmd("gh", ["pr", "list", "--repo", repo, "--head", branch, "--base", "main", "--state", "open", "--json", "url,headRefOid"])),
+    create: run => cmd("gh", ["pr", "create", "--repo", repo, "--base", "main", "--head", branch, "--title", git("log", "-1", "--format=%s", head), "--body", "Full authoritative branch CI passed: " + run.html_url + "\n\nCandidate: " + head + "\nIntegration target: " + base + "\n\nRequired PR integration gate remains authoritative."], false),
+  });
+  if (result.existing) console.log("Existing validated PR: " + result.existing.url);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(error => { console.error(error.message); process.exitCode = 1; });
