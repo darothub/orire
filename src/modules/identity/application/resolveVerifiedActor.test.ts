@@ -18,7 +18,8 @@ describe("canonical verified actor", () => {
   it("uses only the session actor and returns a normalized minimal DTO", async () => {
     const accountFor = vi.fn(async () => ({ ...account, passwordHash: "not returned" }));
     await expect(resolveVerifiedActor(ports({ accountFor }))).resolves.toEqual({ userId: "actor", email: "actor@example.test" });
-    expect(accountFor).toHaveBeenCalledExactlyOnceWith("actor");
+    expect(accountFor).toHaveBeenCalledTimes(1);
+    expect(accountFor).toHaveBeenCalledWith("actor");
   });
   it("denies deleted, unverified, missing-email and stale-email accounts", async () => {
     for (const value of [null, { ...account, verified: false }, { ...account, email: null }, { ...account, email: " " }, { ...account, email: "changed@example.test" }]) {
