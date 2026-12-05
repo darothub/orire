@@ -23,10 +23,17 @@
       "removeBy": "R2.7"
     },
     {
-      "from": "src/composition/identity.ts",
-      "to": "src/lib/auth/canonicalUser.ts",
+      "from": "src/composition/adapters/identity.ts",
+      "to": "src/lib/auth/auth.ts",
       "owner": "identity",
-      "reason": "Canonical verified actor adapter during identity bounded-context migration.",
+      "reason": "Host adapter for existing Auth.js and Prisma infrastructure; migrate infrastructure boundary without changing verified actor policy.",
+      "removeBy": "R2.6"
+    },
+    {
+      "from": "src/composition/adapters/identity.ts",
+      "to": "src/lib/db/prisma.ts",
+      "owner": "identity",
+      "reason": "Host adapter for existing Auth.js and Prisma infrastructure; migrate infrastructure boundary without changing verified actor policy.",
       "removeBy": "R2.6"
     }
   ]

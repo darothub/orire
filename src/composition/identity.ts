@@ -1,5 +1,6 @@
 import "server-only";
-import { requireCanonicalUser } from "@/lib/auth/canonicalUser";
+import { createIdentityService } from "@/modules/identity/server";
+import { identityPorts } from "./adapters/identity";
 
-/** Stateless host wiring for the canonical verified identity boundary. */
-export const identity = Object.freeze({ requireCanonicalUser });
+/** Canonical verified identity, independent of product flags or billing. */
+export const identity = createIdentityService(identityPorts);
