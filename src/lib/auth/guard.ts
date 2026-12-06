@@ -4,8 +4,7 @@
  * start checkout until email is verified. Real enforcement is server-side —
  * client UX (useWriteGate / VerifyBanner) only explains the block.
  */
-import { auth } from "./auth";
-import { isEmailVerified } from "./verify";
+import { classicIdentity } from "@/composition/identity";
 
 export type GateCode = "UNAUTHENTICATED" | "EMAIL_UNVERIFIED";
 
@@ -29,9 +28,8 @@ function messageFor(action: string, code: GateCode): string {
  * error copy (e.g. "upload a CV", "run the assistant").
  */
 export async function requireVerifiedUser(action = "use this feature"): Promise<UserGate> {
-  const session = await auth();
-  const userId = session?.user?.id ?? null;
-  if (!userId) {
+  const access = await classicIdentity.currentAccount();
+  if (access.state === "unauthenticated") {
     return {
       ok: false,
       status: 401,
@@ -39,7 +37,7 @@ export async function requireVerifiedUser(action = "use this feature"): Promise<
       message: messageFor(action, "UNAUTHENTICATED"),
     };
   }
-  if (!(await isEmailVerified(userId))) {
+  if (access.state === "unverified") {
     return {
       ok: false,
       status: 403,
@@ -47,7 +45,7 @@ export async function requireVerifiedUser(action = "use this feature"): Promise<
       message: messageFor(action, "EMAIL_UNVERIFIED"),
     };
   }
-  return { ok: true, userId };
+  return { ok: true, userId: access.userId };
 }
 
 /**

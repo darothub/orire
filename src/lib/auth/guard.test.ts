@@ -1,74 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const auth = vi.fn();
-const isEmailVerified = vi.fn();
-
-vi.mock("./auth", () => ({ auth: (...args: unknown[]) => auth(...args) }));
-vi.mock("./verify", () => ({
-  isEmailVerified: (...args: unknown[]) => isEmailVerified(...args),
-}));
-
+const currentAccount = vi.fn();
+vi.mock("@/composition/identity", () => ({ classicIdentity: { currentAccount: () => currentAccount() } }));
 import { requireVerifiedAction, requireVerifiedUser } from "./guard";
 
-describe("requireVerifiedUser", () => {
-  beforeEach(() => {
-    auth.mockReset();
-    isEmailVerified.mockReset();
+describe("canonical Classic access gate", () => {
+  beforeEach(() => currentAccount.mockReset());
+  it("rejects unauthenticated, stale or deleted accounts with the existing 401 contract", async () => {
+    currentAccount.mockResolvedValue({ state: "unauthenticated" });
+    expect(await requireVerifiedUser("upload a CV")).toEqual({ ok: false, status: 401, code: "UNAUTHENTICATED", message: "Sign in to upload a CV." });
+    expect(currentAccount).toHaveBeenCalledTimes(1);
+    expect(await requireVerifiedAction("save")).toEqual({ ok: false, reason: "not-signed-in", message: "Sign in to save." });
   });
-
-  it("rejects signed-out callers with 401 + UNAUTHENTICATED", async () => {
-    auth.mockResolvedValue(null);
-    const gate = await requireVerifiedUser("upload a CV");
-    expect(gate).toEqual({
-      ok: false,
-      status: 401,
-      code: "UNAUTHENTICATED",
-      message: "Sign in to upload a CV.",
-    });
-    expect(isEmailVerified).not.toHaveBeenCalled();
+  it("preserves verification denial and action reason", async () => {
+    currentAccount.mockResolvedValue({ state: "unverified", userId: "u1", email: "u1@example.test" });
+    const message = "Verify your email to download your CV. Check your inbox for the verification link, or resend it from the banner.";
+    expect(await requireVerifiedUser("download your CV")).toEqual({ ok: false, status: 403, code: "EMAIL_UNVERIFIED", message });
+    expect(await requireVerifiedAction("save")).toMatchObject({ ok: false, reason: "email-unverified" });
   });
-
-  it("rejects unverified accounts with 403 + EMAIL_UNVERIFIED", async () => {
-    auth.mockResolvedValue({ user: { id: "u1" } });
-    isEmailVerified.mockResolvedValue(false);
-    const gate = await requireVerifiedUser("download your CV");
-    expect(gate).toEqual({
-      ok: false,
-      status: 403,
-      code: "EMAIL_UNVERIFIED",
-      message:
-        "Verify your email to download your CV. Check your inbox for the verification link, or resend it from the banner.",
-    });
+  it("allows only the resolved verified actor", async () => {
+    currentAccount.mockResolvedValue({ state: "verified", userId: "u1", email: "u1@example.test" });
+    expect(await requireVerifiedUser()).toEqual({ ok: true, userId: "u1" });
+    expect(await requireVerifiedAction()).toEqual({ ok: true, userId: "u1" });
   });
-
-  it("allows verified users", async () => {
-    auth.mockResolvedValue({ user: { id: "u1" } });
-    isEmailVerified.mockResolvedValue(true);
-    await expect(requireVerifiedUser()).resolves.toEqual({ ok: true, userId: "u1" });
-  });
-});
-
-describe("requireVerifiedAction", () => {
-  beforeEach(() => {
-    auth.mockReset();
-    isEmailVerified.mockReset();
-  });
-
-  it("maps codes to action reasons", async () => {
-    auth.mockResolvedValue(null);
-    await expect(requireVerifiedAction("save")).resolves.toMatchObject({
-      ok: false,
-      reason: "not-signed-in",
-    });
-
-    auth.mockResolvedValue({ user: { id: "u2" } });
-    isEmailVerified.mockResolvedValue(false);
-    await expect(requireVerifiedAction("save")).resolves.toMatchObject({
-      ok: false,
-      reason: "email-unverified",
-    });
-
-    isEmailVerified.mockResolvedValue(true);
-    await expect(requireVerifiedAction("save")).resolves.toEqual({ ok: true, userId: "u2" });
+  it("does not convert infrastructure failures into authorization", async () => {
+    currentAccount.mockRejectedValue(new Error("storage unavailable"));
+    await expect(requireVerifiedUser()).rejects.toThrow("storage unavailable");
   });
 });

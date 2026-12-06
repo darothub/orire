@@ -3,13 +3,6 @@
   "exceptions": [
     {
       "from": "src/composition/adapters/billingUsage.ts",
-      "to": "src/lib/auth/auth.ts",
-      "owner": "identity",
-      "reason": "Existing session resolution retained until canonical actor migration.",
-      "removeBy": "R2.6"
-    },
-    {
-      "from": "src/composition/adapters/billingUsage.ts",
       "to": "src/lib/entitlement/entitlement.ts",
       "owner": "billing",
       "reason": "Existing authoritative usage query retained until billing migration.",
@@ -34,6 +27,13 @@
       "to": "src/lib/db/prisma.ts",
       "owner": "identity",
       "reason": "Host adapter for existing Auth.js and Prisma infrastructure; migrate infrastructure boundary without changing verified actor policy.",
+      "removeBy": "R2.6"
+    },
+    {
+      "from": "src/composition/adapters/identity.ts",
+      "to": "src/lib/e2e/bypass.ts",
+      "owner": "identity",
+      "reason": "Preserve Classic synthetic verification compatibility in host adapter only; strict actor never bypasses.",
       "removeBy": "R2.6"
     }
   ]
