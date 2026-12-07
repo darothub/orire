@@ -120,9 +120,16 @@ test.describe("guest signup entry", () => {
     await expect(dialog).toBeVisible({ timeout: SHELL_READY_TIMEOUT });
 
     await dialog.getByRole("button", { name: "Continue with email" }).click();
-    await dialog.locator('input[type="email"]').fill("new-user@orire.test");
-    await dialog.locator('input[type="password"]').fill("password123");
-    await dialog.getByRole("button", { name: "Create account", exact: true }).click();
+    const email = dialog.getByRole("textbox", { name: "Email", exact: true });
+    const password = dialog.getByLabel("Password", { exact: true });
+    await expect(email).toBeFocused();
+    await email.fill("new-user@orire.test");
+    await password.fill("River7Maple42");
+    await expect(email).toHaveValue("new-user@orire.test");
+    await expect(password).toHaveValue("River7Maple42");
+    const submit = dialog.getByRole("button", { name: "Create account", exact: true });
+    await expect(submit).toBeEnabled();
+    await submit.click();
 
     // Signup JSON ok; credentials sign-in has no DB user → recovery copy.
     await expect(

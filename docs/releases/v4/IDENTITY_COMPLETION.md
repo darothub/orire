@@ -24,4 +24,6 @@ Unit tests cover canonical/session identity, concurrent magic claims, exact expi
 
 Local verification: 881 unit tests and 7 configuration tests passed; TypeScript, lint (two pre-existing warnings), architecture boundary tests/check and fixed-baseline/predecessor dependency comparisons passed. Hosted PostgreSQL/browser acceptance remains required.
 
-No production configuration, pricing, UI or schema changes. Roll back this code as one compatible slice; no data rollback is needed.
+The hosted signup regression exposed deferred focus callbacks stealing password input into the email field. Both callbacks now preserve focus already moved by the user, and the regression checks both field values before submitting.
+
+No production configuration, pricing or schema changes. Roll back this code as one compatible slice; no data rollback is needed.
