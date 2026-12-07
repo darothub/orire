@@ -8,7 +8,7 @@ import { useSettingsStore } from "@/lib/store/settingsStore";
 import { PROVIDERS } from "@/lib/ai/types";
 import type { ParsedCV } from "@/lib/ingest/parse";
 import { mergeParsedCVs, type MergeResult, type BasicsField } from "@/lib/ingest/merge";
-import type { StructureResponse } from "@/app/api/ai/structure/route";
+import type { StructureResponse } from "@/lib/ai/structureContract";
 import { countFacts } from "./shared";
 import { fmtSize, Chip, Stat, ImportNotes } from "../ImportShared";
 import { analytics } from "@/lib/analytics/events";

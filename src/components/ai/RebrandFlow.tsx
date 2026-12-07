@@ -14,7 +14,7 @@ import { diffScores, grade } from "@/lib/cv/rating";
 import { countFacts } from "./refine/shared";
 import { fmtSize, Chip, Stat, ImportNotes } from "./ImportShared";
 import type { ParsedCV } from "@/lib/ingest/parse";
-import type { StructureResponse } from "@/app/api/ai/structure/route";
+import type { StructureResponse } from "@/lib/ai/structureContract";
 import { analytics } from "@/lib/analytics/events";
 import { useWriteGate } from "@/lib/store/accountStore";
 

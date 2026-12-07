@@ -41,10 +41,9 @@ export async function consumeMagicLinkToken(raw: string): Promise<string | null>
     return null;
   }
 
-  // Always remove the record once looked up, valid or not.
-  await prisma.magicLinkToken.delete({ where: { id: record.id } }).catch(() => {});
-
-  if (record.expiresAt.getTime() < Date.now()) {
+  // A conditional delete is the atomic claim; a concurrent loser cannot sign in.
+  const claimed = await prisma.magicLinkToken.deleteMany({ where: { id: record.id, expiresAt: { gt: new Date() } } });
+  if (claimed.count !== 1) {
     console.warn("[magic-link] rejected: expired token");
     return null;
   }

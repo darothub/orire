@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/db/prisma";
 import { hashPassword, validatePassword } from "@/lib/auth/password";
-import { consumePasswordResetToken } from "@/lib/auth/reset";
+import { resetPasswordWithToken } from "@/lib/auth/reset";
 
 /**
  * Completes the forgot-password flow: exchange a valid reset token for a new
@@ -26,18 +25,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: weak }, { status: 400 });
   }
 
-  const userId = await consumePasswordResetToken(token);
-  if (!userId) {
+  const updated = await resetPasswordWithToken(token, await hashPassword(password));
+  if (!updated) {
     return NextResponse.json(
       { error: "This reset link is invalid or has expired. Request a new one." },
       { status: 400 },
     );
   }
-
-  await prisma.user.update({
-    where: { id: userId },
-    data: { passwordHash: await hashPassword(password) },
-  });
 
   return NextResponse.json({ ok: true });
 }

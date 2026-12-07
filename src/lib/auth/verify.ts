@@ -34,21 +34,14 @@ export async function createEmailVerificationToken(userId: string): Promise<stri
  */
 export async function consumeEmailVerificationToken(raw: string): Promise<string | null> {
   if (!raw) return null;
-  const record = await prisma.emailVerificationToken.findUnique({
-    where: { tokenHash: hashToken(raw) },
+  return prisma.$transaction(async (tx) => {
+    const record = await tx.emailVerificationToken.findUnique({ where: { tokenHash: hashToken(raw) } });
+    if (!record) return null;
+    const claimed = await tx.emailVerificationToken.deleteMany({ where: { id: record.id, expiresAt: { gt: new Date() } } });
+    if (claimed.count !== 1) return null;
+    await tx.user.update({ where: { id: record.userId }, data: { emailVerified: new Date() } });
+    return record.userId;
   });
-  if (!record) return null;
-
-  // Always remove the record once looked up, valid or not.
-  await prisma.emailVerificationToken.delete({ where: { id: record.id } }).catch(() => {});
-
-  if (record.expiresAt.getTime() < Date.now()) return null;
-
-  await prisma.user.update({
-    where: { id: record.userId },
-    data: { emailVerified: new Date() },
-  });
-  return record.userId;
 }
 
 /** Whether the given user has a verified email address. */

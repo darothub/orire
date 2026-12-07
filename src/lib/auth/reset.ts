@@ -27,20 +27,17 @@ export async function createPasswordResetToken(userId: string): Promise<string> 
   return raw;
 }
 
-/**
- * Validate and consume a raw reset token. Returns the userId on success and
- * deletes the token (single use). Returns null when missing, expired or unknown.
+/** Atomically claim a valid reset token and update the credential.
+ * A failed credential write rolls back the claim; concurrent losers cannot reset.
  */
-export async function consumePasswordResetToken(raw: string): Promise<string | null> {
-  if (!raw) return null;
-  const record = await prisma.passwordResetToken.findUnique({
-    where: { tokenHash: hashToken(raw) },
+export async function resetPasswordWithToken(raw: string, passwordHash: string): Promise<boolean> {
+  if (!raw) return false;
+  return prisma.$transaction(async (tx) => {
+    const record = await tx.passwordResetToken.findUnique({ where: { tokenHash: hashToken(raw) } });
+    if (!record) return false;
+    const claimed = await tx.passwordResetToken.deleteMany({ where: { id: record.id, expiresAt: { gt: new Date() } } });
+    if (claimed.count !== 1) return false;
+    await tx.user.update({ where: { id: record.userId }, data: { passwordHash } });
+    return true;
   });
-  if (!record) return null;
-
-  // Always remove the record once looked up, valid or not.
-  await prisma.passwordResetToken.delete({ where: { id: record.id } }).catch(() => {});
-
-  if (record.expiresAt.getTime() < Date.now()) return null;
-  return record.userId;
 }

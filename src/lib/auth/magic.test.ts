@@ -6,18 +6,24 @@ const rows: Row[] = [];
 vi.mock("@/lib/db/prisma", () => ({
   prisma: {
     magicLinkToken: {
-      deleteMany: async ({ where }: { where: { email: string } }) => {
-        for (let i = rows.length - 1; i >= 0; i--) if (rows[i].email === where.email) rows.splice(i, 1);
+      deleteMany: async ({ where }: { where: { email?: string; id?: string; expiresAt?: { gt: Date } } }) => {
+        let count = 0;
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const r = rows[i];
+          if ((where.email === undefined || r.email === where.email) &&
+              (where.id === undefined || r.id === where.id) &&
+              (!where.expiresAt || r.expiresAt > where.expiresAt.gt)) {
+            rows.splice(i, 1);
+            count++;
+          }
+        }
+        return { count };
       },
       create: async ({ data }: { data: Omit<Row, "id"> }) => {
         rows.push({ id: String(rows.length + 1), ...data });
       },
       findUnique: async ({ where }: { where: { tokenHash: string } }) =>
         rows.find((r) => r.tokenHash === where.tokenHash) ?? null,
-      delete: async ({ where }: { where: { id: string } }) => {
-        const i = rows.findIndex((r) => r.id === where.id);
-        if (i >= 0) rows.splice(i, 1);
-      },
     },
   },
 }));
@@ -41,6 +47,12 @@ describe("magic link tokens", () => {
     const second = await createMagicLinkToken("a@b.co");
     expect(await consumeMagicLinkToken(first)).toBeNull();
     expect(await consumeMagicLinkToken(second)).toBe("a@b.co");
+  });
+
+  it("allows only one concurrent consumer", async () => {
+    const raw = await createMagicLinkToken("a@b.co");
+    const results = await Promise.all([consumeMagicLinkToken(raw), consumeMagicLinkToken(raw)]);
+    expect(results.filter(Boolean)).toEqual(["a@b.co"]);
   });
 
   it("rejects expired and empty tokens", async () => {

@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/db/prisma";
+import { registerAccount } from "@/lib/auth/register";
 import { CAPTCHA_COOKIE, captchaEnabled, verifyCaptchaProof } from "@/lib/auth/turnstile";
-import { hashPassword, validateCredentials } from "@/lib/auth/password";
-import { createEmailVerificationToken } from "@/lib/auth/verify";
-import { sendMail } from "@/lib/email/mailer";
-import { emailVerificationEmail } from "@/lib/email/templates";
+import { validateCredentials } from "@/lib/auth/password";
 import { authRateLimit } from "@/lib/ratelimit/guard";
 
 /**
@@ -45,28 +42,8 @@ export async function POST(req: Request) {
     }
   }
 
-  const existing = await prisma.user.findUnique({ where: { email } });
-  if (existing) {
-    return NextResponse.json(
-      { error: "An account with this email already exists. Try signing in instead." },
-      { status: 409 },
-    );
-  }
-
-  const passwordHash = await hashPassword(password);
-  const user = await prisma.user.create({
-    data: { email, name, passwordHash },
-  });
-
-  // Email a single-use verification link. Delivery failures are surfaced
-  // verbatim so the user knows to retry rather than silently losing the email.
-  try {
-    const token = await createEmailVerificationToken(user.id);
-    const { subject, html, text } = emailVerificationEmail(token);
-    await sendMail({ to: email, subject, html, text });
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 502 });
-  }
-
+  const result = await registerAccount({ email, password, name });
+  if (result === "duplicate") return NextResponse.json({ error: "An account with this email already exists. Try signing in instead." }, { status: 409 });
+  if (result === "delivery-failed") return NextResponse.json({ error: "Account created. Sign in to resend the verification email." }, { status: 502 });
   return NextResponse.json({ ok: true, verify: true });
 }
