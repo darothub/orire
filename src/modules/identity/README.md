@@ -1,5 +1,5 @@
 # Identity bounded context
 
-Public browser-safe contract: VerifiedActor. Server-only factory: createIdentityService. The application resolver owns verified-actor policy and reads a narrow session/account port on every invocation. Host composition connects Auth.js and Prisma. No plan, rollout, resource ownership, or test bypass policy belongs here.
+VerifiedActor is the browser-safe contract. The application resolver owns current account/session matching and verified access policy. Its ports read identity-owned fields on each invocation. Infrastructure connects Auth.js and Prisma through the public server facade; host composition selects strict canonical resolution or existing synthetic Classic test compatibility.
 
-R2.6.1 preserves the strict canonical actor semantics used by V4 and historical career-data access. The legacy canonicalUser entry point delegates to composition. Existing Classic guards and billing display reads retain their current contracts until R2.6.2; do not imply they already share the strict policy. Registration and token lifecycle remain later slices.
+Classic guards, status and billing reads share sessionIdentity. Billing display allows current unverified accounts to browse; write gates require verified state. Strict canonical resolution never uses synthetic accounts. No billing, rollout or resource-ownership policy belongs here. Recovery/signup compatibility entry points remain in lib/auth and auth routes, with serializable lifecycle transactions; see IDENTITY_COMPLETION.md for acceptance and limits.

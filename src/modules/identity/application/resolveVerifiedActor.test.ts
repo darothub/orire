@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { resolveVerifiedActor, type IdentityPorts } from "./resolveVerifiedActor";
+import { resolveVerifiedActor, resolveIdentity, type IdentityPorts } from "./resolveVerifiedActor";
 
 const session = { userId: "actor", email: "Actor@Example.test" };
 const account = { email: " actor@example.test ", verified: true };
@@ -46,5 +46,18 @@ describe("canonical verified actor", () => {
     await expect(resolveVerifiedActor(ports({ currentSession: async () => { throw new Error("session unavailable"); }, accountFor }))).rejects.toThrow("session unavailable");
     expect(accountFor).not.toHaveBeenCalled();
     await expect(resolveVerifiedActor(ports({ accountFor: async () => { throw new Error("storage unavailable"); } }))).rejects.toThrow("storage unavailable");
+  });
+});
+
+describe("session identity shared by Classic gates and billing reads", () => {
+  it("keeps unverified browsing separate from write access", async () => {
+    const dependencies = ports({ accountFor: async () => ({ ...account, verified: false }) });
+    await expect(resolveIdentity(dependencies)).resolves.toEqual({ status: "unverified", userId: "actor", email: "actor@example.test" });
+    await expect(resolveVerifiedActor(dependencies)).resolves.toBeNull();
+  });
+  it("treats changed or deleted accounts as signed out for every caller", async () => {
+    for (const value of [null, { ...account, email: "other@example.test" }]) {
+      await expect(resolveIdentity(ports({ accountFor: async () => value }))).resolves.toEqual({ status: "unauthenticated" });
+    }
   });
 });

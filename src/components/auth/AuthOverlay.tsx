@@ -227,7 +227,7 @@ export function AuthOverlay() {
       active instanceof HTMLElement && active !== document.body ? active : null;
     const t = window.setTimeout(() => {
       const card = cardRef.current;
-      if (!card) return;
+      if (!card || card.contains(document.activeElement)) return;
       pickInitialFocus(card).focus();
     }, 60);
     return () => {
@@ -613,9 +613,16 @@ export function AuthOverlay() {
                 className="auth-email-toggle"
                 aria-expanded={false}
                 aria-controls={emailFormId}
-                onClick={() => {
+                onClick={(event) => {
+                  const trigger = event.currentTarget;
                   setEmailOpen(true);
-                  requestAnimationFrame(() => document.getElementById(emailId)?.focus());
+                  requestAnimationFrame(() => {
+                    // Do not steal focus from a field the user already selected.
+                    const active = document.activeElement;
+                    if (active === trigger || active === document.body) {
+                      document.getElementById(emailId)?.focus();
+                    }
+                  });
                 }}
               >
                 Continue with email

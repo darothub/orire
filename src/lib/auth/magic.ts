@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "crypto";
-import { prisma } from "@/lib/db/prisma";
+import { identityTransaction } from "./transaction";
 
 /** How long a sign-in link stays valid. */
 export const MAGIC_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -16,13 +16,11 @@ function hashToken(raw: string): string {
  */
 export async function createMagicLinkToken(email: string): Promise<string> {
   const raw = randomBytes(32).toString("base64url");
-  await prisma.magicLinkToken.deleteMany({ where: { email } });
-  await prisma.magicLinkToken.create({
-    data: {
-      email,
-      tokenHash: hashToken(raw),
-      expiresAt: new Date(Date.now() + MAGIC_TOKEN_TTL_MS),
-    },
+  await identityTransaction(async (tx) => {
+    await tx.magicLinkToken.deleteMany({ where: { email } });
+    await tx.magicLinkToken.create({
+      data: { email, tokenHash: hashToken(raw), expiresAt: new Date(Date.now() + MAGIC_TOKEN_TTL_MS) },
+    });
   });
   return raw;
 }
@@ -33,20 +31,11 @@ export async function createMagicLinkToken(email: string): Promise<string> {
  */
 export async function consumeMagicLinkToken(raw: string): Promise<string | null> {
   if (!raw) return null;
-  const record = await prisma.magicLinkToken.findUnique({
-    where: { tokenHash: hashToken(raw) },
+  return identityTransaction(async (tx) => {
+    const record = await tx.magicLinkToken.findUnique({ where: { tokenHash: hashToken(raw) } });
+    if (!record) return null;
+    const claimed = await tx.magicLinkToken.deleteMany({ where: { id: record.id } });
+    if (claimed.count !== 1 || record.expiresAt.getTime() <= Date.now()) return null;
+    return record.email;
   });
-  if (!record) {
-    console.warn("[magic-link] rejected: unknown or already used token");
-    return null;
-  }
-
-  // Always remove the record once looked up, valid or not.
-  await prisma.magicLinkToken.delete({ where: { id: record.id } }).catch(() => {});
-
-  if (record.expiresAt.getTime() < Date.now()) {
-    console.warn("[magic-link] rejected: expired token");
-    return null;
-  }
-  return record.email;
 }

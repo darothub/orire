@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "crypto";
-import { prisma } from "@/lib/db/prisma";
+import { identityTransaction } from "./transaction";
 
 /** How long an email-verification link stays valid. */
 export const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -16,13 +16,11 @@ function hashToken(raw: string): string {
  */
 export async function createEmailVerificationToken(userId: string): Promise<string> {
   const raw = randomBytes(32).toString("base64url");
-  await prisma.emailVerificationToken.deleteMany({ where: { userId } });
-  await prisma.emailVerificationToken.create({
-    data: {
-      userId,
-      tokenHash: hashToken(raw),
-      expiresAt: new Date(Date.now() + VERIFY_TOKEN_TTL_MS),
-    },
+  await identityTransaction(async (tx) => {
+    await tx.emailVerificationToken.deleteMany({ where: { userId } });
+    await tx.emailVerificationToken.create({
+      data: { userId, tokenHash: hashToken(raw), expiresAt: new Date(Date.now() + VERIFY_TOKEN_TTL_MS) },
+    });
   });
   return raw;
 }
@@ -34,32 +32,12 @@ export async function createEmailVerificationToken(userId: string): Promise<stri
  */
 export async function consumeEmailVerificationToken(raw: string): Promise<string | null> {
   if (!raw) return null;
-  const record = await prisma.emailVerificationToken.findUnique({
-    where: { tokenHash: hashToken(raw) },
+  return identityTransaction(async (tx) => {
+    const record = await tx.emailVerificationToken.findUnique({ where: { tokenHash: hashToken(raw) } });
+    if (!record) return null;
+    const claimed = await tx.emailVerificationToken.deleteMany({ where: { id: record.id } });
+    if (claimed.count !== 1 || record.expiresAt.getTime() <= Date.now()) return null;
+    await tx.user.update({ where: { id: record.userId }, data: { emailVerified: new Date() } });
+    return record.userId;
   });
-  if (!record) return null;
-
-  // Always remove the record once looked up, valid or not.
-  await prisma.emailVerificationToken.delete({ where: { id: record.id } }).catch(() => {});
-
-  if (record.expiresAt.getTime() < Date.now()) return null;
-
-  await prisma.user.update({
-    where: { id: record.userId },
-    data: { emailVerified: new Date() },
-  });
-  return record.userId;
-}
-
-/** Whether the given user has a verified email address. */
-export async function isEmailVerified(userId: string): Promise<boolean> {
-  // Hermetic Playwright session (no DB row) — see src/lib/e2e/bypass.ts.
-  const { isE2eBypassUser } = await import("@/lib/e2e/bypass");
-  if (isE2eBypassUser(userId)) return true;
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { emailVerified: true },
-  });
-  return Boolean(user?.emailVerified);
 }
