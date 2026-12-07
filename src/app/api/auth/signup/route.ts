@@ -54,9 +54,19 @@ export async function POST(req: Request) {
   }
 
   const passwordHash = await hashPassword(password);
-  const user = await prisma.user.create({
-    data: { email, name, passwordHash },
-  });
+  let user: { id: string };
+  try {
+    user = await prisma.user.create({ data: { email, name, passwordHash } });
+  } catch (error) {
+    // The unique constraint is authoritative when two signups race.
+    if ((error as { code?: string })?.code === "P2002") {
+      return NextResponse.json(
+        { error: "An account with this email already exists. Try signing in instead." },
+        { status: 409 },
+      );
+    }
+    throw error;
+  }
 
   // Email a single-use verification link. Delivery failures are surfaced
   // verbatim so the user knows to retry rather than silently losing the email.

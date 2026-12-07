@@ -10,6 +10,7 @@
  * Provider errors are captured and returned VERBATIM (req 12).
  */
 
+import type { StructureResponse } from "@/lib/ai/structureResponse";
 import { NextResponse } from "next/server";
 import { STRUCTURE_SYSTEM, buildStructurePrompt } from "@/lib/ai/prompt";
 import { parseModelJSON } from "@/lib/ai/guardrails";
@@ -30,13 +31,6 @@ interface Body {
   text?: string;
 }
 
-export interface StructureResponse {
-  ok: boolean;
-  provider: ProviderId;
-  model: string;
-  parsed?: ParsedCV;
-  error?: { provider: ProviderId; status?: number; message: string };
-}
 
 function fail(provider: ProviderId, message: string, status?: number): StructureResponse {
   return { ok: false, provider, model: "", error: { provider, message, status } };

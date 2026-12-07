@@ -14,7 +14,7 @@
 
 import { headers } from "next/headers";
 import type Stripe from "stripe";
-import { auth } from "@/lib/auth/auth";
+import { classicIdentity } from "@/composition/identity";
 import { requireVerifiedAction } from "@/lib/auth/guard";
 import type { PlanId } from "@/lib/plan/plan";
 import { getStripe, isStripeConfigured, priceIdForPlan, CHECKOUT_TAX_OPTS } from "@/lib/billing/stripe";
@@ -62,6 +62,12 @@ export interface CheckoutSessionState {
   currency: string | null;
 }
 
+/** Billing reads may show an unverified account; write gates remain strict. */
+async function billingIdentity() {
+  const state = await classicIdentity.sessionIdentity();
+  return state.status === "unauthenticated" ? null : { user: { id: state.userId, email: state.email } };
+}
+
 /** Build the app origin from the incoming request (falls back to APP_URL/env). */
 async function appOrigin(): Promise<string> {
   const h = await headers();
@@ -74,7 +80,7 @@ async function appOrigin(): Promise<string> {
 /** Report billing capability + current subscription state for the UI. */
 export async function billingStatus(): Promise<BillingStatus> {
   const configured = isStripeConfigured();
-  const session = await auth();
+  const session = await billingIdentity();
   const userId = session?.user?.id ?? null;
   if (!userId) {
     return {
@@ -128,7 +134,7 @@ export async function startCheckout(plan: PlanId): Promise<RedirectResult> {
   const gate = await requireVerifiedAction("start checkout");
   if (!gate.ok) return { error: gate.message };
   const userId = gate.userId;
-  const session = await auth();
+  const session = await billingIdentity();
 
   const priceId = priceIdForPlan(plan);
   if (!priceId) return { error: `No Stripe price configured for the ${plan} plan.` };
@@ -169,7 +175,7 @@ export async function createCheckoutSession(plan: PlanId): Promise<EmbeddedCheck
   const gate = await requireVerifiedAction("start checkout");
   if (!gate.ok) return { error: gate.message };
   const userId = gate.userId;
-  const session = await auth();
+  const session = await billingIdentity();
 
   const priceId = priceIdForPlan(plan);
   if (!priceId) return { error: `No Stripe price configured for the ${plan} plan.` };
@@ -228,7 +234,7 @@ export async function checkoutSessionStatus(sessionId: string): Promise<Checkout
 export async function openBillingPortal(): Promise<RedirectResult> {
   if (!isStripeConfigured()) return { error: "Billing isn’t configured on this server." };
 
-  const session = await auth();
+  const session = await billingIdentity();
   const userId = session?.user?.id ?? null;
   if (!userId) return { error: "Sign in to manage billing." };
 
@@ -264,7 +270,7 @@ export interface VerifiedPurchase {
  */
 export async function verifyCheckoutSession(sid: string): Promise<VerifiedPurchase> {
   if (!isStripeConfigured() || !sid || typeof sid !== "string") return { ok: false };
-  const session = await auth();
+  const session = await billingIdentity();
   const userId = session?.user?.id ?? null;
   if (!userId) return { ok: false };
   try {
@@ -421,7 +427,7 @@ export async function billingDetail(): Promise<BillingDetail> {
   };
   if (!base.configured || !base.signedIn) return empty;
 
-  const session = await auth();
+  const session = await billingIdentity();
   const userId = session?.user?.id ?? null;
   if (!userId) return empty;
   const row = await getEntitlementRow(userId);
@@ -479,7 +485,7 @@ export async function createSubscription(plan: PlanId): Promise<SubscriptionInte
   const gate = await requireVerifiedAction("start checkout");
   if (!gate.ok) return { error: gate.message };
   const userId = gate.userId;
-  const session = await auth();
+  const session = await billingIdentity();
 
   const priceId = priceIdForPlan(plan);
   if (!priceId) return { error: `No Stripe price configured for the ${plan} plan.` };
@@ -616,7 +622,7 @@ export async function createCardSetupIntent(): Promise<SetupIntentResult> {
   const gate = await requireVerifiedAction("update your card");
   if (!gate.ok) return { error: gate.message };
   const userId = gate.userId;
-  const session = await auth();
+  const session = await billingIdentity();
 
   try {
     const stripe = getStripe();

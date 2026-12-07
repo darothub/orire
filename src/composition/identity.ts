@@ -1,6 +1,7 @@
 import "server-only";
-import { createIdentityService } from "@/modules/identity/server";
-import { identityPorts } from "./adapters/identity";
+import { createHostIdentityService } from "@/modules/identity/server";
 
-/** Canonical verified identity, independent of product flags or billing. */
-export const identity = createIdentityService(identityPorts);
+/** Strict canonical resolution never accepts synthetic accounts. */
+export const identity = createHostIdentityService();
+/** Preserve the existing UUID-scoped Classic Playwright compatibility at host composition. */
+export const classicIdentity = createHostIdentityService(true);

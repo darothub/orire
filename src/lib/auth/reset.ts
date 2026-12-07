@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "crypto";
-import { prisma } from "@/lib/db/prisma";
+import { identityTransaction } from "./transaction";
 
 /** How long a reset link stays valid. */
 export const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -16,31 +16,26 @@ function hashToken(raw: string): string {
  */
 export async function createPasswordResetToken(userId: string): Promise<string> {
   const raw = randomBytes(32).toString("base64url");
-  await prisma.passwordResetToken.deleteMany({ where: { userId } });
-  await prisma.passwordResetToken.create({
-    data: {
-      userId,
-      tokenHash: hashToken(raw),
-      expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS),
-    },
+  await identityTransaction(async (tx) => {
+    await tx.passwordResetToken.deleteMany({ where: { userId } });
+    await tx.passwordResetToken.create({
+      data: { userId, tokenHash: hashToken(raw), expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS) },
+    });
   });
   return raw;
 }
 
-/**
- * Validate and consume a raw reset token. Returns the userId on success and
- * deletes the token (single use). Returns null when missing, expired or unknown.
- */
-export async function consumePasswordResetToken(raw: string): Promise<string | null> {
-  if (!raw) return null;
-  const record = await prisma.passwordResetToken.findUnique({
-    where: { tokenHash: hashToken(raw) },
+/** Consume the link and change credentials in the same transaction. */
+export async function resetPassword(raw: string, passwordHash: string): Promise<boolean> {
+  if (!raw) return false;
+  return identityTransaction(async (tx) => {
+    const record = await tx.passwordResetToken.findUnique({ where: { tokenHash: hashToken(raw) } });
+    if (!record) return false;
+    const claimed = await tx.passwordResetToken.deleteMany({ where: { id: record.id } });
+    if (claimed.count !== 1 || record.expiresAt.getTime() <= Date.now()) return false;
+    await tx.user.update({ where: { id: record.userId }, data: { passwordHash } });
+    // Revoke other recovery links issued before this credential change.
+    await tx.passwordResetToken.deleteMany({ where: { userId: record.userId } });
+    return true;
   });
-  if (!record) return null;
-
-  // Always remove the record once looked up, valid or not.
-  await prisma.passwordResetToken.delete({ where: { id: record.id } }).catch(() => {});
-
-  if (record.expiresAt.getTime() < Date.now()) return null;
-  return record.userId;
 }

@@ -32,7 +32,7 @@ import {
 } from "@/lib/entitlement/entitlement";
 import { signRunToken } from "@/lib/plan/runToken";
 import { refineFallbackFor } from "@/lib/ai/refineFallback";
-import { isEmailVerified } from "@/lib/auth/verify";
+import { requireVerifiedAction } from "@/lib/auth/guard";
 
 export interface RunSelection {
   provider: ProviderId;
@@ -99,7 +99,7 @@ export async function authorizeRefineRun(selections: RunSelection[]): Promise<Au
 
   // Email-verification gate: an unverified account cannot spend the free quota.
   // This is what stops throwaway accounts from resetting the free count.
-  if (userId && !(await isEmailVerified(userId))) {
+  if (userId && !(await requireVerifiedAction()).ok) {
     return blocked(
       "Verify your email",
       "Check your inbox for the verification link we sent, then run again. You can resend it from your account menu.",

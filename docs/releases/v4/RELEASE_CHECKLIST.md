@@ -104,6 +104,10 @@ These are deferred to named phases, not waived. Production configuration snapsho
   - [x] R2.5.4 Legacy API cleanup and historical data access: canonical verified identity, account career data page/API, OCC export coverage, snapshot append protection and four obsolete endpoints removed. PR #385 merged; CI 47043779980 passed. See [historical data disposition](OCC_HISTORICAL_DATA.md).
   - [ ] R2.5.5 Dead code and final regression: removed 15 retired UI files and standalone guard; serialized history operations, confirmed deletion and content-based autosave; added regression. See [final retirement review](OCC_FINAL_RETIREMENT.md). Fresh CI, remaining parity gates and merge pending.
 - [ ] R2.6 Identity and access.
+  - [x] R2.6.1 Canonical identity foundation: PR #394 merged; strict verified actor contract and host adapter.
+  - [ ] R2.6.2 Shared Classic guards, status and billing identity reads; infrastructure facade and identity exception removal implemented. Full CI and merge pending.
+  - [ ] R2.6.3 Atomic recovery, verification and magic token claims; transactional credential/verification writes and serialization retries implemented. Full CI and merge pending.
+  - [ ] R2.6.4 Concurrent signup handling and real-account/token lifecycle regressions implemented. See [identity completion](IDENTITY_COMPLETION.md). Full CI and merge pending.
 - [ ] R2.7 Billing and entitlements.
 - [ ] R2.8 CV document management.
 - [ ] R2.9 OCC engine and versioned contracts.

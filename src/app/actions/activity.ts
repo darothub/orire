@@ -22,7 +22,7 @@ import {
 } from "@/lib/entitlement/entitlement";
 import { isStripeConfigured } from "@/lib/billing/stripe";
 import { PLANS, meterFor, withinCap, type PlanId } from "@/lib/plan/plan";
-import { isEmailVerified } from "@/lib/auth/verify";
+import { requireVerifiedAction } from "@/lib/auth/guard";
 import { ratingStats } from "@/lib/profile/activity";
 
 export interface ProfileUser {
@@ -161,7 +161,7 @@ export async function authorizeExport(): Promise<ExportAuthz> {
   if (isE2eBypassUser(userId)) {
     return { ok: true, plan: "career", used: 0, cap: null };
   }
-  if (!(await isEmailVerified(userId))) {
+  if (!(await requireVerifiedAction()).ok) {
     return {
       ok: false,
       plan: "free",
