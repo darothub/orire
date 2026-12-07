@@ -13,6 +13,8 @@
  * concurrent runs can't slip past the cap.
  */
 
+import type { Prisma } from "@prisma/client";
+import { refundOnce } from "@/shared/refundOnce";
 import { prisma } from "@/lib/db/prisma";
 import type { PlanId, Metric } from "@/lib/plan/plan";
 import { meterFor, refineCap } from "@/lib/plan/plan";
@@ -68,15 +70,30 @@ export async function consume(userId: string, metric: Metric, plan: PlanId): Pro
 /** Refund one unit of `metric` (floors at 0). For when a metered run fails. */
 export async function refund(userId: string, metric: Metric, plan: PlanId): Promise<void> {
   const period = periodFor(plan, metric);
-  const row = await prisma.usageCounter.findUnique({
-    where: { userId_metric_period: { userId, metric, period } },
+  await refundPeriod(userId, metric, period);
+}
+
+/** Atomic floor-at-zero decrement in the originally reserved period. */
+export async function refundPeriod(userId: string, metric: string, period: string): Promise<void> {
+  await prisma.usageCounter.updateMany({
+    where: { userId, metric, period, count: { gt: 0 } },
+    data: { count: { decrement: 1 } },
   });
-  if (row && row.count > 0) {
-    await prisma.usageCounter.update({
-      where: { userId_metric_period: { userId, metric, period } },
-      data: { count: { decrement: 1 } },
-    });
-  }
+}
+
+/** Conditional admission never temporarily exceeds the cap. */
+export async function reserveUsage(userId: string, metric: Metric, plan: PlanId): Promise<(() => Promise<void>) | null> {
+  const period = periodFor(plan, metric);
+  const { cap } = meterFor(plan, metric);
+  if (cap === 0) return null;
+  await prisma.usageCounter.createMany({
+    data: [{ userId, metric, period, count: 0 }], skipDuplicates: true,
+  });
+  const claimed = await prisma.usageCounter.updateMany({
+    where: { userId, metric, period, ...(cap === null ? {} : { count: { lt: cap } }) },
+    data: { count: { increment: 1 } },
+  });
+  return claimed.count === 1 ? refundOnce(() => refundPeriod(userId, metric, period)) : null;
 }
 
 /**
@@ -202,11 +219,12 @@ export interface StripeSubscriptionState {
 export async function applyStripeSubscription(
   customerId: string,
   state: StripeSubscriptionState,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<boolean> {
   const plan = PLAN_IDS.has(state.plan) ? state.plan : "free";
-  const row = await prisma.entitlement.findUnique({ where: { stripeCustomerId: customerId } });
+  const row = await db.entitlement.findUnique({ where: { stripeCustomerId: customerId } });
   if (!row) return false;
-  await prisma.entitlement.update({
+  await db.entitlement.update({
     where: { stripeCustomerId: customerId },
     data: {
       plan,
@@ -222,10 +240,10 @@ export async function applyStripeSubscription(
  * Downgrade the entitlement for a Stripe customer back to free (subscription
  * canceled/deleted). Keeps the customer id so a future resubscribe reuses it.
  */
-export async function clearStripeSubscription(customerId: string, status = "canceled"): Promise<boolean> {
-  const row = await prisma.entitlement.findUnique({ where: { stripeCustomerId: customerId } });
+export async function clearStripeSubscription(customerId: string, status = "canceled", db: Prisma.TransactionClient = prisma): Promise<boolean> {
+  const row = await db.entitlement.findUnique({ where: { stripeCustomerId: customerId } });
   if (!row) return false;
-  await prisma.entitlement.update({
+  await db.entitlement.update({
     where: { stripeCustomerId: customerId },
     data: { plan: "free", status, stripeSubscriptionId: null, currentPeriodEnd: null },
   });

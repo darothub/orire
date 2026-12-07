@@ -109,6 +109,8 @@ These are deferred to named phases, not waived. Production configuration snapsho
   - [ ] R2.6.3 Atomic recovery, verification and magic token claims; transactional credential/verification writes and serialization retries implemented. Full CI and merge pending.
   - [ ] R2.6.4 Concurrent signup handling and real-account/token lifecycle regressions implemented. See [identity completion](IDENTITY_COMPLETION.md). Full CI and merge pending.
 - [ ] R2.7 Billing and entitlements.
+  - [ ] R2.7.1 Conditional meter/coach reservations, period-bound refunds and transactional webhook dedupe implemented; full CI and merge pending. See [billing consistency](BILLING_CONSISTENCY.md).
+  - [ ] R2.7.2 Billing module consolidation, remaining accounting migration, durable reservation/refund lifecycle and subscription reconciliation.
 - [ ] R2.8 CV document management.
 - [ ] R2.9 OCC engine and versioned contracts.
 - [ ] R2.10 Application tracking.

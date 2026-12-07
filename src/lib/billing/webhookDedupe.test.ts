@@ -1,64 +1,30 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-const create = vi.fn();
-const del = vi.fn();
-
-vi.mock("@/lib/db/prisma", () => ({
-  prisma: {
-    processedWebhookEvent: {
-      create: (...args: unknown[]) => create(...args),
-      delete: (...args: unknown[]) => del(...args),
-    },
-  },
-}));
-
-vi.mock("@/lib/obs/logger", () => ({
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-}));
-
-import { claimWebhookEvent, releaseWebhookEvent } from "./webhookDedupe";
-
-/** Shape Prisma's unique-constraint error for the duplicate path. */
-function uniqueViolation() {
-  return Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
-}
-
-afterEach(() => {
-  create.mockReset();
-  del.mockReset();
+import { beforeEach, expect, it, vi } from "vitest";
+const mocks = vi.hoisted(() => {
+  const create = vi.fn();
+  const tx = { processedWebhookEvent: { create } };
+  return { create, tx, transaction: vi.fn(async (apply: (value: typeof tx) => Promise<void>) => apply(tx)) };
 });
-
-describe("claimWebhookEvent", () => {
-  it("claims a fresh event id", async () => {
-    create.mockResolvedValueOnce({ id: "evt_1" });
-    const res = await claimWebhookEvent("evt_1", "customer.subscription.updated");
-    expect(res.claimed).toBe(true);
-    expect(create).toHaveBeenCalledWith({
-      data: { id: "evt_1", type: "customer.subscription.updated" },
-    });
-  });
-
-  it("treats a unique-constraint collision as a duplicate (no throw)", async () => {
-    create.mockRejectedValueOnce(uniqueViolation());
-    const res = await claimWebhookEvent("evt_1", "checkout.session.completed");
-    expect(res.claimed).toBe(false);
-  });
-
-  it("re-throws unexpected DB errors so the route can 500 and Stripe retries", async () => {
-    create.mockRejectedValueOnce(new Error("connection refused"));
-    await expect(claimWebhookEvent("evt_2", "x")).rejects.toThrow("connection refused");
-  });
+vi.mock("@/lib/db/prisma", () => ({ prisma: { $transaction: mocks.transaction } }));
+import { processWebhookEvent } from "./webhookDedupe";
+beforeEach(() => { mocks.create.mockReset(); mocks.transaction.mockClear(); });
+it("applies a fresh event using the claim's transaction", async () => {
+  const apply = vi.fn();
+  await expect(processWebhookEvent("evt_1", "updated", apply)).resolves.toEqual({ claimed: true });
+  expect(mocks.create).toHaveBeenCalledWith({ data: { id: "evt_1", type: "updated" } });
+  expect(apply).toHaveBeenCalledWith(mocks.tx);
 });
-
-describe("releaseWebhookEvent", () => {
-  it("deletes the claim so a failed event can be retried", async () => {
-    del.mockResolvedValueOnce({ id: "evt_1" });
-    await releaseWebhookEvent("evt_1");
-    expect(del).toHaveBeenCalledWith({ where: { id: "evt_1" } });
-  });
-
-  it("swallows delete errors (row may already be gone)", async () => {
-    del.mockRejectedValueOnce(new Error("not found"));
-    await expect(releaseWebhookEvent("evt_1")).resolves.toBeUndefined();
-  });
+it("skips a duplicate claim without applying it", async () => {
+  mocks.create.mockRejectedValue({ code: "P2002" });
+  const apply = vi.fn();
+  await expect(processWebhookEvent("evt_1", "updated", apply)).resolves.toEqual({ claimed: false });
+  expect(apply).not.toHaveBeenCalled();
+});
+it("propagates handler unique violations instead of classifying them as duplicates", async () => {
+  await expect(processWebhookEvent("evt_1", "updated", async () => { throw { code: "P2002" }; })).rejects.toEqual({ code: "P2002" });
+});
+it("propagates storage failures so the transaction rolls back and delivery retries", async () => {
+  mocks.create.mockRejectedValue(new Error("database unavailable"));
+  await expect(processWebhookEvent("evt_1", "updated", vi.fn())).rejects.toThrow("database unavailable");
+  mocks.create.mockResolvedValue({});
+  await expect(processWebhookEvent("evt_1", "updated", async () => { throw new Error("mutation failed"); })).rejects.toThrow("mutation failed");
 });
