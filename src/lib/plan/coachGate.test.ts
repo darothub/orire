@@ -99,3 +99,16 @@ it("admits only ten concurrent Pro analyzes", async () => {
   expect(results.filter(result => result.ok)).toHaveLength(10);
   expect(coach.get("u")).toBe(10);
 });
+
+
+it("refunds admission if signing the coach token fails", async () => {
+  const { store, coach } = memoryStore({ u: "pro" });
+  const previousSecret = process.env.AUTH_SECRET;
+  process.env.AUTH_SECRET = "";
+  try {
+    await expect(gateCoachCall("u", "analyze", undefined, store)).rejects.toThrow("AUTH_SECRET");
+    expect(coach.get("u")).toBe(0);
+  } finally {
+    process.env.AUTH_SECRET = previousSecret;
+  }
+});

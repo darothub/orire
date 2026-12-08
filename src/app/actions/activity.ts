@@ -16,9 +16,7 @@ import { prisma } from "@/lib/db/prisma";
 import {
   getEntitlementSummary,
   getEntitlementRow,
-  getPlanId,
-  getUsed,
-  consume,
+  claimDownload,
 } from "@/lib/entitlement/entitlement";
 import { isStripeConfigured } from "@/lib/billing/stripe";
 import { PLANS, meterFor, withinCap, type PlanId } from "@/lib/plan/plan";
@@ -174,22 +172,15 @@ export async function authorizeExport(): Promise<ExportAuthz> {
     };
   }
 
-  const plan = await getPlanId(userId);
-  const used = await getUsed(userId, "download", plan);
-  const cap = meterFor(plan, "download").cap;
-  const gate = withinCap(plan, "download", used);
-  if (!gate.allowed) {
+  const { allowed, plan, used, cap } = await claimDownload(userId);
+  if (!allowed) {
+    const gate = withinCap(plan, "download", cap ?? used);
     return {
-      ok: false,
-      plan,
-      used,
-      cap,
+      ok: false, plan, used, cap,
       block: { title: "Download limit reached", body: gate.reason ?? "Upgrade to Pro for unlimited downloads." },
     };
   }
-
-  const newUsed = cap !== null ? await consume(userId, "download", plan) : used;
-  return { ok: true, plan, used: newUsed, cap };
+  return { ok: true, plan, used, cap };
 }
 
 export interface RecordExportInput {

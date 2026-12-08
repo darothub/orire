@@ -61,3 +61,16 @@ export function periodFor(plan: PlanId, metric: Metric, now: Date = new Date()):
   return meterFor(plan, metric).scope === "monthly" ? currentMonth(now) : "lifetime";
 }
 export interface UsageReservation { id: string; userId: string; metric: Metric; period: string; replayed: boolean; }
+
+export interface EntitlementSummary {
+  plan: PlanId;
+  usedThisMonth: number;
+  cap: number | null;
+}
+
+export interface StripeSubscriptionState {
+  plan: PlanId;
+  status: string;
+  stripeSubscriptionId: string;
+  currentPeriodEnd: Date | null;
+}

@@ -41,11 +41,12 @@ export async function gateCoachCall(
   if (action === "analyze") {
     const reservation = await gateMeter(userId, "coach", { ...store, getPlan: async () => plan });
     if (!reservation.ok) return reservation;
-    return {
-      ok: true,
-      runToken: signCoachToken(userId).token,
-      undo: reservation.undo,
-    };
+    try {
+      return { ok: true, runToken: signCoachToken(userId).token, undo: reservation.undo };
+    } catch (error) {
+      await reservation.undo();
+      throw error;
+    }
   }
 
   const t = verifyCoachToken(runToken, userId);
