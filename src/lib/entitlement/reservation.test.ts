@@ -1,42 +1,24 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const counter = vi.hoisted(() => ({ createMany: vi.fn(), updateMany: vi.fn() }));
-vi.mock("@/lib/db/prisma", () => ({ prisma: { usageCounter: counter } }));
+import { beforeEach, expect, it, vi } from "vitest";
+const mocks = vi.hoisted(() => ({ reserve: vi.fn(), refund: vi.fn(), updateMany: vi.fn() }));
+vi.mock("@/composition/billingReservations", () => ({ billingReservations: { reserve: mocks.reserve, refund: mocks.refund } }));
+vi.mock("@/lib/db/prisma", () => ({ prisma: { usageCounter: { updateMany: mocks.updateMany } } }));
 import { reserveUsage, refund } from "./entitlement";
-beforeEach(() => {
-  counter.createMany.mockReset().mockResolvedValue({});
-  counter.updateMany.mockReset().mockResolvedValue({ count: 1 });
-});
-afterEach(() => { vi.useRealTimers(); });
-it("refunds the original month exactly once after rollover", async () => {
-  vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-12-31T23:59:59Z"));
-  const undo = await reserveUsage("owner", "coach", "pro");
-  expect(undo).not.toBeNull();
-  vi.setSystemTime(new Date("2027-01-01T00:00:01Z"));
+beforeEach(() => { vi.resetAllMocks(); });
+it("delegates reservation and persisted refund identity to the billing facade", async () => {
+  mocks.reserve.mockResolvedValue({ id: "stored-id" });
+  mocks.refund.mockResolvedValue(true);
+  const undo = await reserveUsage("owner", "chat", "free");
+  expect(mocks.reserve).toHaveBeenCalledWith("owner", "chat", "free");
   await Promise.all([undo!(), undo!()]);
-  expect(counter.updateMany).toHaveBeenCalledTimes(2);
-  expect(counter.updateMany).toHaveBeenLastCalledWith({
-    where: { userId: "owner", metric: "coach", period: "2026-12", count: { gt: 0 } },
-    data: { count: { decrement: 1 } },
-  });
+  expect(mocks.refund).toHaveBeenCalledTimes(1);
+  expect(mocks.refund).toHaveBeenCalledWith("owner", "stored-id");
 });
-it("does not touch storage for excluded capabilities", async () => {
-  expect(await reserveUsage("owner", "interview", "free")).toBeNull();
-  expect(counter.createMany).not.toHaveBeenCalled();
-});
-it("denies a lost conditional claim without refunding other reservations", async () => {
-  counter.updateMany.mockResolvedValue({ count: 0 });
+it("returns denial without a refund callback", async () => {
+  mocks.reserve.mockResolvedValue(null);
   expect(await reserveUsage("owner", "chat", "free")).toBeNull();
-  expect(counter.updateMany).toHaveBeenCalledTimes(1);
-  expect(counter.updateMany).toHaveBeenCalledWith({
-    where: { userId: "owner", metric: "chat", period: "lifetime", count: { lt: 5 } },
-    data: { count: { increment: 1 } },
-  });
+  expect(mocks.refund).not.toHaveBeenCalled();
 });
-it("uses an atomic nonnegative predicate for legacy refunds", async () => {
+it("legacy refunds retain the positive-count predicate", async () => {
   await refund("owner", "chat", "free");
-  expect(counter.updateMany).toHaveBeenCalledWith({
-    where: { userId: "owner", metric: "chat", period: "lifetime", count: { gt: 0 } },
-    data: { count: { decrement: 1 } },
-  });
+  expect(mocks.updateMany).toHaveBeenCalledWith({ where: { userId: "owner", metric: "chat", period: "lifetime", count: { gt: 0 } }, data: { count: { decrement: 1 } } });
 });

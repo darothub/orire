@@ -1,12 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { test, expect } from "./fixtures";
-import { reserveUsage, refundPeriod, periodFor, applyStripeSubscription } from "../src/lib/entitlement/entitlement";
+import { refundPeriod, periodFor, applyStripeSubscription } from "../src/lib/entitlement/entitlement";
+import { createReservationService } from "../src/modules/billing/infrastructure/reservations";
+import type { Metric, PlanId } from "../src/modules/billing/contracts";
 import { processWebhookEvent } from "../src/lib/billing/webhookDedupe";
+
+const reservations = createReservationService();
+async function reserveUsage(userId: string, metric: Metric, plan: PlanId) {
+  const reservation = await reservations.reserve(userId, metric, plan);
+  return reservation ? () => reservations.refund(userId, reservation.id).then(() => {}) : null;
+}
 
 test("R2.7 quota admits only the cap under concurrency and refunds once", async ({ db, e2eUser }) => {
   const reservations = await Promise.all(Array.from({ length: 15 }, () => reserveUsage(e2eUser.id, "chat", "free")));
   const admitted = reservations.filter((undo) => undo !== null);
   expect(admitted).toHaveLength(5);
+  expect(await db.meterReservation.count({ where: { userId: e2eUser.id } })).toBe(5);
   const where = { userId_metric_period: { userId: e2eUser.id, metric: "chat", period: "lifetime" } };
   expect((await db.usageCounter.findUniqueOrThrow({ where })).count).toBe(5);
   await Promise.all([admitted[0]!(), admitted[0]!(), admitted[0]!()]);
@@ -49,4 +58,55 @@ test("R2.7 webhook ledger and entitlement writes roll back together and retry on
   } finally {
     await db.processedWebhookEvent.deleteMany({ where: { id } });
   }
+});
+
+
+test("R2.7.2 persisted IDs survive service replacement and refund once across clients", async ({ db, e2eUser }) => {
+  const first = createReservationService(db);
+  const second = createReservationService();
+  const id = randomUUID();
+  const charged = await first.reserve(e2eUser.id, "chat", "free", id);
+  expect(charged).not.toBeNull();
+  const replays = await Promise.all(Array.from({ length: 8 }, () => second.reserve(e2eUser.id, "chat", "free", id)));
+  expect(replays.every(row => row?.id === id && row.replayed)).toBe(true);
+  const where = { userId_metric_period: { userId: e2eUser.id, metric: "chat", period: "lifetime" } };
+  expect((await db.usageCounter.findUniqueOrThrow({ where })).count).toBe(1);
+  expect(await second.refund("another-owner", id)).toBe(false);
+  const refunds = await Promise.all([first.refund(e2eUser.id, id), second.refund(e2eUser.id, id), first.refund(e2eUser.id, id)]);
+  expect(refunds.filter(Boolean)).toHaveLength(1);
+  expect((await db.usageCounter.findUniqueOrThrow({ where })).count).toBe(0);
+  expect(await second.reserve(e2eUser.id, "chat", "free", id)).toBeNull();
+  await expect(first.reserve("another-owner", "chat", "free", id)).rejects.toThrow("identity mismatch");
+});
+
+test("R2.7.2 failed refund rolls back its ledger transition", async ({ db, e2eUser }) => {
+  const service = createReservationService(db);
+  const reservation = await service.reserve(e2eUser.id, "chat", "free");
+  expect(reservation).not.toBeNull();
+  const where = { userId_metric_period: { userId: e2eUser.id, metric: "chat", period: "lifetime" } };
+  await db.usageCounter.update({ where, data: { count: 0 } });
+  await expect(service.refund(e2eUser.id, reservation!.id)).rejects.toThrow("missing or empty");
+  expect((await db.meterReservation.findUniqueOrThrow({ where: { id: reservation!.id } })).state).toBe("charged");
+  await db.usageCounter.update({ where, data: { count: 1 } });
+  expect(await service.refund(e2eUser.id, reservation!.id)).toBe(true);
+});
+
+test("R2.7.2 concurrent retries of a new reservation ID debit once", async ({ db, e2eUser }) => {
+  const service = createReservationService(db);
+  const id = randomUUID();
+  const results = await Promise.all(Array.from({ length: 8 }, () => service.reserve(e2eUser.id, "chat", "free", id)));
+  expect(results.every(result => result?.id === id)).toBe(true);
+  expect(results.filter(result => !result?.replayed)).toHaveLength(1);
+  expect(await db.meterReservation.count({ where: { userId: e2eUser.id } })).toBe(1);
+  expect((await db.usageCounter.findUniqueOrThrow({ where: { userId_metric_period: { userId: e2eUser.id, metric: "chat", period: "lifetime" } } })).count).toBe(1);
+});
+
+
+test("R2.7.2 account deletion cascades durable meter records", async ({ db, e2eUser }) => {
+  const service = createReservationService(db);
+  const reservation = await service.reserve(e2eUser.id, "chat", "free");
+  expect(reservation).not.toBeNull();
+  await db.user.delete({ where: { id: e2eUser.id } });
+  expect(await db.meterReservation.findUnique({ where: { id: reservation!.id } })).toBeNull();
+  expect(await service.refund(e2eUser.id, reservation!.id)).toBe(false);
 });

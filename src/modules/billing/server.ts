@@ -12,3 +12,5 @@ export interface BillingService {
 export function createBillingService(ports: UsageReadPorts): BillingService {
   return Object.freeze({ readUsage: () => readCurrentUsage(ports) });
 }
+
+export { createReservationService } from "./infrastructure/reservations";
