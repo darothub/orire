@@ -8,13 +8,16 @@
  * run's bounded steps. Whatever was claimed can be undone if the step fails.
  */
 
-import { allowCoach, withinCap, type PlanId } from "@/lib/plan/plan";
+import { refundOnce } from "@/shared/refundOnce";
+import { gateMeter } from "./meterGate";
+import { allowCoach, type PlanId } from "@/lib/plan/plan";
 import { signCoachToken, verifyCoachToken } from "@/lib/plan/coachToken";
 
 export interface CoachStore {
   getPlan(userId: string): Promise<PlanId>;
   getUsed(userId: string, plan: PlanId): Promise<number>;
-  consume(userId: string, plan: PlanId): Promise<void>;
+  consume(userId: string, plan: PlanId): Promise<number>;
+  reserve?(userId: string, plan: PlanId): Promise<(() => Promise<void>) | null>;
   refund(userId: string, plan: PlanId): Promise<void>;
   claimStep(userId: string, runId: string): Promise<boolean>;
   releaseStep(userId: string, runId: string): Promise<void>;
@@ -36,13 +39,12 @@ export async function gateCoachCall(
   }
 
   if (action === "analyze") {
-    const cap = withinCap(plan, "coach", await store.getUsed(userId, plan));
-    if (!cap.allowed) return { ok: false, status: 402, error: cap.reason ?? "Monthly coach limit reached." };
-    await store.consume(userId, plan);
+    const reservation = await gateMeter(userId, "coach", { ...store, getPlan: async () => plan });
+    if (!reservation.ok) return reservation;
     return {
       ok: true,
       runToken: signCoachToken(userId).token,
-      undo: () => store.refund(userId, plan),
+      undo: reservation.undo,
     };
   }
 
@@ -51,5 +53,5 @@ export async function gateCoachCall(
   if (!(await store.claimStep(userId, t.runId))) {
     return { ok: false, status: 429, error: "This coach run has used all its steps. Start over to run it again." };
   }
-  return { ok: true, undo: () => store.releaseStep(userId, t.runId) };
+  return { ok: true, undo: refundOnce(() => store.releaseStep(userId, t.runId)) };
 }

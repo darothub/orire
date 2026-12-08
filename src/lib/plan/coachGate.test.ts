@@ -13,7 +13,7 @@ function memoryStore(plans: Record<string, PlanId>) {
   const store: CoachStore = {
     getPlan: async (u) => plans[u] ?? "free",
     getUsed: async (u) => coach.get(u) ?? 0,
-    consume: async (u) => void coach.set(u, (coach.get(u) ?? 0) + 1),
+    consume: async (u) => { const count = (coach.get(u) ?? 0) + 1; coach.set(u, count); return count; },
     refund: async (u) => void coach.set(u, Math.max(0, (coach.get(u) ?? 0) - 1)),
     claimStep: async (u, r) => {
       const n = (steps.get(`${u}:${r}`) ?? 0) + 1;
@@ -91,4 +91,11 @@ describe("gateCoachCall", () => {
     for (let i = 0; i < COACH_STEPS_PER_RUN; i++) await gateCoachCall("u", "rewrite", a.runToken, store);
     expect(await gateCoachCall("u", "rewrite", b.runToken, store)).toMatchObject({ ok: true });
   });
+});
+
+it("admits only ten concurrent Pro analyzes", async () => {
+  const { store, coach } = memoryStore({ u: "pro" });
+  const results = await Promise.all(Array.from({ length: 20 }, () => gateCoachCall("u", "analyze", undefined, store)));
+  expect(results.filter(result => result.ok)).toHaveLength(10);
+  expect(coach.get("u")).toBe(10);
 });
