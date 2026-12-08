@@ -13,23 +13,11 @@
 import type { ProviderId } from "@/lib/ai/types";
 import { allTemplatesPerk } from "@/lib/templates/catalog";
 
+import { meterFor } from "@/modules/billing/contracts";
+export { PLAN_METERS, meterFor, refineCap } from "@/modules/billing/contracts";
+export type { MeterRule } from "@/modules/billing/contracts";
 import type { PlanId, Metric } from "@/modules/billing/contracts";
 export type { PlanId, Metric } from "@/modules/billing/contracts";
-
-/** A metered action — one unit of spend/quota on orire's managed keys. */
-
-
-/**
- * How a metric is capped for a plan.
- * - `scope: "lifetime"` — the cap is a lifetime total that never resets
- *   (the whole point of the Free tier; survives cache-clear / CV deletion).
- * - `scope: "monthly"` — the cap refreshes each calendar month (Pro refine).
- * - `cap: null` — unlimited; the action is not metered at all.
- */
-export interface MeterRule {
-  cap: number | null;
-  scope: "lifetime" | "monthly";
-}
 
 /** Rough cost/quality tier of a model, used to gate premium usage per plan. */
 export type ModelTier = "budget" | "mid" | "premium";
@@ -107,51 +95,6 @@ export const PLANS: Record<PlanId, Plan> = {
     ],
   },
 };
-
-/**
- * Per-(plan, metric) usage rules — the single source of truth for every cap.
- *
- * Free is capped lifetime (never resets) on all three actions. Pro keeps a
- * monthly refine cap (cost control on managed keys) but is otherwise unlimited.
- * Career is unlimited across the board. A `null` cap means the action is not
- * metered for that plan.
- */
-export const PLAN_METERS: Record<PlanId, Record<Metric, MeterRule>> = {
-  free: {
-    refine: { cap: 3, scope: "lifetime" },
-    simulate: { cap: 1, scope: "lifetime" },
-    download: { cap: 3, scope: "lifetime" },
-    coach: { cap: 0, scope: "lifetime" },
-    chat: { cap: 5, scope: "lifetime" },
-    interview: { cap: 0, scope: "lifetime" },
-  },
-  pro: {
-    refine: { cap: 30, scope: "monthly" },
-    simulate: { cap: null, scope: "lifetime" },
-    download: { cap: null, scope: "lifetime" },
-    coach: { cap: 10, scope: "monthly" },
-    chat: { cap: 30, scope: "monthly" },
-    interview: { cap: 15, scope: "monthly" },
-  },
-  career: {
-    refine: { cap: null, scope: "lifetime" },
-    simulate: { cap: null, scope: "lifetime" },
-    download: { cap: null, scope: "lifetime" },
-    coach: { cap: 40, scope: "monthly" },
-    chat: { cap: null, scope: "lifetime" },
-    interview: { cap: null, scope: "lifetime" },
-  },
-};
-
-/** The usage rule for a plan + metric. */
-export function meterFor(planId: PlanId, metric: Metric): MeterRule {
-  return PLAN_METERS[planId][metric];
-}
-
-/** Convenience: the refine cap for a plan (null = unlimited). */
-export function refineCap(planId: PlanId): number | null {
-  return PLAN_METERS[planId].refine.cap;
-}
 
 export const PLAN_ORDER: PlanId[] = ["free", "pro", "career"];
 

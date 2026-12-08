@@ -33,6 +33,7 @@ model User {
   exportEvents ExportEvent[]
   entitlement Entitlement?
   usage       UsageCounter[]
+  meterReservations MeterReservation[]
   consumedRefineRuns ConsumedRefineRun[]
   occCareerProfile OccCareerProfile?
   occAdviceRuns OccAdviceRun[]
@@ -378,4 +379,18 @@ model OccCoachingSnapshot {
 
   @@unique([conversationId, messageSequence])
   @@index([conversationId, createdAt])
+}
+
+/// Durable debit identity. Successful work remains charged; only explicit failure refunds it.
+model MeterReservation {
+  id String @id
+  userId String
+  metric String
+  plan String
+  period String
+  state String @default("charged")
+  createdAt DateTime @default(now())
+  refundedAt DateTime?
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, createdAt])
 }

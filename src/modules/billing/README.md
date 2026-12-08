@@ -1,3 +1,5 @@
 # Billing context — first vertical slice
 
 Browser-safe public contracts: contracts/index.ts. Server-only public facade: server.ts. Internal application and infrastructure layers are private. The display-only usage query delegates to existing authentication, E2E bypass and authoritative usage calculation. Do not use the result to authorize consumption. No prices, limits or persistence behavior changed. Host wiring lives in src/composition/billing.ts; its transitional adapter preserves existing auth and entitlement behavior. The facade exports a factory and inward port type for the host. Full billing ownership migration is R2.7.
+
+R2.7.2 adds shared meter rules/UTC periods to the public contracts and a server-only reservation-service factory. The infrastructure owns durable debit/refund transactions. Host composition is billingReservations.ts; accounting replay is explicit and does not authorize repeated provider execution. See docs/releases/v4/BILLING_RESERVATIONS.md for migration, recovery limits and remaining scope.

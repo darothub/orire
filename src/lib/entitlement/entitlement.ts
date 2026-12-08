@@ -22,25 +22,14 @@ import { COACH_STEPS_PER_RUN, coachStepCutoff } from "@/lib/plan/coachToken";
 
 const PLAN_IDS = new Set<string>(["free", "pro", "career"]);
 
-/** Current billing month key, "YYYY-MM" (UTC). */
-export function currentMonth(now: Date = new Date()): string {
-  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
-}
+export { currentMonth, periodFor } from "@/modules/billing/contracts";
+import { periodFor } from "@/modules/billing/contracts";
 
 /** Read a user's plan from Postgres, defaulting to "free" when no row exists. */
 export async function getPlanId(userId: string): Promise<PlanId> {
   const ent = await prisma.entitlement.findUnique({ where: { userId } });
   const plan = ent?.plan ?? "free";
   return (PLAN_IDS.has(plan) ? plan : "free") as PlanId;
-}
-
-/**
- * The storage period for a (plan, metric): the current month for monthly-scoped
- * caps (e.g. Pro refine), else the constant "lifetime" for never-resetting caps.
- * This is what makes a lifetime cap survive forever and a monthly cap refresh.
- */
-export function periodFor(plan: PlanId, metric: Metric, now: Date = new Date()): string {
-  return meterFor(plan, metric).scope === "monthly" ? currentMonth(now) : "lifetime";
 }
 
 /** Read how many of `metric` the user has used in the plan's active period. */
@@ -83,17 +72,9 @@ export async function refundPeriod(userId: string, metric: string, period: strin
 
 /** Conditional admission never temporarily exceeds the cap. */
 export async function reserveUsage(userId: string, metric: Metric, plan: PlanId): Promise<(() => Promise<void>) | null> {
-  const period = periodFor(plan, metric);
-  const { cap } = meterFor(plan, metric);
-  if (cap === 0) return null;
-  await prisma.usageCounter.createMany({
-    data: [{ userId, metric, period, count: 0 }], skipDuplicates: true,
-  });
-  const claimed = await prisma.usageCounter.updateMany({
-    where: { userId, metric, period, ...(cap === null ? {} : { count: { lt: cap } }) },
-    data: { count: { increment: 1 } },
-  });
-  return claimed.count === 1 ? refundOnce(() => refundPeriod(userId, metric, period)) : null;
+  const { billingReservations } = await import("@/composition/billingReservations");
+  const reservation = await billingReservations.reserve(userId, metric, plan);
+  return reservation ? refundOnce(() => billingReservations.refund(userId, reservation.id).then(() => {})) : null;
 }
 
 /**
