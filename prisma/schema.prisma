@@ -187,6 +187,7 @@ model Entitlement {
   userId               String    @unique
   plan                 String    @default("free")
   status               String?
+  billingRevision      Int       @default(0)
   stripeCustomerId     String?   @unique
   stripeSubscriptionId String?   @unique
   currentPeriodEnd     DateTime?

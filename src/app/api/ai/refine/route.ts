@@ -16,37 +16,11 @@ import { serverKeyFor, notConfiguredMessage } from "@/lib/ai/server/serverKey";
 import { fakeAiFor, fakeRefinePatch } from "@/lib/ai/server/fakeProvider";
 import { isAvailabilityFailure } from "@/lib/ai/server/failover";
 import { verifyRunToken } from "@/lib/plan/runToken";
-import { modelAllowedOnPlan, meterFor, type PlanId } from "@/lib/plan/plan";
+import { modelAllowedOnPlan, meterFor } from "@/lib/plan/plan";
 import { aiRateLimit } from "@/lib/ratelimit/guard";
 import { requireVerifiedUser } from "@/lib/auth/guard";
 import { bodyTooLarge, validateInputSize } from "@/lib/ai/server/limits";
-import { prisma } from "@/lib/db/prisma";
-import { consume } from "@/lib/entitlement/entitlement";
-
-/**
- * Consume one refine for this run — but only once, and only when a provider
- * call actually succeeds. The run id (from the signed token) is claimed in an
- * idempotency ledger; the first success claims it and spends the credit, so a
- * two-column compare costs exactly one and a fully-failed run costs nothing.
- * Best-effort: a counter write failure never blocks the user's result.
- */
-async function consumeRefineOnce(payload: { u: string | null; plan: PlanId; r: string }) {
-  const { u: userId, plan, r: runId } = payload;
-  if (!userId || !runId) return; // anonymous/legacy token — not metered here
-  if (meterFor(plan, "refine").cap === null) return; // unlimited plan — not metered
-  try {
-    const claim = await prisma.consumedRefineRun.createMany({
-      data: [{ runId, userId }],
-      skipDuplicates: true,
-    });
-    if (claim.count === 1) {
-      await consume(userId, "refine", plan);
-    }
-  } catch {
-    // Swallow: under-counting on a transient DB error is acceptable; never fail
-    // the response the user already paid for with a successful model call.
-  }
-}
+import { recordRefineSuccess } from "@/lib/entitlement/entitlement";
 
 export const runtime = "nodejs";
 
@@ -187,7 +161,16 @@ export async function POST(req: Request) {
     }
     // Success: consume the refine (once per run, metered plans only) regardless
     // of which managed provider ultimately served it.
-    await consumeRefineOnce(check.payload!);
+    const payload = check.payload!;
+    if (payload.u && payload.r && meterFor(payload.plan, "refine").cap !== null) {
+      try {
+        if (!(await recordRefineSuccess(payload.u, payload.plan, payload.r))) {
+          return NextResponse.json(fail(provider, "Refine limit reached. Upgrade for more refines.", 402));
+        }
+      } catch {
+        return NextResponse.json(fail(provider, "We couldn't confirm usage for this run. Please try again.", 503));
+      }
+    }
     const fellBack = served.provider !== provider;
     return NextResponse.json(
       {

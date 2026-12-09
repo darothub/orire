@@ -9,11 +9,9 @@
 
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
-import { getStripe, isStripeConfigured, planForPriceId } from "@/lib/billing/stripe";
-import {
-  applyStripeSubscription,
-  clearStripeSubscription,
-} from "@/lib/entitlement/entitlement";
+import { getStripe, isStripeConfigured } from "@/lib/billing/stripe";
+import { reconcileSubscription } from "@/lib/entitlement/entitlement";
+import { loadSubscriptionSnapshot } from "@/lib/billing/subscriptionSnapshot";
 import { processWebhookEvent } from "@/lib/billing/webhookDedupe";
 import { logger } from "@/lib/obs/logger";
 
@@ -25,24 +23,6 @@ export const dynamic = "force-dynamic";
 function customerId(value: string | { id: string } | null | undefined): string | null {
   if (!value) return null;
   return typeof value === "string" ? value : value.id;
-}
-
-/** Map a Subscription to the entitlement state we persist. */
-function subscriptionState(sub: Stripe.Subscription) {
-  const priceId = sub.items.data[0]?.price?.id ?? null;
-  const plan = planForPriceId(priceId);
-  // `current_period_end` is unix seconds; fall back to the item when the
-  // top-level field is absent on newer API shapes.
-  const periodEnd =
-    (sub as unknown as { current_period_end?: number }).current_period_end ??
-    (sub.items.data[0] as unknown as { current_period_end?: number } | undefined)?.current_period_end ??
-    null;
-  return {
-    plan,
-    status: sub.status,
-    stripeSubscriptionId: sub.id,
-    currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
-  };
 }
 
 export async function POST(req: Request) {
@@ -65,53 +45,15 @@ export async function POST(req: Request) {
   }
 
   try {
-    // Resolve external data before opening the database transaction.
+    const isSubscription = ["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"].includes(event.type);
     const checkout = event.type === "checkout.session.completed" ? event.data.object as Stripe.Checkout.Session : null;
-    const checkoutSubId = checkout ? customerId(checkout.subscription) : null;
-    const checkoutSub = checkoutSubId ? await stripe.subscriptions.retrieve(checkoutSubId) : null;
-    const claim = await processWebhookEvent(event.id, event.type, async (tx) => {
-      switch (event.type) {
-        case "checkout.session.completed": {
-          const session = event.data.object as Stripe.Checkout.Session;
-          const cust = customerId(session.customer);
-          const subId = customerId(session.subscription);
-          if (cust && subId) {
-            const sub = checkoutSub;
-            if (!sub) throw new Error("Missing checkout subscription.");
-            const state = subscriptionState(sub);
-            if ((sub.status === "active" || sub.status === "trialing") && state.plan) {
-              await applyStripeSubscription(cust, { ...state, plan: state.plan }, tx);
-            }
-          }
-          break;
-        }
-        case "customer.subscription.created":
-        case "customer.subscription.updated": {
-          const sub = event.data.object as Stripe.Subscription;
-          const cust = customerId(sub.customer);
-          const state = subscriptionState(sub);
-          if (cust) {
-            const active = sub.status === "active" || sub.status === "trialing";
-            if (active && state.plan) {
-              await applyStripeSubscription(cust, { ...state, plan: state.plan }, tx);
-            } else if (!active) {
-              // Past-due / unpaid / incomplete → drop paid access but keep the id.
-              await clearStripeSubscription(cust, sub.status, tx);
-            }
-          }
-          break;
-        }
-        case "customer.subscription.deleted": {
-          const sub = event.data.object as Stripe.Subscription;
-          const cust = customerId(sub.customer);
-          if (cust) await clearStripeSubscription(cust, "canceled", tx);
-          break;
-        }
-        default:
-          // Unhandled event types are acknowledged so Stripe stops retrying.
-          break;
-      }
-    });
+    const object = event.data.object as { customer?: string | { id: string } | null };
+    const customer = customerId(object.customer);
+    const relevant = isSubscription || (checkout && customerId(checkout.subscription));
+    if (relevant && !customer) throw new Error("Missing subscription customer.");
+    const claim = relevant && customer
+      ? await reconcileSubscription(event.id, event.type, customer, id => loadSubscriptionSnapshot(id, params => stripe.subscriptions.list(params)))
+      : await processWebhookEvent(event.id, event.type, async () => {});
     if (!claim.claimed) return NextResponse.json({ received: true, duplicate: true });
   } catch (err) {
     // The transaction rolled back the claim and mutations, so retries remain safe.

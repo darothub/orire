@@ -19,6 +19,8 @@ import { prisma } from "@/lib/db/prisma";
 import type { PlanId, Metric } from "@/lib/plan/plan";
 import { meterFor, refineCap } from "@/lib/plan/plan";
 import { createReservationService } from "./reservations";
+import { reconcileSubscription } from "./reconciliation";
+import { recordRefineSuccess } from "./refineAccounting";
 import { processWebhookEvent } from "./webhookDedupe";
 import type { EntitlementSummary, StripeSubscriptionState } from "../contracts";
 import { COACH_STEPS_PER_RUN, coachStepCutoff } from "@/lib/plan/coachToken";
@@ -144,7 +146,7 @@ export async function setPlanId(userId: string, plan: PlanId): Promise<void> {
   await prisma.entitlement.upsert({
     where: { userId },
     create: { userId, plan },
-    update: { plan },
+    update: { plan, billingRevision: { increment: 1 } },
   });
 }
 
@@ -174,7 +176,7 @@ export async function linkStripeCustomer(userId: string, customerId: string): Pr
   await prisma.entitlement.upsert({
     where: { userId },
     create: { userId, plan: "free", stripeCustomerId: customerId },
-    update: { stripeCustomerId: customerId },
+    update: { stripeCustomerId: customerId, billingRevision: { increment: 1 } },
   });
 }
 
@@ -196,6 +198,7 @@ export async function applyStripeSubscription(
     where: { stripeCustomerId: customerId },
     data: {
       plan,
+      billingRevision: { increment: 1 },
       status: state.status,
       stripeSubscriptionId: state.stripeSubscriptionId,
       currentPeriodEnd: state.currentPeriodEnd,
@@ -213,7 +216,7 @@ export async function clearStripeSubscription(customerId: string, status = "canc
   if (!row) return false;
   await db.entitlement.update({
     where: { stripeCustomerId: customerId },
-    data: { plan: "free", status, stripeSubscriptionId: null, currentPeriodEnd: null },
+    data: { billingRevision: { increment: 1 }, plan: "free", status, stripeSubscriptionId: null, currentPeriodEnd: null },
   });
   return true;
 }
@@ -247,5 +250,5 @@ export async function claimDownload(userId: string) {
 
 /** Stateless persistence API composed only through the public server facade. */
 export function createBillingPersistence() {
-  return { getPlanId, getUsed, consume, refund, refundPeriod, reserveUsage, claimCoachStep, purgeExpiredCoachSteps, releaseCoachStep, getEntitlementSummary, getUsageSummary, setPlanId, getEntitlementRow, findUserIdByStripeCustomer, linkStripeCustomer, applyStripeSubscription, clearStripeSubscription, getDisplayUsage, claimDownload, processWebhookEvent };
+  return { getPlanId, getUsed, consume, refund, refundPeriod, reserveUsage, claimCoachStep, purgeExpiredCoachSteps, releaseCoachStep, getEntitlementSummary, getUsageSummary, setPlanId, getEntitlementRow, findUserIdByStripeCustomer, linkStripeCustomer, applyStripeSubscription, clearStripeSubscription, getDisplayUsage, claimDownload, processWebhookEvent, reconcileSubscription, recordRefineSuccess };
 }
