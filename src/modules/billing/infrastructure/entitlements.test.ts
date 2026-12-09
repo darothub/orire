@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ reserve: vi.fn(), refund: vi.fn(), updateMany: vi.fn() }));
-vi.mock("@/composition/billingReservations", () => ({ billingReservations: { reserve: mocks.reserve, refund: mocks.refund } }));
+vi.mock("./reservations", () => ({ createReservationService: () => ({ reserve: mocks.reserve, refund: mocks.refund }) }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { usageCounter: { updateMany: mocks.updateMany } } }));
-import { reserveUsage, refund } from "./entitlement";
+import { reserveUsage, refund } from "./entitlements";
 beforeEach(() => { vi.resetAllMocks(); });
-it("delegates reservation and persisted refund identity to the billing facade", async () => {
+it("preserves the persisted refund identity through the compatibility callback", async () => {
   mocks.reserve.mockResolvedValue({ id: "stored-id" });
   mocks.refund.mockResolvedValue(true);
   const undo = await reserveUsage("owner", "chat", "free");

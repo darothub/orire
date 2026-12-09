@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { test, expect } from "./fixtures";
-import { refundPeriod, periodFor, applyStripeSubscription } from "../src/lib/entitlement/entitlement";
+import { refundPeriod, periodFor, applyStripeSubscription, claimDownload, claimCoachStep } from "../src/modules/billing/infrastructure/entitlements";
 import { createReservationService } from "../src/modules/billing/infrastructure/reservations";
 import type { Metric, PlanId } from "../src/modules/billing/contracts";
-import { processWebhookEvent } from "../src/lib/billing/webhookDedupe";
+import { processWebhookEvent } from "../src/modules/billing/infrastructure/webhookDedupe";
 
 const reservations = createReservationService();
 async function reserveUsage(userId: string, metric: Metric, plan: PlanId) {
@@ -109,4 +109,24 @@ test("R2.7.2 account deletion cascades durable meter records", async ({ db, e2eU
   await db.user.delete({ where: { id: e2eUser.id } });
   expect(await db.meterReservation.findUnique({ where: { id: reservation!.id } })).toBeNull();
   expect(await service.refund(e2eUser.id, reservation!.id)).toBe(false);
+});
+
+
+test("R2.7.3 Classic download admission stays capped under concurrency", async ({ db, e2eUser }) => {
+  const results = await Promise.all(Array.from({ length: 12 }, () => claimDownload(e2eUser.id)));
+  expect(results.filter(result => result.allowed)).toHaveLength(3);
+  const counter = await db.usageCounter.findUniqueOrThrow({ where: { userId_metric_period: {
+    userId: e2eUser.id, metric: "download", period: "lifetime",
+  } } });
+  expect(counter.count).toBe(3);
+  expect(await db.meterReservation.count({ where: { userId: e2eUser.id, metric: "download" } })).toBe(3);
+});
+
+test("R2.7.3 coach follow-up admission never exceeds the run step budget", async ({ db, e2eUser }) => {
+  const runId = `run-${randomUUID()}`;
+  const results = await Promise.all(Array.from({ length: 20 }, () => claimCoachStep(e2eUser.id, runId)));
+  expect(results.filter(Boolean)).toHaveLength(6);
+  expect((await db.usageCounter.findUniqueOrThrow({ where: { userId_metric_period: {
+    userId: e2eUser.id, metric: "coach-steps", period: runId,
+  } } })).count).toBe(6);
 });

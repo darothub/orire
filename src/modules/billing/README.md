@@ -1,5 +1,7 @@
-# Billing context — first vertical slice
+# Billing context
 
-Browser-safe public contracts: contracts/index.ts. Server-only public facade: server.ts. Internal application and infrastructure layers are private. The display-only usage query delegates to existing authentication, E2E bypass and authoritative usage calculation. Do not use the result to authorize consumption. No prices, limits or persistence behavior changed. Host wiring lives in src/composition/billing.ts; its transitional adapter preserves existing auth and entitlement behavior. The facade exports a factory and inward port type for the host. Full billing ownership migration is R2.7.
+Browser-safe contracts and shared meter policy live in contracts/index.ts. The server facade exposes stateless factories; host composition supplies identity and infrastructure. Internal application and persistence files are private to the context.
 
-R2.7.2 adds shared meter rules/UTC periods to the public contracts and a server-only reservation-service factory. The infrastructure owns durable debit/refund transactions. Host composition is billingReservations.ts; accounting replay is explicit and does not authorize repeated provider execution. See docs/releases/v4/BILLING_RESERVATIONS.md for migration, recovery limits and remaining scope.
+Billing infrastructure owns entitlement queries/mutations, usage summaries, conditional quota admission, durable meter debit/refund transactions and atomic webhook processing. Legacy lib imports delegate asynchronously to the public facade through host composition. Usage display is not consumption authorization. Synthetic display compatibility remains isolated from authoritative plan policy.
+
+R2.7.3 removes the remaining adapter exceptions and migrates Classic download admission. Workflow-linked refine recovery, durable coach follow-up refunds and subscription reconciliation remain outstanding. See BILLING_RESERVATIONS.md and BILLING_CONSOLIDATION.md for migration, rollback and acceptance limits.

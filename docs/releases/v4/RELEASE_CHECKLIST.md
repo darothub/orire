@@ -103,15 +103,16 @@ These are deferred to named phases, not waived. Production configuration snapsho
   - [x] R2.5.3 Standalone pages and launcher retirement: strict bookmark redirects, removed Classic launcher and alternate OCC4 shell, redirect/visual regression and historical API checks added. See [retirement disposition](OCC_UI_RETIREMENT.md). PR #384 merged; CI 46882709730 passed.
   - [x] R2.5.4 Legacy API cleanup and historical data access: canonical verified identity, account career data page/API, OCC export coverage, snapshot append protection and four obsolete endpoints removed. PR #385 merged; CI 47043779980 passed. See [historical data disposition](OCC_HISTORICAL_DATA.md).
   - [ ] R2.5.5 Dead code and final regression: removed 15 retired UI files and standalone guard; serialized history operations, confirmed deletion and content-based autosave; added regression. See [final retirement review](OCC_FINAL_RETIREMENT.md). Fresh CI, remaining parity gates and merge pending.
-- [ ] R2.6 Identity and access.
+- [x] R2.6 Identity and access: PRs #394 and #395 merged; full branch and PR validation passed.
   - [x] R2.6.1 Canonical identity foundation: PR #394 merged; strict verified actor contract and host adapter.
-  - [ ] R2.6.2 Shared Classic guards, status and billing identity reads; infrastructure facade and identity exception removal implemented. Full CI and merge pending.
-  - [ ] R2.6.3 Atomic recovery, verification and magic token claims; transactional credential/verification writes and serialization retries implemented. Full CI and merge pending.
-  - [ ] R2.6.4 Concurrent signup handling and real-account/token lifecycle regressions implemented. See [identity completion](IDENTITY_COMPLETION.md). Full CI and merge pending.
+  - [x] R2.6.2 Shared Classic guards, status and billing identity reads; infrastructure facade and identity exception removal implemented. Merged in PR #395; full CI passed.
+  - [x] R2.6.3 Atomic recovery, verification and magic token claims; transactional credential/verification writes and serialization retries implemented. Merged in PR #395; full CI passed.
+  - [x] R2.6.4 Concurrent signup handling and real-account/token lifecycle regressions implemented. See [identity completion](IDENTITY_COMPLETION.md). Merged in PR #395; full CI passed.
 - [ ] R2.7 Billing and entitlements.
   - [x] R2.7.1 Conditional meter/coach reservations, period-bound refunds and transactional webhook dedupe merged in PR #396; branch and PR CI passed. See [billing consistency](BILLING_CONSISTENCY.md).
-  - [ ] R2.7.2 Durable meter debit IDs, transactional refund dedupe, shared meter policy and reservation facade implemented; full CI and merge pending. See [durable reservations](BILLING_RESERVATIONS.md).
-  - [ ] R2.7.3 Remaining billing infrastructure/accounting migration, workflow-linked recovery and subscription reconciliation.
+  - [x] R2.7.2 Durable meter debit IDs, transactional refund dedupe, shared meter policy and reservation facade merged in PR #397; full branch and PR CI passed. See [durable reservations](BILLING_RESERVATIONS.md).
+  - [ ] R2.7.3 Entitlement/webhook persistence consolidation, zero adapter exceptions and bounded Classic download/coach-step admission implemented; full CI and merge pending. See [billing consolidation](BILLING_CONSOLIDATION.md).
+  - [ ] R2.7.4 Workflow-linked refine/coach recovery and subscription reconciliation.
 - [ ] R2.8 CV document management.
 - [ ] R2.9 OCC engine and versioned contracts.
 - [ ] R2.10 Application tracking.

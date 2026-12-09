@@ -14,3 +14,5 @@ export function createBillingService(ports: UsageReadPorts): BillingService {
 }
 
 export { createReservationService } from "./infrastructure/reservations";
+
+export { createBillingPersistence } from "./infrastructure/entitlements";
