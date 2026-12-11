@@ -1,0 +1,1 @@
+ALTER TABLE "Entitlement" ADD COLUMN "billingRevision" INTEGER NOT NULL DEFAULT 0;

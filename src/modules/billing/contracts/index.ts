@@ -74,3 +74,11 @@ export interface StripeSubscriptionState {
   stripeSubscriptionId: string;
   currentPeriodEnd: Date | null;
 }
+
+/** Current provider state, resolved outside the entitlement transaction. */
+export interface SubscriptionSnapshot {
+  plan: PlanId;
+  status: string;
+  stripeSubscriptionId: string | null;
+  currentPeriodEnd: Date | null;
+}

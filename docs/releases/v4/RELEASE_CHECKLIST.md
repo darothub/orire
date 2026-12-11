@@ -111,8 +111,8 @@ These are deferred to named phases, not waived. Production configuration snapsho
 - [ ] R2.7 Billing and entitlements.
   - [x] R2.7.1 Conditional meter/coach reservations, period-bound refunds and transactional webhook dedupe merged in PR #396; branch and PR CI passed. See [billing consistency](BILLING_CONSISTENCY.md).
   - [x] R2.7.2 Durable meter debit IDs, transactional refund dedupe, shared meter policy and reservation facade merged in PR #397; full branch and PR CI passed. See [durable reservations](BILLING_RESERVATIONS.md).
-  - [ ] R2.7.3 Entitlement/webhook persistence consolidation, zero adapter exceptions and bounded Classic download/coach-step admission implemented; full CI and merge pending. See [billing consolidation](BILLING_CONSOLIDATION.md).
-  - [ ] R2.7.4 Workflow-linked refine/coach recovery and subscription reconciliation.
+  - [x] R2.7.3 Entitlement/webhook persistence consolidation, zero adapter exceptions and bounded Classic download/coach-step admission merged in PR #398; full branch and PR CI passed. See [billing consolidation](BILLING_CONSOLIDATION.md).
+  - [ ] R2.7.4 Atomic refine success accounting and revision-checked current-state subscription reconciliation implemented; full CI and merge pending. See [billing reconciliation](BILLING_RECONCILIATION.md). Provider execution/crash recovery remains R2.13–R2.14 orchestration/reliability scope.
 - [ ] R2.8 CV document management.
 - [ ] R2.9 OCC engine and versioned contracts.
 - [ ] R2.10 Application tracking.

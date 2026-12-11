@@ -130,3 +130,77 @@ test("R2.7.3 coach follow-up admission never exceeds the run step budget", async
     userId: e2eUser.id, metric: "coach-steps", period: runId,
   } } })).count).toBe(6);
 });
+
+test("R2.7.4 parallel successful refine runs debit only available quota", async ({ db, e2eUser }) => {
+  const { recordRefineSuccess } = await import("../src/modules/billing/infrastructure/refineAccounting");
+  const results = await Promise.all(Array.from({ length: 12 }, () => recordRefineSuccess(e2eUser.id, "free", randomUUID(), db)));
+  expect(results.filter(Boolean)).toHaveLength(3);
+  expect(await db.consumedRefineRun.count({ where: { userId: e2eUser.id } })).toBe(3);
+  expect((await db.usageCounter.findUniqueOrThrow({ where: { userId_metric_period: { userId: e2eUser.id, metric: "refine", period: "lifetime" } } })).count).toBe(3);
+});
+
+test("R2.7.4 refine retry and compare successes charge once, with ownership checks", async ({ db, e2eUser }) => {
+  const { recordRefineSuccess } = await import("../src/modules/billing/infrastructure/refineAccounting");
+  const runId = randomUUID();
+  expect((await Promise.all(Array.from({ length: 8 }, () => recordRefineSuccess(e2eUser.id, "free", runId, db)))).every(Boolean)).toBe(true);
+  expect((await db.usageCounter.findUniqueOrThrow({ where: { userId_metric_period: { userId: e2eUser.id, metric: "refine", period: "lifetime" } } })).count).toBe(1);
+  await expect(recordRefineSuccess("foreign", "free", runId, db)).rejects.toThrow("ownership mismatch");
+});
+
+test("R2.7.4 refine counter failure rolls back the claim for safe retry", async ({ db, e2eUser }) => {
+  const { recordRefineSuccess } = await import("../src/modules/billing/infrastructure/refineAccounting");
+  const runId = randomUUID();
+  const failing = { $transaction: (work: (tx: unknown) => Promise<unknown>) => db.$transaction(tx => work({
+    consumedRefineRun: tx.consumedRefineRun,
+    usageCounter: { createMany: tx.usageCounter.createMany.bind(tx.usageCounter), updateMany: async () => { throw new Error("injected debit failure"); } },
+  })) } as unknown as Pick<typeof db, "$transaction">;
+  await expect(recordRefineSuccess(e2eUser.id, "free", runId, failing)).rejects.toThrow("injected debit failure");
+  expect(await db.consumedRefineRun.findUnique({ where: { runId } })).toBeNull();
+  expect(await recordRefineSuccess(e2eUser.id, "free", runId, db)).toBe(true);
+});
+
+test("R2.7.4 unlinked subscription events remain retryable until linkage completes", async ({ db, e2eUser }) => {
+  const { reconcileSubscription } = await import("../src/modules/billing/infrastructure/reconciliation");
+  const id = `evt_${randomUUID()}`;
+  const customer = `cus_${randomUUID()}`;
+  const snapshot = { plan: "pro" as const, status: "active", stripeSubscriptionId: `sub_${randomUUID()}`, currentPeriodEnd: null };
+  let loads = 0;
+  const load = async () => { loads++; return snapshot; };
+  try {
+    await expect(reconcileSubscription(id, "updated", customer, load)).rejects.toThrow("not linked");
+    expect(await db.processedWebhookEvent.findUnique({ where: { id } })).toBeNull();
+    await db.entitlement.create({ data: { userId: e2eUser.id, stripeCustomerId: customer } });
+    expect(await reconcileSubscription(id, "updated", customer, load)).toEqual({ claimed: true });
+    expect(await reconcileSubscription(id, "updated", customer, load)).toEqual({ claimed: false });
+    expect(loads).toBe(1);
+    expect((await db.entitlement.findUniqueOrThrow({ where: { userId: e2eUser.id } })).plan).toBe("pro");
+  } finally { await db.processedWebhookEvent.deleteMany({ where: { id } }); }
+});
+
+test("R2.7.4 stale in-flight subscription snapshots refetch after a competing commit", async ({ db, e2eUser }) => {
+  const { reconcileSubscription } = await import("../src/modules/billing/infrastructure/reconciliation");
+  const customer = `cus_${randomUUID()}`;
+  const ids = [`evt_${randomUUID()}`, `evt_${randomUUID()}`];
+  await db.entitlement.create({ data: { userId: e2eUser.id, stripeCustomerId: customer } });
+  let notify!: () => void;
+  const started = new Promise<void>(resolve => { notify = resolve; });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let loads = 0;
+  const current = { plan: "career" as const, status: "active", stripeSubscriptionId: `sub_${randomUUID()}`, currentPeriodEnd: null };
+  const old = reconcileSubscription(ids[0], "old-event", customer, async () => {
+    loads++;
+    if (loads === 1) { notify(); await held; return { ...current, plan: "pro" }; }
+    return current;
+  });
+  try {
+    await started;
+    try { await reconcileSubscription(ids[1], "new-event", customer, async () => current); }
+    finally { release(); }
+    await old;
+    expect(loads).toBe(2);
+    const row = await db.entitlement.findUniqueOrThrow({ where: { userId: e2eUser.id } });
+    expect(row.plan).toBe("career");
+    expect(row.billingRevision).toBe(2);
+  } finally { release(); await db.processedWebhookEvent.deleteMany({ where: { id: { in: ids } } }); }
+});

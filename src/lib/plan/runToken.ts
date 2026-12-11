@@ -5,7 +5,9 @@
  * quota. To make the plan gate impossible to bypass from devtools, that route
  * refuses to call any provider without a valid run token. A token is minted
  * ONLY by the `authorizeRefineRun` server action, and only after it has checked
- * the caller's plan (from Postgres) and consumed one unit of monthly usage.
+ * the caller's plan and current usage in Postgres. A successful provider result
+ * commits one run claim and quota debit atomically; authorization itself does
+ * not consume usage.
  *
  * Tokens are stateless HMAC-signed blobs (no DB round-trip in the hot route):
  *   base64url(payloadJSON) "." base64url(HMAC-SHA256(payload, secret))
