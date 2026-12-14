@@ -474,14 +474,18 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       setRunning(false);
     }
   }
-  function applyRefine(before: CVData, after: CVData, rejected: Set<string>) {
+  function applyRefine(before: CVData, after: CVData, rejected: Set<string>): boolean {
+    const current = liveDraftRef.current;
+    if (!current || JSON.stringify(current) !== JSON.stringify(before)) return false;
     const next = applyReviewed(before, after, rejected);
     const text = cvDataToText(next);
+    liveDraftRef.current = next;
     setDraft(next);
     setCv(text);
     lastStructuredRef.current = text;
     setPreviewOpen(true);
     sayBot("Applied your accepted changes to the working draft. Save it to your library when you're happy with it.");
+    return true;
   }
 
   async function runReview(goal: string) {
