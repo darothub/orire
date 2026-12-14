@@ -253,6 +253,56 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("review-stale-approval", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  test("full CV Refine applies only accepted changes and refuses stale proposals", async ({ page }, testInfo) => {
+    const original = "Developed Java payment services for clients.";
+    const replacement = "Developed payment services using Java for clients.";
+    const edited = "Developed Java payment services and Kafka workflows for clients.";
+    let runs = 0;
+    await page.route("**/api/ai/refine", async route => {
+      const { cv } = route.request().postDataJSON();
+      runs++;
+      expect(cv.basics.summary).toBe(runs === 1 ? original : replacement);
+      await route.fulfill({ json: {
+        ok: true,
+        raw: JSON.stringify({ title: "Java Software Engineer", summary: runs === 1 ? replacement : original }),
+      } });
+    });
+    await page.goto("/app/copilot");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("button", { name: "Add CV & JD", exact: true }).click();
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
+    await page.getByRole("button", { name: "Hide CV & JD", exact: true }).click();
+    const refine = page.getByRole("button", { name: "Refine for the JD", exact: true });
+    await refine.click();
+    const cards = page.locator(".or-rcard").filter({ has: page.getByText("Refine — tailored to the JD", { exact: false }) });
+    const first = cards.nth(0);
+    await expect(first).toBeVisible();
+    const headline = first.locator(".occ4-rec").filter({ has: page.getByText("Headline", { exact: true }) });
+    await headline.getByRole("button", { name: "Accepted", exact: true }).click();
+    await expect(headline.getByRole("button", { name: "Skipped", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await first.getByRole("button", { name: /^Apply 1 change$/ }).click();
+    await expect(first.locator(".occ4-applied")).toBeVisible();
+    await expect(page.locator("#cv-paper")).toContainText(replacement);
+    await expect(page.locator("#cv-paper")).not.toContainText("Java Software Engineer");
+    await refine.click();
+    const second = cards.nth(1);
+    await expect(second).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const field = page.getByRole("textbox", { name: "Professional summary", exact: true });
+    await expect(field).toHaveValue(replacement);
+    await field.fill(edited);
+    await field.blur();
+    await second.getByRole("button", { name: /^Apply [12] changes?$/ }).click();
+    await expect(second.getByRole("alert")).toContainText("Your draft has changed");
+    await expect(second.locator(".occ4-applied")).toHaveCount(0);
+    await expect(field).toHaveValue(edited);
+    await expect(page.locator("#cv-paper")).toContainText(edited);
+    expect(runs).toBe(2);
+    await testInfo.attach("refine-stale-approval", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
   test("when the plan's replies are used up the chat says so instead of failing", async ({ page }) => {
     await page.route("**/api/occ/chat", (route) =>
       route.fulfill({ status: 402, json: { error: "You've used all 5 Copilot replies.", code: "no-runs" } }));
