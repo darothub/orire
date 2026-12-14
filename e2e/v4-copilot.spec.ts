@@ -130,6 +130,74 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("invalid-upload-context-preserved", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  test("specialist menu supports keyboard focus and reduced motion", async ({ page }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/app/copilot");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    const trigger = page.locator(".occ4-mode-btn");
+    await trigger.focus();
+    await trigger.press("Enter");
+    const menu = page.getByRole("menu");
+    const review = menu.getByRole("menuitemradio", { name: /CV Review/ });
+    await expect(review).toBeFocused();
+    await review.press("ArrowDown");
+    await expect(menu.getByRole("menuitemradio", { name: /Simulate/ })).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(menu.getByRole("menuitemradio", { name: /Cover letter/ })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(page.locator(".occ4-mode-btn")).toHaveCSS("outline-style", "solid");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const drawer = page.getByRole("button", { name: "Conversations", exact: true });
+    await drawer.click();
+    await expect(page.locator(".v4-cop-panel")).toHaveCSS("transition-duration", "0s");
+    await page.getByRole("button", { name: "Close Copilot menu" }).click();
+    await expect(drawer).toBeFocused();
+    await testInfo.attach("reduced-motion-keyboard-focus", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
+  test("in-chat interview retries exactly the failed feedback payload without another answer bubble", async ({ page }, testInfo) => {
+    const requests: unknown[] = [];
+    const answer = "I taught mathematics using practical examples and paired exercises.";
+    const question = "How do you help students understand a difficult topic?";
+    await page.route("**/api/occ/interview", async route => {
+      const data = route.request().postDataJSON();
+      if (data.mode === "question") {
+        await route.fulfill({ json: { question: { question, focus: "Teaching approach", answerStarters: ["Give an example.", "Describe your approach."] } } });
+      } else {
+        requests.push(data);
+        if (requests.length === 1) await route.fulfill({ status: 503, json: { error: "Feedback temporarily unavailable." } });
+        else await route.fulfill({ json: { feedback: { strength: "You explained your approach.", improvement: "Add a real outcome.", example: null, followUp: "How did you check understanding?", betterWording: null, whyBetter: null } } });
+      }
+    });
+    await page.goto("/app/copilot");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("button", { name: "Add CV & JD", exact: true }).click();
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nWork Experience\nTeacher at Example School\nSkills: Mathematics and teaching");
+    await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a teacher. Responsibilities include mathematics lessons and curriculum planning.");
+    await page.getByRole("button", { name: "Hide CV & JD", exact: true }).click();
+    await page.locator(".occ4-mode-btn").click();
+    await page.getByRole("menuitemradio", { name: /Interview Coach/ }).click();
+    await expect(page.getByText(question, { exact: true })).toBeVisible();
+    const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await box.fill(answer);
+    await box.press("Enter");
+    await expect(page.getByText("Feedback temporarily unavailable.", { exact: true })).toBeVisible();
+    await expect(box).toHaveValue(answer);
+    const retry = page.getByRole("button", { name: "Retry feedback", exact: true });
+    await expect(retry).toBeEnabled();
+    await testInfo.attach("interview-feedback-retry", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await retry.click();
+    await expect(page.getByText("You explained your approach.", { exact: false })).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toEqual(requests[0]);
+    await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
+  });
+
   test("when the plan's replies are used up the chat says so instead of failing", async ({ page }) => {
     await page.route("**/api/occ/chat", (route) =>
       route.fulfill({ status: 402, json: { error: "You've used all 5 Copilot replies.", code: "no-runs" } }));
