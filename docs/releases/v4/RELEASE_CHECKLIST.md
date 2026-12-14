@@ -108,12 +108,13 @@ These are deferred to named phases, not waived. Production configuration snapsho
   - [x] R2.6.2 Shared Classic guards, status and billing identity reads; infrastructure facade and identity exception removal implemented. Merged in PR #395; full CI passed.
   - [x] R2.6.3 Atomic recovery, verification and magic token claims; transactional credential/verification writes and serialization retries implemented. Merged in PR #395; full CI passed.
   - [x] R2.6.4 Concurrent signup handling and real-account/token lifecycle regressions implemented. See [identity completion](IDENTITY_COMPLETION.md). Merged in PR #395; full CI passed.
-- [ ] R2.7 Billing and entitlements.
+- [x] R2.7 Billing and entitlements. PRs #396–#399 merged with full branch and PR CI.
   - [x] R2.7.1 Conditional meter/coach reservations, period-bound refunds and transactional webhook dedupe merged in PR #396; branch and PR CI passed. See [billing consistency](BILLING_CONSISTENCY.md).
   - [x] R2.7.2 Durable meter debit IDs, transactional refund dedupe, shared meter policy and reservation facade merged in PR #397; full branch and PR CI passed. See [durable reservations](BILLING_RESERVATIONS.md).
   - [x] R2.7.3 Entitlement/webhook persistence consolidation, zero adapter exceptions and bounded Classic download/coach-step admission merged in PR #398; full branch and PR CI passed. See [billing consolidation](BILLING_CONSOLIDATION.md).
-  - [ ] R2.7.4 Atomic refine success accounting and revision-checked current-state subscription reconciliation implemented; full CI and merge pending. See [billing reconciliation](BILLING_RECONCILIATION.md). Provider execution/crash recovery remains R2.13–R2.14 orchestration/reliability scope.
+  - [x] R2.7.4 Atomic refine success accounting and revision-checked current-state subscription reconciliation merged in PR #399. See [billing reconciliation](BILLING_RECONCILIATION.md). Provider execution/crash recovery remains R2.13–R2.14 orchestration/reliability scope.
 - [ ] R2.8 CV document management.
+  - [ ] R2.8.1 Document facade, transactional library and fact updates, and V4 revision/undo safeguards. See [owned CV persistence](DOCUMENT_OWNERSHIP.md).
 - [ ] R2.9 OCC engine and versioned contracts.
 - [ ] R2.10 Application tracking.
 - [ ] R2.11 Templates and publishing.
