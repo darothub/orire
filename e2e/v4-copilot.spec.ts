@@ -153,7 +153,21 @@ test.describe("v4 Copilot", () => {
     const drawer = page.getByRole("button", { name: "Conversations", exact: true });
     await drawer.click();
     await expect(page.locator(".v4-cop-panel")).toHaveCSS("transition-duration", "0s");
-    await page.getByRole("button", { name: "Close Copilot menu" }).click();
+    const backdrop = page.getByRole("button", { name: "Close Copilot menu" });
+    // The drawer intentionally covers the center of the full-screen backdrop.
+    // Click the exposed right-hand portion, as a user would.
+    const bounds = await backdrop.boundingBox();
+    const panelBounds = await page.locator(".v4-cop-panel").boundingBox();
+    if (!bounds || !panelBounds) throw new Error("Expected open drawer and backdrop");
+    const exposedStart = panelBounds.x + panelBounds.width - bounds.x;
+    expect(exposedStart).toBeLessThan(bounds.width);
+    await backdrop.click({ position: { x: (exposedStart + bounds.width) / 2, y: bounds.height / 2 } });
+    await expect(drawer).toBeFocused();
+    await drawer.press("Enter");
+    await expect(backdrop).toBeVisible();
+    await page.getByRole("button", { name: "New chat", exact: true }).focus();
+    await page.keyboard.press("Escape");
+    await expect(backdrop).toBeHidden();
     await expect(drawer).toBeFocused();
     await testInfo.attach("reduced-motion-keyboard-focus", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
