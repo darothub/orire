@@ -12,6 +12,7 @@ import { consumeMagicLinkToken } from "@/lib/auth/magic";
 import Google from "next-auth/providers/google";
 import type { Provider } from "next-auth/providers";
 import { prisma } from "@/lib/db/prisma";
+import { sessionVersionMatches } from "./sessionVersion";
 
 /**
  * Auth providers are enabled by environment so local dev needs zero secrets:
@@ -58,7 +59,7 @@ function buildProviders(): Provider[] {
           await recordSignInFailure(reqHeaders, email);
           return null;
         }
-        return { id: user.id, email: user.email, name: user.name, image: user.image };
+        return { id: user.id, email: user.email, name: user.name, image: user.image, sessionVersion: user.sessionVersion };
       },
     }),
     // Passwordless: exchange a one-time emailed token for a session. Possession
@@ -78,7 +79,7 @@ function buildProviders(): Provider[] {
         if (!user.emailVerified) {
           await prisma.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } });
         }
-        return { id: user.id, email: user.email, name: user.name, image: user.image };
+        return { id: user.id, email: user.email, name: user.name, image: user.image, sessionVersion: user.sessionVersion };
       },
     }),
   ];
@@ -114,13 +115,23 @@ export const authConfig: NextAuthConfig = {
     // On the sign-in that created the account (row < 2 min old) flag it so the
     // client can report one sign-up conversion for email and OAuth alike.
     async jwt({ token, user }) {
+      const id = user?.id ?? (typeof token.id === "string" ? token.id : null);
+      if (!id) return null;
+      const row = await prisma.user.findUnique({
+        where: { id },
+        select: { createdAt: true, sessionVersion: true },
+      });
+      if (!row) return null;
       if (user?.id) {
-        token.id = user.id;
-        const row = await prisma.user.findUnique({
-          where: { id: user.id },
-          select: { createdAt: true },
-        });
-        token.isNewUser = row ? Date.now() - row.createdAt.getTime() < NEW_USER_WINDOW_MS : false;
+        // Credentials/magic sign-in must preserve the version observed when
+        // authenticating, never upgrade a concurrently revoked credential.
+        const issued = user.sessionVersion ?? row.sessionVersion;
+        if (!sessionVersionMatches(issued, row.sessionVersion)) return null;
+        token.id = id;
+        token.sessionVersion = issued;
+        token.isNewUser = Date.now() - row.createdAt.getTime() < NEW_USER_WINDOW_MS;
+      } else if (!sessionVersionMatches(token.sessionVersion, row.sessionVersion)) {
+        return null;
       }
       return token;
     },

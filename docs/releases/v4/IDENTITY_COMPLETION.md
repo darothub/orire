@@ -27,3 +27,7 @@ Local verification: 881 unit tests and 7 configuration tests passed; TypeScript,
 The hosted signup regression exposed deferred focus callbacks stealing password input into the email field. Both callbacks now preserve focus already moved by the user, and the regression checks both field values before submitting.
 
 No production configuration, pricing or schema changes. Roll back this code as one compatible slice; no data rollback is needed.
+
+## R2.6.5–6: Credential revocation and final acceptance
+
+Password reset atomically increments the account session version with the credential update. Auth.js checks the database version on JWT resolution, including raw-auth callers; old or deleted identities are rejected. Pre-migration JWTs without a version are treated as zero, not upgraded. Credentials and magic exchange carry the version observed during authentication; OAuth reads the current version at fresh sign-in. Account deletion now uses strict current identity resolution while retaining deletion rights for unverified accounts. Additive migration must precede rollout. No claim of cancellation of requests already authorized before revocation, external OAuth revocation, or durable Stripe cancellation retry. Unit and browser regression coverage added; final hosted CI and merge pending.

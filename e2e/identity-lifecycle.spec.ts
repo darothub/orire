@@ -101,3 +101,36 @@ test("R2.6 magic sign-in exchanges a token once under concurrent requests", asyn
     await db.magicLinkToken.deleteMany({ where: { email: e2eUser.email } });
   }
 });
+
+
+test("R2.6 password reset revokes old JWTs in independent browser sessions", async ({ context, browser, db, request }) => {
+  const id = `identity-revocation-${randomUUID()}`;
+  const user = { id, email: `${id}@orire.test`, name: "Session revocation regression" };
+  const second = await browser.newContext({ baseURL: "http://localhost:3100" });
+  await db.user.create({ data: { ...user, emailVerified: new Date() } });
+  const token = randomUUID();
+  try {
+    await addSessionCookie(context, user);
+    await addSessionCookie(second, user);
+    const status = async (ctx: typeof context) => (await ctx.request.get("/api/auth/verify/status")).json();
+    await expect(status(context)).resolves.toMatchObject({ signedIn: true, verified: true });
+    await expect(status(second)).resolves.toMatchObject({ signedIn: true, verified: true });
+    await db.passwordResetToken.create({ data: { userId: id, tokenHash: hash(token), expiresAt: new Date(Date.now() + 60000) } });
+    expect((await request.post("/api/auth/reset", { data: { token, password } })).status()).toBe(200);
+    expect((await db.user.findUniqueOrThrow({ where: { id } })).sessionVersion).toBe(1);
+    await expect(status(context)).resolves.toEqual({ signedIn: false, verified: false });
+    await expect(status(second)).resolves.toEqual({ signedIn: false, verified: false });
+    const { csrfToken } = await (await context.request.get("/api/auth/csrf")).json();
+    const signIn = await context.request.post("/api/auth/callback/credentials", {
+      headers: { "X-Auth-Return-Redirect": "1" },
+      form: { email: user.email, password, csrfToken, callbackUrl: "/" },
+    });
+    expect(signIn.ok()).toBe(true);
+    expect(new URL((await signIn.json()).url).searchParams.has("error")).toBe(false);
+    await expect(status(context)).resolves.toMatchObject({ signedIn: true, verified: true });
+    await expect(status(second)).resolves.toEqual({ signedIn: false, verified: false });
+  } finally {
+    await second.close();
+    await db.user.deleteMany({ where: { id } });
+  }
+});

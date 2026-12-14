@@ -20,7 +20,7 @@ beforeEach(() => {
 
 it("changes credentials only after winning the claim inside the same transaction", async () => {
   await expect(resetPassword("raw", "hashed-password")).resolves.toBe(true);
-  expect(mocks.tx.user.update).toHaveBeenCalledWith({ where: { id: "owner" }, data: { passwordHash: "hashed-password" } });
+  expect(mocks.tx.user.update).toHaveBeenCalledWith({ where: { id: "owner" }, data: { passwordHash: "hashed-password", sessionVersion: { increment: 1 } } });
   expect(mocks.tx.passwordResetToken.deleteMany).toHaveBeenLastCalledWith({ where: { userId: "owner" } });
   expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
 });

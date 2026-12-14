@@ -33,7 +33,7 @@ export async function resetPassword(raw: string, passwordHash: string): Promise<
     if (!record) return false;
     const claimed = await tx.passwordResetToken.deleteMany({ where: { id: record.id } });
     if (claimed.count !== 1 || record.expiresAt.getTime() <= Date.now()) return false;
-    await tx.user.update({ where: { id: record.userId }, data: { passwordHash } });
+    await tx.user.update({ where: { id: record.userId }, data: { passwordHash, sessionVersion: { increment: 1 } } });
     // Revoke other recovery links issued before this credential change.
     await tx.passwordResetToken.deleteMany({ where: { userId: record.userId } });
     return true;
