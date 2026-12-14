@@ -47,6 +47,39 @@ test.describe("v4 Copilot", () => {
     expect(calls).toBe(1);
   });
 
+  test("invalid uploads preserve context and delayed parsing locks conversation switching", async ({ page }, testInfo) => {
+    await page.goto("/app/copilot");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("button", { name: "Add CV & JD", exact: true }).click();
+    const cv = page.getByPlaceholder("…or paste your CV text");
+    const upload = page.locator('input[type="file"]').first();
+    const original = "Jane Example\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL";
+    await cv.fill(original);
+    await upload.setInputFiles({ name: "invalid.csv", mimeType: "text/csv", buffer: Buffer.from("invalid") });
+    await expect(page.getByRole("alert").filter({ hasText: "Upload a PDF, DOCX or TXT document." })).toBeVisible();
+    await expect(cv).toHaveValue(original);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let started = false;
+    await page.route("**/api/parse", async route => {
+      started = true;
+      await gate;
+      await route.fulfill({ json: { files: [{ text: "short" }] } });
+    });
+    try {
+      await upload.setInputFiles({ name: "delayed.pdf", mimeType: "application/pdf", buffer: Buffer.from("fixture") });
+      await expect.poll(() => started).toBe(true);
+      await expect(page.getByRole("button", { name: "New chat", exact: true })).toBeDisabled();
+      await expect(page.getByRole("textbox", { name: "Message the Career Copilot" })).toBeDisabled();
+      await expect(cv).toBeDisabled();
+    } finally { release(); }
+    await expect(page.getByRole("alert").filter({ hasText: "Not enough readable text found" })).toBeVisible();
+    await expect(cv).toHaveValue(original);
+    await expect(page.getByRole("button", { name: "New chat", exact: true })).toBeEnabled();
+    await testInfo.attach("invalid-upload-context-preserved", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
   test("when the plan's replies are used up the chat says so instead of failing", async ({ page }) => {
     await page.route("**/api/occ/chat", (route) =>
       route.fulfill({ status: 402, json: { error: "You've used all 5 Copilot replies.", code: "no-runs" } }));
