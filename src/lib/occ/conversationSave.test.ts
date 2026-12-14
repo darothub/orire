@@ -14,6 +14,12 @@ describe("OCC private transcript validation", () => {
       turns: base.turns,
     });
   });
+  it("accepts an expected version only for an existing conversation", () => {
+    const expectedUpdatedAt = "2026-12-14T12:00:00.000Z";
+    expect(validateOccConversationSave({ ...base, id: "cabc123", expectedUpdatedAt })?.expectedUpdatedAt).toBe(expectedUpdatedAt);
+    expect(validateOccConversationSave({ ...base, expectedUpdatedAt })).toBeNull();
+    expect(validateOccConversationSave({ ...base, id: "cabc123", expectedUpdatedAt: "yesterday" })).toBeNull();
+  });
   it("rejects unsupported agent, empty transcript and oversized messages", () => {
     expect(validateOccConversationSave({ ...base, primaryAgent: "fake-model" })).toBeNull();
     expect(validateOccConversationSave({ ...base, turns: [] })).toBeNull();

@@ -16,7 +16,7 @@ export async function GET(_request: Request, { params }: Params) {
   if (id.length > 100) return send({ error: "Not found" }, 404);
   const conversation = await prisma.occConversation.findFirst({
     where: { id, userId: access.userId },
-    select: { id: true, title: true, primaryAgent: true, usedAgents: true, cvDocumentId: true, jobDescription: true,
+    select: { id: true, updatedAt: true, title: true, primaryAgent: true, usedAgents: true, cvDocumentId: true, jobDescription: true,
       messages: { orderBy: { sequence: "asc" }, select: { id: true, sender: true, text: true, sequence: true } },
       coachingSnapshots: { orderBy: { messageSequence: "asc" }, take: 40, select: { messageSequence: true, schemaVersion: true, kind: true, payload: true, consentedAt: true } },
     },

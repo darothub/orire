@@ -33,6 +33,31 @@ test.describe("V4 retained OCC resource security", () => {
     }
   });
 
+  test("stale or deleted conversation writes cannot overwrite current history", async ({ page, db, e2eUser }) => {
+    const url = "/api/occ/conversations";
+    const payload = { title: "Concurrency fixture", primaryAgent: "review", usedAgents: ["review"],
+      turns: [{ role: "you", text: "Initial private message" }] };
+    const created = await page.request.post(url, { data: payload });
+    expect(created.status()).toBe(201);
+    const { id, updatedAt } = await created.json();
+    const detail = await page.request.get(url + "/" + id);
+    expect((await detail.json()).conversation.updatedAt).toBe(updatedAt);
+    const newer = { ...payload, id, expectedUpdatedAt: updatedAt,
+      turns: [...payload.turns, { role: "OCC", text: "Newer reply" }] };
+    const saved = await page.request.post(url, { data: newer });
+    expect(saved.status()).toBe(200);
+    const nextVersion = (await saved.json()).updatedAt;
+    expect(nextVersion).not.toBe(updatedAt);
+    const stale = await page.request.post(url, { data: { ...payload, id, expectedUpdatedAt: updatedAt } });
+    expect(stale.status()).toBe(409);
+    expect((await stale.json()).code).toBe("version-conflict");
+    expect((await page.request.post(url, { data: { ...payload, id } })).status()).toBe(409);
+    expect((await db.occMessage.findMany({ where: { conversationId: id }, orderBy: { sequence: "asc" } })).map(m => m.text)).toEqual(["Initial private message", "Newer reply"]);
+    expect((await page.request.delete(url + "/" + id)).status()).toBe(200);
+    expect((await page.request.post(url, { data: { ...newer, expectedUpdatedAt: nextVersion } })).status()).toBe(404);
+    expect(await db.occConversation.count({ where: { id, userId: e2eUser.id } })).toBe(0);
+  });
+
   test("P6B requires independent snapshot consent, enforces conversation ownership and supports independent deletion", async ({ page, db, e2eUser }) => {
 
     const privateReview = {

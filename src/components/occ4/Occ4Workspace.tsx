@@ -169,6 +169,7 @@ export function Occ4Workspace() {
   const convSeq = useRef(1);
   // Transcript length last written to the server, per saved conversation (or local id before its first save).
   const savedSig = useRef<Map<string, string>>(new Map());
+  const savedVersions = useRef<Map<string, string>>(new Map());
   // What the server holds for a chat: its length and the context it was saved with.
   const saveSig = () => JSON.stringify([transcript, cvDocId, roleReady ? description : ""]);
 
@@ -324,6 +325,7 @@ export function Occ4Workspace() {
     }
     snapshots.current.delete(id);
     savedSig.current.delete(c.backendId ?? id);
+    if (c.backendId) savedVersions.current.delete(c.backendId);
     const remaining = conversations.filter((x) => x.id !== id);
     if (remaining.length === 0) {
       const nid = "c" + (++convSeq.current);
@@ -369,6 +371,8 @@ export function Occ4Workspace() {
       const r = await fetch(`/api/occ/conversations/${encodeURIComponent(backendId)}`, { cache: "no-store" });
       if (!r.ok) throw new Error("Load failed");
       const data = await r.json();
+      if (typeof data.conversation?.updatedAt !== "string") throw new Error("Missing conversation version");
+      savedVersions.current.set(backendId, data.conversation.updatedAt);
       const msgs: { sender: string; text: string }[] = Array.isArray(data.conversation?.messages) ? data.conversation.messages : [];
       setTranscript(msgs.map((m) => ({ role: m.sender === "you" ? "you" : "OCC", text: m.text })));
       // Bring back what the chat was about: the saved CV version and the job description.
@@ -408,13 +412,21 @@ export function Occ4Workspace() {
       const r = await fetch("/api/occ/conversations", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          id: active?.backendId, title, primaryAgent: "review", usedAgents: ["review"], turns: transcript,
+          id: active?.backendId, expectedUpdatedAt: active?.backendId ? savedVersions.current.get(active.backendId) : undefined, title, primaryAgent: "review", usedAgents: ["review"], turns: transcript,
           context: { cvDocumentId: cvDocId, jobDescription: roleReady ? description : null },
         }),
       });
       const data = await r.json();
-      if (!r.ok || typeof data?.id !== "string") return setSaveState("error");
+      if (r.status === 409 || r.status === 404) {
+        setLoadFailed(true);
+        setHistoryError(r.status === 404
+          ? "This conversation was deleted in another session. Reload to refresh history."
+          : "This conversation changed in another session. Your unsaved work is still here. Copy it before reloading.");
+        return setSaveState("error");
+      }
+      if (!r.ok || typeof data?.id !== "string" || typeof data?.updatedAt !== "string") return setSaveState("error");
       const backendId = data.id as string;
+      savedVersions.current.set(backendId, data.updatedAt);
       savedSig.current.set(backendId, saveSig());
       setConversations((cs) => cs.map((c) => (c.id === activeId ? { ...c, backendId, title } : c)));
       setSaveState("saved");
