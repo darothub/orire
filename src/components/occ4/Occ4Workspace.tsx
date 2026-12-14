@@ -876,7 +876,8 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: text,
-          history: transcript.slice(0, -1),
+          // send() queues the new user turn; this render still holds only prior turns.
+          history: transcript,
           ...(cvReady ? { cv } : {}),
           ...(roleReady ? { description } : {}),
         }),
