@@ -26,3 +26,7 @@ Optional local commands: validate:fast, validate:build, validate:e2e, validate:p
 ## Historical evidence
 
 #387: 894 non-browser tests, 262 browser executions passed, 74 skipped, zero failures/flakes. #388 introduced local evidence, #389 hosted reuse, #390 verified live reuse. Local infrastructure experiment is discontinued; no local execution savings claimed.
+
+## CI-09 exact evidence reuse policy
+
+Owner-approved change: allow identical-tree reuse for ordinary product code, append-only E2E regression additions (conservative diff check), schema updates and newly added migration SQL. Keep independent full PR validation for workflow/scripts/config/harness changes, existing migration edits, deletions and test modifications that remove lines or add obvious suppression/early-return/hook controls. The classifier is conservative and is not semantic proof of test strength; owner review remains required. Unrecognized or unreadable changes fall back to full CI. Full push CI, exact head/base/tree, latest successful attempt and complete required job evidence remain mandatory. Main validation is always independent. No ruleset change. This policy change itself must pass independent full PR CI; live acceptance on a subsequent eligible branch is required before declaring measured savings.
