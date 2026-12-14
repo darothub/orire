@@ -106,6 +106,40 @@ test.describe("V4 retained OCC resource security", () => {
     expect(await db.document.findUnique({ where: { id: source.id } })).toEqual(source);
   });
 
+  test("rejected revision leaves a legacy working pointer untouched", async ({ page, db, e2eUser }) => {
+    const source = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Original", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)),
+    } });
+    const result = await page.request.post("/api/occ/versions", { data: {
+      sourceId: source.id, expectedUpdatedAt: source.updatedAt.toISOString(),
+      field: { kind: "summary" }, expectedText: "Different summary",
+      replacement: "A different draft that must not be saved.",
+    } });
+    expect(result.status()).toBe(409);
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBeNull();
+    expect(await db.occCvVersion.count({ where: { userId: e2eUser.id } })).toBe(0);
+    expect(await db.document.findMany({ where: { userId: e2eUser.id } })).toEqual([source]);
+  });
+
+  test("undo leaves a revision selected through legacy fallback untouched", async ({ page, db, e2eUser }) => {
+    const source = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Original", template: "aurora",
+      data: JSON.parse(JSON.stringify(sampleCV)), updatedAt: new Date("2026-01-01T00:00:00Z"),
+    } });
+    const response = await page.request.post("/api/occ/versions", { data: {
+      sourceId: source.id, expectedUpdatedAt: source.updatedAt.toISOString(),
+      field: { kind: "summary" }, expectedText: sampleCV.basics.summary,
+      replacement: "A confirmed CV excerpt for this test.",
+    } });
+    expect(response.status()).toBe(201);
+    const { id, undoId } = await response.json();
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(source.id);
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: null } });
+    expect((await page.request.delete(`/api/occ/versions/${undoId}`)).status()).toBe(409);
+    expect(await db.document.findUnique({ where: { id } })).not.toBeNull();
+    expect(await db.occCvVersion.findUnique({ where: { id: undoId } })).not.toBeNull();
+  });
+
   test("another user's document cannot be versioned", async ({ page, db, e2eUser }) => {
 
     const other = await db.user.create({ data: { name: "Separate owner" } });
