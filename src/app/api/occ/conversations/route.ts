@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { requireV4Career } from "@/lib/v4/access";
-import { validateOccConversationSave } from "@/lib/occ/conversationSave";
+import { isConversationCreateKey, validateOccConversationSave } from "@/lib/occ/conversationSave";
 import { Prisma } from "@prisma/client";
 
 export const runtime = "nodejs";
@@ -67,6 +67,25 @@ export async function POST(request: Request) {
         })) });
         return updated;
       }
+      if (data.createKey) {
+        const receipt = await tx.occConversationCreateKey.findUnique({
+          where: { userId_key: { userId: access.userId, key: data.createKey } },
+        });
+        if (receipt) {
+          if (!receipt.conversationId) return null;
+          const prior = await tx.occConversation.findFirst({
+            where: { id: receipt.conversationId, userId: access.userId },
+            include: { messages: { orderBy: { sequence: "asc" } } },
+          });
+          if (!prior) return null;
+          const same = prior.title === data.title && prior.primaryAgent === data.primaryAgent &&
+            JSON.stringify(prior.usedAgents) === JSON.stringify(data.usedAgents) &&
+            (!data.context || (prior.cvDocumentId === ownedDoc?.id || (!prior.cvDocumentId && !ownedDoc)) && prior.jobDescription === data.context.jobDescription) &&
+            prior.messages.length === data.turns.length &&
+            prior.messages.every((m, i) => m.sequence === i && m.sender === data.turns[i]?.role && m.text === data.turns[i]?.text);
+          return same ? { id: prior.id, updatedAt: prior.updatedAt, replayed: true } : "version-conflict" as const;
+        }
+      }
       const created = await tx.occConversation.create({
         data: { userId: access.userId, title: data.title, primaryAgent: data.primaryAgent,
           usedAgents: data.usedAgents, ...contextData,
@@ -76,14 +95,35 @@ export async function POST(request: Request) {
           })) },
         }, select: { id: true, updatedAt: true },
       });
+      if (data.createKey) await tx.occConversationCreateKey.create({ data: { userId: access.userId, key: data.createKey, conversationId: created.id } });
       return created;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     if (!conversation) return send({ error: "Conversation not found" }, 404);
     if (conversation === "version-conflict") return send({ error: "Conversation changed in another session. Reload before saving.", code: "version-conflict" }, 409);
     if (conversation === "snapshot-conflict") return send({ error: "This conversation contains saved coaching results. Start a new conversation or explicitly delete its coaching history before rewriting it." }, 409);
-    return send({ id: conversation.id, updatedAt: conversation.updatedAt.toISOString(), saved: true }, data.id ? 200 : 201);
+    return send({ id: conversation.id, updatedAt: conversation.updatedAt.toISOString(), saved: true }, data.id || "replayed" in conversation ? 200 : 201);
   } catch (error) {
+    if (!data.id && data.createKey && error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034")) return send({ error: "First save is being resolved. Retry the same request." }, 503);
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") return send({ error: "Concurrent conversation change. Reload before saving.", code: "version-conflict" }, 409);
     return send({ error: "Could not save the conversation" }, 503);
   }
+}
+
+/** Cancel a first save whose response was lost, even if creation never committed. */
+export async function DELETE(request: Request) {
+  const access = await requireV4Career();
+  if (!access) return send({ error: "Not available" }, 403);
+  const key = new URL(request.url).searchParams.get("createKey");
+  if (!isConversationCreateKey(key)) return send({ error: "Invalid creation key" }, 400);
+  try {
+    const id = await prisma.$transaction(async tx => {
+      const receipt = await tx.occConversationCreateKey.upsert({
+        where: { userId_key: { userId: access.userId, key } },
+        create: { userId: access.userId, key }, update: {},
+      });
+      if (receipt.conversationId) await tx.occConversation.deleteMany({ where: { userId: access.userId, id: receipt.conversationId } });
+      return receipt.conversationId;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    return send({ deleted: true, id });
+  } catch { return send({ error: "Could not confirm deletion. Retry." }, 503); }
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { exportAccountData } from "@/app/actions/account";
+import { publishConversationDeleted } from "@/lib/occ/conversationDeletion";
 import "./career-data.css";
 
 type RecordData = { id: string; [key: string]: unknown };
@@ -47,6 +48,7 @@ export function CareerDataPanel() {
       if (target.id) params.set("id", target.id);
       const response = await fetch("/api/account/career-data?" + params, { method: "DELETE", cache: "no-store" });
       if (!response.ok) throw new Error("Delete failed.");
+      if (target.kind === "conversation" && target.id) publishConversationDeleted(target.id);
       setTarget(null);
       setData(null);
       setRevision(n => n + 1);

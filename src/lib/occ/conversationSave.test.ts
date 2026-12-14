@@ -20,6 +20,12 @@ describe("OCC private transcript validation", () => {
     expect(validateOccConversationSave({ ...base, expectedUpdatedAt })).toBeNull();
     expect(validateOccConversationSave({ ...base, id: "cabc123", expectedUpdatedAt: "yesterday" })).toBeNull();
   });
+  it("accepts only an opaque first-save UUID on creation", () => {
+    const createKey = "b41bcb82-bd82-43d4-87c2-603a6c4f2d31";
+    expect(validateOccConversationSave({ ...base, createKey })?.createKey).toBe(createKey);
+    expect(validateOccConversationSave({ ...base, id: "cabc123", createKey })).toBeNull();
+    expect(validateOccConversationSave({ ...base, createKey: "private transcript" })).toBeNull();
+  });
   it("rejects unsupported agent, empty transcript and oversized messages", () => {
     expect(validateOccConversationSave({ ...base, primaryAgent: "fake-model" })).toBeNull();
     expect(validateOccConversationSave({ ...base, turns: [] })).toBeNull();

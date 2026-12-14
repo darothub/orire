@@ -58,6 +58,31 @@ test.describe("V4 retained OCC resource security", () => {
     expect(await db.occConversation.count({ where: { id, userId: e2eUser.id } })).toBe(0);
   });
 
+  test("first save replay is idempotent and cannot resurrect deleted history", async ({ page, db, e2eUser }) => {
+    const url = "/api/occ/conversations";
+    const createKey = "b41bcb82-bd82-43d4-87c2-603a6c4f2d31";
+    const payload = { createKey, title: "First save", primaryAgent: "review", usedAgents: ["review"], turns: [{ role: "you", text: "Private first turn" }] };
+    const first = await page.request.post(url, { data: payload });
+    expect(first.status()).toBe(201);
+    const { id, updatedAt } = await first.json();
+    const replay = await page.request.post(url, { data: payload });
+    expect(replay.status()).toBe(200);
+    expect(await replay.json()).toMatchObject({ id, updatedAt });
+    expect(await db.occConversation.count({ where: { userId: e2eUser.id } })).toBe(1);
+    expect((await page.request.post(url, { data: { ...payload, turns: [{ role: "you", text: "Different content" }] } })).status()).toBe(409);
+    expect((await page.request.delete("/api/account/career-data?kind=conversation&id=" + id)).status()).toBe(200);
+    expect((await page.request.post(url, { data: payload })).status()).toBe(404);
+    expect(await db.occConversation.count({ where: { userId: e2eUser.id } })).toBe(0);
+    const cancelledKey = "d65aaac9-0b32-4cf2-a3d2-6d80dabfa220";
+    expect((await page.request.delete(url + "?createKey=" + cancelledKey)).status()).toBe(200);
+    expect((await page.request.post(url, { data: { ...payload, createKey: cancelledKey } })).status()).toBe(404);
+    const lostKey = "d65aaac9-0b32-4cf2-a3d2-6d80dabfa221";
+    expect((await page.request.post(url, { data: { ...payload, createKey: lostKey } })).status()).toBe(201);
+    expect((await page.request.delete(url + "?createKey=" + lostKey)).status()).toBe(200);
+    expect((await page.request.post(url, { data: { ...payload, createKey: lostKey } })).status()).toBe(404);
+    expect(await db.occConversation.count({ where: { userId: e2eUser.id } })).toBe(0);
+  });
+
   test("P6B requires independent snapshot consent, enforces conversation ownership and supports independent deletion", async ({ page, db, e2eUser }) => {
 
     const privateReview = {

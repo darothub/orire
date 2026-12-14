@@ -23,6 +23,7 @@ import type { CoverLetter } from "@/lib/cv/coverLetter";
 import { createVersion } from "@/app/actions/library";
 import { type CvField, patchCvField, writeCvField } from "@/lib/occ/versionPatch";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
+import { publishConversationDeleted, subscribeConversationDeleted } from "@/lib/occ/conversationDeletion";
 import { Button } from "@/components/ui/Button";
 import { ChatMessage } from "@/components/ui/ChatMessage";
 import { CopilotCard } from "@/components/ui/CopilotCard";
@@ -170,6 +171,13 @@ export function Occ4Workspace() {
   // Transcript length last written to the server, per saved conversation (or local id before its first save).
   const savedSig = useRef<Map<string, string>>(new Map());
   const savedVersions = useRef<Map<string, string>>(new Map());
+  const pendingCreates = useRef<Map<string, { key: string; body: string; sig: string; title: string }>>(new Map());
+  const deletedBackendIds = useRef(new Set<string>());
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
+  function markDeleted(id: string) {
+    deletedBackendIds.current.add(id);
+    setDeletedIds(new Set(deletedBackendIds.current));
+  }
   // What the server holds for a chat: its length and the context it was saved with.
   const saveSig = () => JSON.stringify([transcript, cvDocId, roleReady ? description : ""]);
 
@@ -227,6 +235,8 @@ export function Occ4Workspace() {
     return () => cancelAnimationFrame(id);
   }, [pending, cvReady, roleReady, busy, loadFailed]);
 
+  useEffect(() => subscribeConversationDeleted(markDeleted), []);
+
   // On mount, list the user's saved conversations in the sidebar (metadata only).
   // Opening one fetches its transcript on demand.
   useEffect(() => {
@@ -238,7 +248,7 @@ export function Occ4Workspace() {
         const data = await r.json();
         const saved: { id: string; title: string }[] = Array.isArray(data.conversations) ? data.conversations : [];
         if (cancelled || !saved.length) return;
-        setConversations((cs) => [...cs, ...saved.map((s) => ({ id: "saved-" + s.id, title: s.title, backendId: s.id, readOnly: true }))]);
+        setConversations((cs) => [...cs, ...saved.filter(s => !deletedBackendIds.current.has(s.id) && !cs.some(c => c.backendId === s.id)).map((s) => ({ id: "saved-" + s.id, title: s.title, backendId: s.id, readOnly: true }))]);
       } catch {
         // Offline or not available — just the in-session conversation.
       }
@@ -250,14 +260,41 @@ export function Occ4Workspace() {
   // manual Save chat button is gone for them. Stops on an error until the next turn.
   const autoSave = plan === "career";
   const activeBackendId = conversations.find((c) => c.id === activeId)?.backendId;
+  const activeDeleted = !!activeBackendId && deletedIds.has(activeBackendId);
+  // Deletion hides private content immediately. Wait for any in-flight handler
+  // to settle before clearing state so a late reply cannot enter a fresh chat.
   useEffect(() => {
-    if (!autoSave || busy || loadFailed || transcript.length === 0 || saveState === "error") return;
+    if (busy || historyLock.current || !conversations.some(c => c.backendId && deletedIds.has(c.backendId))) return;
+    const frame = requestAnimationFrame(() => {
+      if (historyLock.current) return;
+      const removed = conversations.filter(c => c.backendId && deletedIds.has(c.backendId));
+      for (const c of removed) {
+        snapshots.current.delete(c.id);
+        pendingCreates.current.delete(c.id);
+        if (c.backendId) { savedVersions.current.delete(c.backendId); savedSig.current.delete(c.backendId); }
+      }
+      const remaining = conversations.filter(c => !c.backendId || !deletedIds.has(c.backendId));
+      if (activeDeleted) {
+        const id = "c" + (++convSeq.current);
+        remaining.unshift({ id, title: "New conversation" });
+        setActiveId(id);
+        resetActiveState();
+        setHistoryError("This conversation was deleted in another session.");
+      }
+      setConversations(remaining);
+    });
+    return () => cancelAnimationFrame(frame);
+    // Reset uses only stable setters and refs; avoid re-scheduling on ordinary renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, conversations, deletedIds, activeDeleted]);
+  useEffect(() => {
+    if (!autoSave || busy || activeDeleted || loadFailed || transcript.length === 0 || saveState === "error") return;
     if (savedSig.current.get(activeBackendId ?? activeId) === saveSig()) return;
     const t = setTimeout(() => void saveActive(), 1500);
     return () => clearTimeout(t);
     // saveActive reads the latest state through its own closure on each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoSave, busy, loadFailed, transcript, saveState, activeBackendId, activeId, cvDocId, description]);
+  }, [autoSave, busy, activeDeleted, loadFailed, transcript, saveState, activeBackendId, activeId, cvDocId, description]);
 
   function captureSnapshot(): ConvSnapshot {
     return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry };
@@ -289,7 +326,7 @@ export function Occ4Workspace() {
   function newConversation() {
     setNavOpen(false);
     setHistoryError("");
-    if (busy || historyLock.current) return;
+    if (busy || activeDeleted || historyLock.current) return;
     // Don't stack empty conversations: if the current one is untouched, stay on
     // it; otherwise reuse any existing empty one before creating a fresh one.
     if (isEmptyConversation(activeId)) return;
@@ -309,12 +346,19 @@ export function Occ4Workspace() {
     const c = conversations.find((x) => x.id === id);
     if (!c) return;
     setHistoryError("");
-    if (c.backendId) {
+    const pendingCreate = pendingCreates.current.get(id);
+    if (c.backendId || pendingCreate) {
       historyLock.current = true;
       setHistoryBusy(true);
       try {
-        const response = await fetch(`/api/occ/conversations/${encodeURIComponent(c.backendId)}`, { method: "DELETE" });
-        if (!response.ok) throw new Error("Delete failed");
+        const url = c.backendId ? `/api/occ/conversations/${encodeURIComponent(c.backendId)}` : `/api/occ/conversations?createKey=${encodeURIComponent(pendingCreate!.key)}`;
+        const response = await fetch(url, { method: "DELETE" });
+        if (!response.ok && !(c.backendId && response.status === 404)) throw new Error("Delete failed");
+        const deleted = c.backendId ?? (await response.json()).id;
+        if (typeof deleted === "string") {
+          deletedBackendIds.current.add(deleted);
+          publishConversationDeleted(deleted);
+        }
       } catch {
         setHistoryError("Could not delete this conversation. Your chat has been kept; retry or reload.");
         return;
@@ -324,9 +368,10 @@ export function Occ4Workspace() {
       }
     }
     snapshots.current.delete(id);
+    pendingCreates.current.delete(id);
     savedSig.current.delete(c.backendId ?? id);
     if (c.backendId) savedVersions.current.delete(c.backendId);
-    const remaining = conversations.filter((x) => x.id !== id);
+    const remaining = conversations.filter((x) => x.id !== id && (!x.backendId || !deletedBackendIds.current.has(x.backendId)));
     if (remaining.length === 0) {
       const nid = "c" + (++convSeq.current);
       setConversations([{ id: nid, title: "New conversation" }]);
@@ -349,8 +394,10 @@ export function Occ4Workspace() {
     // Don't switch mid-run: a conversation's in-flight result must land in its
     // own thread, never leak into another. The composer is already locked while
     // busy; this locks navigation for the same reason.
-    if (busy || historyLock.current) return;
+    if (busy || activeDeleted || historyLock.current) return;
     if (id === activeId) return;
+    const candidate = conversations.find(c => c.id === id);
+    if (!candidate || (candidate.backendId && deletedBackendIds.current.has(candidate.backendId))) return;
     if (!loadFailed) snapshots.current.set(activeId, captureSnapshot());
     const snap = snapshots.current.get(id);
     const target = conversations.find((c) => c.id === id);
@@ -369,8 +416,10 @@ export function Occ4Workspace() {
     setHistoryBusy(true);
     try {
       const r = await fetch(`/api/occ/conversations/${encodeURIComponent(backendId)}`, { cache: "no-store" });
+      if (r.status === 404) { markDeleted(backendId); return; }
       if (!r.ok) throw new Error("Load failed");
       const data = await r.json();
+      if (deletedBackendIds.current.has(backendId)) return;
       if (typeof data.conversation?.updatedAt !== "string") throw new Error("Missing conversation version");
       savedVersions.current.set(backendId, data.conversation.updatedAt);
       const msgs: { sender: string; text: string }[] = Array.isArray(data.conversation?.messages) ? data.conversation.messages : [];
@@ -403,20 +452,35 @@ export function Occ4Workspace() {
   // Explicit save of the active conversation's transcript (text only; CV/JD are
   // never persisted). Upserts by the stored backend id.
   async function saveActive() {
-    if (busy || loadFailed || historyLock.current || transcript.length === 0) return;
+    if (busy || activeDeleted || loadFailed || historyLock.current || transcript.length === 0) return;
+    if (activeBackendId && deletedBackendIds.current.has(activeBackendId)) return;
     historyLock.current = true;
     setSaveState("saving");
     const active = conversations.find((c) => c.id === activeId);
     const title = active && active.title !== "New conversation" ? active.title : (transcript[0]?.text.slice(0, 60) || "Conversation");
     try {
+      const payload = {
+        id: active?.backendId, expectedUpdatedAt: active?.backendId ? savedVersions.current.get(active.backendId) : undefined,
+        title, primaryAgent: "review", usedAgents: ["review"], turns: transcript,
+        context: { cvDocumentId: cvDocId, jobDescription: roleReady ? description : null },
+      };
+      let sig = saveSig();
+      let savedTitle = title;
+      let body = JSON.stringify(payload);
+      if (!active?.backendId) {
+        let pendingCreate = pendingCreates.current.get(activeId);
+        if (!pendingCreate) {
+          const key = crypto.randomUUID();
+          pendingCreate = { key, body: JSON.stringify({ ...payload, createKey: key }), sig, title };
+          pendingCreates.current.set(activeId, pendingCreate);
+        }
+        ({ body, sig, title: savedTitle } = pendingCreate);
+      }
       const r = await fetch("/api/occ/conversations", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: active?.backendId, expectedUpdatedAt: active?.backendId ? savedVersions.current.get(active.backendId) : undefined, title, primaryAgent: "review", usedAgents: ["review"], turns: transcript,
-          context: { cvDocumentId: cvDocId, jobDescription: roleReady ? description : null },
-        }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body,
       });
       const data = await r.json();
+      if (r.status === 404 && active?.backendId) { markDeleted(active.backendId); return setSaveState("error"); }
       if (r.status === 409 || r.status === 404) {
         setLoadFailed(true);
         setHistoryError(r.status === 404
@@ -426,9 +490,11 @@ export function Occ4Workspace() {
       }
       if (!r.ok || typeof data?.id !== "string" || typeof data?.updatedAt !== "string") return setSaveState("error");
       const backendId = data.id as string;
+      pendingCreates.current.delete(activeId);
       savedVersions.current.set(backendId, data.updatedAt);
-      savedSig.current.set(backendId, saveSig());
-      setConversations((cs) => cs.map((c) => (c.id === activeId ? { ...c, backendId, title } : c)));
+      savedSig.current.set(backendId, sig);
+      setConversations((cs) => cs.map((c) => (c.id === activeId ? { ...c, backendId, title: savedTitle } : c)));
+      if (deletedBackendIds.current.has(backendId)) markDeleted(backendId);
       setSaveState("saved");
     } catch {
       setSaveState("error");
@@ -1043,9 +1109,9 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
 
   const panel = (
     <V4CopilotPanel
-      chats={conversations.map((c) => ({ id: c.id, title: c.title, saved: !!c.backendId }))}
+      chats={conversations.filter(c => !c.backendId || !deletedIds.has(c.backendId)).map((c) => ({ id: c.id, title: c.title, saved: !!c.backendId }))}
       activeId={activeId}
-      busy={busy}
+      busy={busy || activeDeleted}
       onNew={newConversation}
       onOpen={switchConversation}
       onDelete={(id) => void deleteConversation(id)}
@@ -1058,7 +1124,8 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       autoSave={autoSave}
       onSave={() => void saveActive()}
       saveLabel={plan !== undefined && plan !== "career" ? "Saved chats are on Career" : saveLabelFor(saveState, autoSave)}
-      canSave={!busy && !loadFailed && transcript.length > 0 && plan === "career"}
+      canSave={!busy && !activeDeleted && !loadFailed && transcript.length > 0 && plan === "career"}
+      retrySave={saveState === "error" && !loadFailed && !activeDeleted}
       onChoose={() => setNavOpen(false)}
     />
   );
@@ -1349,9 +1416,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   return (
     <V4CopilotFrame panel={panel} drawerOpen={navOpen} onCloseDrawer={() => { setNavOpen(false); navButtonRef.current?.focus(); }}>
       <div className={`occ4-v4body${previewOpen ? " with-preview" : ""}`}>
-        {mainEl}
-        {paperEl}
-        {previewEl}
+        {activeDeleted ? <main className="occ4-main"><p role="alert">This conversation was deleted in another session.</p></main> : <>{mainEl}{paperEl}{previewEl}</>}
       </div>
     </V4CopilotFrame>
   );
