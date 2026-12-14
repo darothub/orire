@@ -47,6 +47,56 @@ test.describe("v4 Copilot", () => {
     expect(calls).toBe(1);
   });
 
+  test("multi-turn chat retains prior replies and isolates CV and job context between conversations", async ({ page }, testInfo) => {
+    const requests: Array<{ message: string; history: Array<{ role: string; text: string }>; cv?: string; description?: string }> = [];
+    await page.route("**/api/occ/chat", async route => {
+      requests.push(route.request().postDataJSON());
+      await route.fulfill({ json: { intent: null, reply: "Response " + requests.length } });
+    });
+    await page.goto("/app/copilot");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const firstCv = "Jane Example\nWork Experience\nSoftware Engineer at Alpha Ltd\nSkills: Java and SQL";
+    const firstJd = "We are hiring a backend engineer. Responsibilities include Java services and database development.";
+    const secondCv = "Sam Example\nWork Experience\nTeacher at Beta School\nSkills: Mathematics and teaching";
+    const secondJd = "We are hiring a teacher. Responsibilities include mathematics lessons and curriculum planning.";
+    async function context(cv: string, jd: string) {
+      await page.getByRole("button", { name: "Add CV & JD", exact: true }).click();
+      await page.getByPlaceholder("…or paste your CV text").fill(cv);
+      await page.getByPlaceholder("…or paste the role's job description").fill(jd);
+      await page.getByRole("button", { name: "Hide CV & JD", exact: true }).click();
+    }
+    async function send(message: string, number: number) {
+      await box.fill(message);
+      await box.press("Enter");
+      await expect(page.getByText("Response " + number, { exact: true })).toBeVisible();
+      await expect(page.getByRole("status").filter({ hasText: "Saved automatically" })).toBeVisible({ timeout: 10_000 });
+    }
+    await context(firstCv, firstJd);
+    await send("What should I focus on?", 1);
+    await send("Can you explain that further?", 2);
+    expect(requests[1]).toMatchObject({ cv: firstCv, description: firstJd, history: [
+      { role: "you", text: "What should I focus on?" },
+      { role: "OCC", text: "Response 1" },
+    ] });
+    await page.getByRole("button", { name: "New chat", exact: true }).click();
+    await context(secondCv, secondJd);
+    await send("Where should I begin?", 3);
+    expect(requests[2]).toMatchObject({ cv: secondCv, description: secondJd, history: [] });
+    await page.getByRole("button", { name: /^What should I focus on\?/ }).click();
+    await expect(page.getByText("Response 2", { exact: true })).toBeVisible();
+    await expect(page.getByText("Response 3", { exact: true })).toHaveCount(0);
+    await send("What else can I do?", 4);
+    expect(requests[3]).toMatchObject({ cv: firstCv, description: firstJd, history: [
+      { role: "you", text: "What should I focus on?" },
+      { role: "OCC", text: "Response 1" },
+      { role: "you", text: "Can you explain that further?" },
+      { role: "OCC", text: "Response 2" },
+    ] });
+    await testInfo.attach("multi-turn-context-isolation", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
   test("invalid uploads preserve context and delayed parsing locks conversation switching", async ({ page }, testInfo) => {
     await page.goto("/app/copilot");
     const consent = page.getByRole("dialog", { name: "Cookie consent" });
