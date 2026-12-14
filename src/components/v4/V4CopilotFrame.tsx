@@ -15,7 +15,12 @@ export function V4CopilotFrame({ panel, drawerOpen, onCloseDrawer, children }: {
     <V4Shell active="copilot" label="Copilot">
       <div className="v4-frame v4-frame--chat">
         <V4FrameHead subtitle="Ask in plain words. Switch Copilot off for the studio tools." copilotOn />
-        <div className={`v4-frame-body v4-cop-body${drawerOpen ? " v4-cop-body--open" : ""}`}>
+        <div className={`v4-frame-body v4-cop-body${drawerOpen ? " v4-cop-body--open" : ""}`} onKeyDown={(event) => {
+          if (drawerOpen && event.key === "Escape") {
+            event.preventDefault();
+            onCloseDrawer();
+          }
+        }}>
           <button type="button" className="v4-cop-backdrop" aria-label="Close Copilot menu" tabIndex={drawerOpen ? 0 : -1} onClick={onCloseDrawer} />
           {panel}
           <div className="v4-frame-content v4-cop-content">{children}</div>
