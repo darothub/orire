@@ -780,6 +780,8 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       push(<CardRow>{feedbackCard(feedback, intIndex, answer)}</CardRow>);
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "Interview coaching failed. Please try again.");
+      // Restore the answer for an explicit resend, rather than losing the user's work.
+      setInput(answer);
     } finally {
       setRunning(false);
     }
