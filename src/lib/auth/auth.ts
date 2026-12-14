@@ -5,7 +5,7 @@ import { cookies, headers } from "next/headers";
 import { recordSignInFailure, signInCaptchaRequired } from "@/lib/auth/captchaGate";
 import { CAPTCHA_COOKIE, captchaEnabled, verifyCaptchaProof } from "@/lib/auth/turnstile";
 import { verifyPassword } from "@/lib/auth/password";
-import { consumeMagicLinkToken } from "@/lib/auth/magic";
+import { exchangeMagicLink } from "@/lib/auth/magic";
 // GitHub OAuth is disabled for now. Re-enable by restoring this import, the
 // provider block below, and the GitHub button in AuthOverlay.
 // import GitHub from "next-auth/providers/github";
@@ -68,17 +68,7 @@ function buildProviders(): Provider[] {
       name: "Email link",
       credentials: { token: { label: "Token", type: "text" } },
       async authorize(creds) {
-        const email = await consumeMagicLinkToken(String(creds?.token ?? ""));
-        if (!email) return null;
-        const user = await prisma.user.upsert({
-          where: { email },
-          create: { email, emailVerified: new Date() },
-          update: {},
-        });
-        if (!user.emailVerified) {
-          await prisma.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } });
-        }
-        return { id: user.id, email: user.email, name: user.name, image: user.image };
+        return exchangeMagicLink(String(creds?.token ?? ""));
       },
     }),
   ];

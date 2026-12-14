@@ -101,3 +101,13 @@ test("R2.6 magic sign-in exchanges a token once under concurrent requests", asyn
     await db.magicLinkToken.deleteMany({ where: { email: e2eUser.email } });
   }
 });
+
+test("R2.6 stale sessions cannot resend verification for a changed account", async ({ context, db, e2eUser }) => {
+  const user = { id: e2eUser.id, name: e2eUser.name, email: e2eUser.email };
+  await db.user.update({ where: { id: user.id }, data: { emailVerified: null } });
+  await addSessionCookie(context, user);
+  await db.user.update({ where: { id: user.id }, data: { email: "changed-" + user.email } });
+  const response = await context.request.post("/api/auth/verify/resend");
+  expect(response.status()).toBe(401);
+  expect(await db.emailVerificationToken.count({ where: { userId: user.id } })).toBe(0);
+});

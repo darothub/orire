@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth/auth";
-import { prisma } from "@/lib/db/prisma";
+import { identity } from "@/composition/identity";
 import { createEmailVerificationToken } from "@/lib/auth/verify";
 import { sendMail } from "@/lib/email/mailer";
 import { emailVerificationEmail } from "@/lib/email/templates";
@@ -15,25 +14,17 @@ export async function POST(req: Request) {
   const limited = await authRateLimit(req, "resend");
   if (limited) return limited;
 
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) {
+  const actor = await identity.sessionIdentity();
+  if (actor.status === "unauthenticated") {
     return NextResponse.json({ error: "Sign in to resend the verification email." }, { status: 401 });
   }
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { email: true, emailVerified: true },
-  });
-
-  if (!user?.email || user.emailVerified) {
-    return NextResponse.json({ ok: true });
-  }
+  if (actor.status === "verified") return NextResponse.json({ ok: true });
+  const { userId, email } = actor;
 
   try {
     const token = await createEmailVerificationToken(userId);
     const { subject, html, text } = emailVerificationEmail(token);
-    await sendMail({ to: user.email, subject, html, text });
+    await sendMail({ to: email, subject, html, text });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
   }

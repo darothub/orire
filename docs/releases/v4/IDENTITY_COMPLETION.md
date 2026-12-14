@@ -27,3 +27,11 @@ Local verification: 881 unit tests and 7 configuration tests passed; TypeScript,
 The hosted signup regression exposed deferred focus callbacks stealing password input into the email field. Both callbacks now preserve focus already moved by the user, and the regression checks both field values before submitting.
 
 No production configuration, pricing or schema changes. Roll back this code as one compatible slice; no data rollback is needed.
+
+## R2.6.5–6: Lifecycle hardening and acceptance
+
+Magic sign-in now claims its token and creates/verifies the account in a single serializable transaction. Account deletion resolves strict current identity (unverified current accounts remain eligible), rechecks email ownership inside deletion, removes outstanding email-scoped magic links and cascades owned records. Verification resend rejects stale/deleted sessions. Added unit tests for transaction failures, lost claims and stale account ownership, plus HTTP stale-session resend regression. Existing Auth.js exchange regressions remain required.
+
+Limitations: Auth.js JWTs are not globally revoked by password reset; existing sessions are still checked for current identity. Token issuance after deletion is a new sign-in/signup request. External mail/OAuth and durable orphaned Stripe subscription recovery remain R4/R7/R2.12–14 acceptance scope. No schema, production or UI changes. Full candidate CI and merge remain pending.
+
+Owner-deferred mobile UX: R5 before public launch, review responsive navigation, Copilot composer, CV preview, touch interaction, keyboard and small-screen accessibility; retain existing regression coverage. This is not a waiver of mobile acceptance.
