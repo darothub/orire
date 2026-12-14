@@ -19,10 +19,11 @@ const Spark = () => (
  */
 export function Occ4Refine({ changes, onApply }: {
   changes: CvChange[];
-  onApply: (rejected: Set<string>) => void;
+  onApply: (rejected: Set<string>) => boolean;
 }) {
   const [rejected, setRejected] = useState<Set<string>>(new Set());
   const [applied, setApplied] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const accepted = changes.filter((c) => !rejected.has(c.id)).length;
 
   function toggle(id: string) {
@@ -48,7 +49,7 @@ export function Occ4Refine({ changes, onApply }: {
               type="button"
               className={`occ4-refine-toggle${rejected.has(c.id) ? " off" : ""}`}
               aria-pressed={!rejected.has(c.id)}
-              disabled={applied}
+              disabled={applied || conflict}
               onClick={() => toggle(c.id)}
             >
               {rejected.has(c.id) ? "Skipped" : "Accepted"}
@@ -61,11 +62,12 @@ export function Occ4Refine({ changes, onApply }: {
         {applied ? (
           <span className="occ4-applied">✓ Applied to your draft</span>
         ) : (
-          <Button variant="gold" size="sm" disabled={accepted === 0} onClick={() => { onApply(rejected); setApplied(true); }}>
+          <Button variant="gold" size="sm" disabled={accepted === 0 || conflict} onClick={() => { if (onApply(rejected)) setApplied(true); else setConflict(true); }}>
             Apply {accepted} change{accepted === 1 ? "" : "s"}
           </Button>
         )}
       </div>
+      {conflict && <p role="alert">Your draft has changed. Run Refine again before applying these changes.</p>}
       <p className="occ4-disclaimer">
         Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
         already in your CV. Verify before saving.
