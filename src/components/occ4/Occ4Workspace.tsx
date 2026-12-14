@@ -21,7 +21,7 @@ import { cvToPlainText } from "@/lib/export/plaintext";
 import { coerceCoverLetter } from "@/lib/ai/coverLetter";
 import type { CoverLetter } from "@/lib/cv/coverLetter";
 import { createVersion } from "@/app/actions/library";
-import { type CvField, readCvField, patchCvField, writeCvField } from "@/lib/occ/versionPatch";
+import { type CvField, patchCvField, writeCvField } from "@/lib/occ/versionPatch";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
 import { Button } from "@/components/ui/Button";
 import { ChatMessage } from "@/components/ui/ChatMessage";
@@ -534,14 +534,16 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   // the preview. Client-side only — saving a version is a later step. Uses a
   // functional update so "Apply all" chains patches instead of clobbering them;
   // the coverage ring refreshes from the effect above.
-  function handleApply(field: CvField, replacement: string) {
-    setDraft((prev) => {
-      if (!prev) return prev;
-      const existing = readCvField(prev, field);
-      if (existing === null) return prev;
-      return patchCvField(prev, field, existing, replacement) ?? prev;
-    });
+  function handleApply(field: CvField, expected: string, replacement: string): boolean {
+    const current = liveDraftRef.current;
+    if (!current) return false;
+    const next = patchCvField(current, field, expected, replacement);
+    if (!next) return false;
+    // Keep the live reference current for multiple approvals in one click.
+    liveDraftRef.current = next;
+    setDraft(next);
     setPreviewOpen(true);
+    return true;
   }
 
   // Free inline edit from the preview's edit mode.
