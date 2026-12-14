@@ -240,9 +240,10 @@ test.describe("v4 Copilot", () => {
     await expect(apply).toHaveCount(1);
     await page.locator(".occ4-head .occ4-pv-toggle").click();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
-    const editor = page.locator(".occ4-editor textarea");
-    const field = editor.filter({ hasText: original });
+    // Identify the field by its stable accessible label, not mutable textarea content.
+    const field = page.getByRole("textbox", { name: "Professional summary", exact: true });
     await expect(field).toHaveCount(1);
+    await expect(field).toHaveValue(original);
     await field.fill(edited);
     await field.blur();
     await apply.click();
