@@ -123,6 +123,9 @@ export function Occ4Workspace() {
   const [contextOpen, setContextOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
+  const modeButtonRef = useRef<HTMLButtonElement>(null);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
+  const navButtonRef = useRef<HTMLButtonElement>(null);
   const [uploading, setUploading] = useState<null | "cv" | "jobDescription">(null);
   const [uploadError, setUploadError] = useState("");
   const [cvFileName, setCvFileName] = useState("");
@@ -180,6 +183,9 @@ export function Occ4Workspace() {
   // conversations is locked so a resolving run can't write into another thread.
   const busy = running || !!uploading || historyBusy || saveState === "saving";
 
+  useEffect(() => {
+    if (modeOpen) modeMenuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+  }, [modeOpen]);
   useEffect(() => { descriptionRef.current = description; }, [description]);
   useEffect(() => { liveDraftRef.current = draft; }, [draft]);
   // Keep the preview's coverage ring in step with the working draft — recomputes
@@ -1048,13 +1054,15 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       <main className="occ4-main">
         {historyError && <p role="alert">{historyError}</p>}
         <header className="occ4-head">
-          <button type="button" className="occ4-navtoggle" aria-label="Conversations" onClick={() => setNavOpen(true)}>☰</button>
+          <button type="button" className="occ4-navtoggle" aria-label="Conversations" ref={navButtonRef} aria-expanded={navOpen} onClick={() => setNavOpen(true)}>☰</button>
           <div className="occ4-modepick">
             <button
               type="button"
               className="occ4-mode-btn"
               aria-haspopup="menu"
               aria-expanded={modeOpen}
+              ref={modeButtonRef}
+              disabled={busy || loadFailed}
               onClick={() => setModeOpen((o) => !o)}
             >
               <span className="occ4-mode-dot" aria-hidden />
@@ -1066,8 +1074,21 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
             </button>
             {modeOpen && (
               <>
-                <button type="button" className="occ4-mode-backdrop" aria-label="Close specialist menu" onClick={() => setModeOpen(false)} />
-                <div className="occ4-mode-menu" role="menu">
+                <button type="button" className="occ4-mode-backdrop" aria-label="Close specialist menu" onClick={() => { setModeOpen(false); modeButtonRef.current?.focus(); }} />
+                <div className="occ4-mode-menu" role="menu" ref={modeMenuRef} onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setModeOpen(false);
+                    modeButtonRef.current?.focus();
+                  }
+                  if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+                    e.preventDefault();
+                    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]'));
+                    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+                    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                    items[next]?.focus();
+                  }
+                }}>
                   {SPECIALISTS.map((a) => (
                     <button
                       key={a.id}
@@ -1078,6 +1099,8 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                       onClick={() => {
                         setAgent(a.id);
                         setModeOpen(false);
+                        modeButtonRef.current?.focus();
+                        if (a.id !== "interview") setFeedbackRetry(null);
                         // A specialist runs when picked (Review stays Auto).
                         if (a.id === "simulate") void runSimulate();
                         else if (a.id === "interview") void askQuestion(0);
@@ -1312,7 +1335,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   ) : null;
 
   return (
-    <V4CopilotFrame panel={panel} drawerOpen={navOpen} onCloseDrawer={() => setNavOpen(false)}>
+    <V4CopilotFrame panel={panel} drawerOpen={navOpen} onCloseDrawer={() => { setNavOpen(false); navButtonRef.current?.focus(); }}>
       <div className={`occ4-v4body${previewOpen ? " with-preview" : ""}`}>
         {mainEl}
         {paperEl}
