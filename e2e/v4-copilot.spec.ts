@@ -212,6 +212,46 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
   });
 
+  test("review approval rejects partial and unsupported evidence and stale edits", async ({ page }, testInfo) => {
+    const original = "Developed Java payment services for clients.";
+    const replacement = "Developed payment services using Java for clients.";
+    const edited = "Developed Java payment services and Kafka workflows for clients.";
+    await page.route("**/api/occ/advise", async route => {
+      await route.fulfill({ json: { advice: {
+        summary: "Review fixture", nextSteps: [], disclaimer: "Verify recommendations.",
+        recommendations: [
+          { requirement: "Supported wording", assessment: "supported", cvEvidence: original, sampleWording: replacement, suggestion: "Rephrase the evidence.", question: null },
+          { requirement: "Partial wording", assessment: "supported", cvEvidence: "Java payment services", sampleWording: "Payment services using Java", suggestion: "Partial evidence only.", question: null },
+          { requirement: "Unsupported wording", assessment: "needs-clarification", cvEvidence: original, sampleWording: replacement, suggestion: "Clarify the evidence.", question: null },
+        ],
+      } } });
+    });
+    await page.goto("/app/copilot");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("button", { name: "Add CV & JD", exact: true }).click();
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
+    await page.getByRole("button", { name: "Hide CV & JD", exact: true }).click();
+    const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await composer.fill("Review my CV");
+    await composer.press("Enter");
+    const apply = page.getByRole("button", { name: "Apply to my CV", exact: true });
+    await expect(apply).toHaveCount(1);
+    await page.locator(".occ4-head .occ4-pv-toggle").click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const editor = page.locator(".occ4-editor textarea");
+    const field = editor.filter({ hasText: original });
+    await expect(field).toHaveCount(1);
+    await field.fill(edited);
+    await field.blur();
+    await apply.click();
+    await expect(page.getByRole("alert").filter({ hasText: "Your draft has changed" })).toBeVisible();
+    await expect(field).toHaveValue(edited);
+    await expect(page.locator(".occ4-applied")).toHaveCount(0);
+    await testInfo.attach("review-stale-approval", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
   test("when the plan's replies are used up the chat says so instead of failing", async ({ page }) => {
     await page.route("**/api/occ/chat", (route) =>
       route.fulfill({ status: 402, json: { error: "You've used all 5 Copilot replies.", code: "no-runs" } }));
