@@ -399,3 +399,16 @@
   }
   .occ4-layout.nav-open .occ4-nav-backdrop { display: block; position: absolute; inset: 0; z-index: 55; background: rgba(0, 0, 0, 0.45); border: 0; }
 }
+
+/* Copilot respects the system motion preference, including its mobile drawer. */
+@media (prefers-reduced-motion: reduce) {
+  .occ4-v4body *, .v4-cop-body *, .v4-cop-body *::before, .v4-cop-body *::after {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+.occ4-mode-btn:focus-visible, .occ4-mode-item:focus-visible, .occ4-navtoggle:focus-visible {
+  outline: 2px solid var(--or-violet);
+  outline-offset: 2px;
+}

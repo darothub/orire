@@ -21,7 +21,7 @@ import { cvToPlainText } from "@/lib/export/plaintext";
 import { coerceCoverLetter } from "@/lib/ai/coverLetter";
 import type { CoverLetter } from "@/lib/cv/coverLetter";
 import { createVersion } from "@/app/actions/library";
-import { type CvField, readCvField, patchCvField, writeCvField } from "@/lib/occ/versionPatch";
+import { type CvField, patchCvField, writeCvField } from "@/lib/occ/versionPatch";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
 import { Button } from "@/components/ui/Button";
 import { ChatMessage } from "@/components/ui/ChatMessage";
@@ -102,11 +102,13 @@ const CHIPS: { label: string; intent: Intent; hint?: string }[] = [
 // jobs in parallel. (Cross-reload/device persistence of the transcript is a
 // follow-up that reuses /api/occ/conversations.)
 type ConvMeta = { id: string; title: string; backendId?: string; readOnly?: boolean };
+type InterviewAttempt = { context: { description: string; cv: string }; index: number; question: string; answer: string };
 type ConvSnapshot = {
   messages: Msg[]; agent: Specialist; cv: string; draft: CVData | null; description: string;
   cvFileName: string; roleFileName: string; coverage: number | null; templateId: string;
   intPhase: "idle" | "question" | "feedback"; intIndex: number; intQuestion: InterviewQuestion | null;
   lastStructured: string; transcript: SavedOccTurn[]; cvDocId: string | null;
+  feedbackRetry: InterviewAttempt | null;
 };
 
 /** Integrated V4 conversation, hosted by the V4 shell. */
@@ -121,6 +123,9 @@ export function Occ4Workspace() {
   const [contextOpen, setContextOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
+  const modeButtonRef = useRef<HTMLButtonElement>(null);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
+  const navButtonRef = useRef<HTMLButtonElement>(null);
   const [uploading, setUploading] = useState<null | "cv" | "jobDescription">(null);
   const [uploadError, setUploadError] = useState("");
   const [cvFileName, setCvFileName] = useState("");
@@ -130,6 +135,8 @@ export function Occ4Workspace() {
   const [intPhase, setIntPhase] = useState<"idle" | "question" | "feedback">("idle");
   const [intIndex, setIntIndex] = useState(0);
   const [intQuestion, setIntQuestion] = useState<InterviewQuestion | null>(null);
+  const [feedbackRetry, setFeedbackRetry] = useState<InterviewAttempt | null>(null);
+  const interviewLock = useRef(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [editMode, setEditMode] = useState(false);
@@ -176,6 +183,9 @@ export function Occ4Workspace() {
   // conversations is locked so a resolving run can't write into another thread.
   const busy = running || !!uploading || historyBusy || saveState === "saving";
 
+  useEffect(() => {
+    if (modeOpen) modeMenuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+  }, [modeOpen]);
   useEffect(() => { descriptionRef.current = description; }, [description]);
   useEffect(() => { liveDraftRef.current = draft; }, [draft]);
   // Keep the preview's coverage ring in step with the working draft — recomputes
@@ -249,20 +259,20 @@ export function Occ4Workspace() {
   }, [autoSave, busy, loadFailed, transcript, saveState, activeBackendId, activeId, cvDocId, description]);
 
   function captureSnapshot(): ConvSnapshot {
-    return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId };
+    return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry };
   }
   function resetActiveState() {
     setLoadFailed(false); setInput("");
     setMessages([]); setAgent(DEFAULT_SPECIALIST); setCv(""); setCvDocId(null); setDraft(null); setDescription("");
     setCvFileName(""); setRoleFileName(""); setCoverage(null); setTemplateId("aurora");
-    setIntPhase("idle"); setIntIndex(0); setIntQuestion(null); lastStructuredRef.current = "";
+    setIntPhase("idle"); setIntIndex(0); setIntQuestion(null); setFeedbackRetry(null); lastStructuredRef.current = "";
     setContextOpen(false); setPreviewOpen(false); setEditMode(false); setUploadError(""); setTranscript([]); setSaveState("idle"); setPending(null);
   }
   function applySnapshot(s: ConvSnapshot) {
-    setLoadFailed(false); setInput("");
+    setLoadFailed(false); setInput(s.feedbackRetry?.answer ?? "");
     setMessages(s.messages); setAgent(s.agent); setCv(s.cv); setCvDocId(s.cvDocId); setDraft(s.draft); setDescription(s.description);
     setCvFileName(s.cvFileName); setRoleFileName(s.roleFileName); setCoverage(s.coverage); setTemplateId(s.templateId);
-    setIntPhase(s.intPhase); setIntIndex(s.intIndex); setIntQuestion(s.intQuestion); lastStructuredRef.current = s.lastStructured;
+    setIntPhase(s.intPhase); setIntIndex(s.intIndex); setIntQuestion(s.intQuestion); setFeedbackRetry(s.feedbackRetry); lastStructuredRef.current = s.lastStructured;
     setUploadError(""); setTranscript(s.transcript); setSaveState("idle"); setEditMode(false); setPending(null);
   }
   // A conversation counts as empty when it's a local (unsaved) one the user
@@ -474,14 +484,18 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       setRunning(false);
     }
   }
-  function applyRefine(before: CVData, after: CVData, rejected: Set<string>) {
+  function applyRefine(before: CVData, after: CVData, rejected: Set<string>): boolean {
+    const current = liveDraftRef.current;
+    if (!current || JSON.stringify(current) !== JSON.stringify(before)) return false;
     const next = applyReviewed(before, after, rejected);
     const text = cvDataToText(next);
+    liveDraftRef.current = next;
     setDraft(next);
     setCv(text);
     lastStructuredRef.current = text;
     setPreviewOpen(true);
     sayBot("Applied your accepted changes to the working draft. Save it to your library when you're happy with it.");
+    return true;
   }
 
   async function runReview(goal: string) {
@@ -534,14 +548,16 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   // the preview. Client-side only — saving a version is a later step. Uses a
   // functional update so "Apply all" chains patches instead of clobbering them;
   // the coverage ring refreshes from the effect above.
-  function handleApply(field: CvField, replacement: string) {
-    setDraft((prev) => {
-      if (!prev) return prev;
-      const existing = readCvField(prev, field);
-      if (existing === null) return prev;
-      return patchCvField(prev, field, existing, replacement) ?? prev;
-    });
+  function handleApply(field: CvField, expected: string, replacement: string): boolean {
+    const current = liveDraftRef.current;
+    if (!current) return false;
+    const next = patchCvField(current, field, expected, replacement);
+    if (!next) return false;
+    // Keep the live reference current for multiple approvals in one click.
+    liveDraftRef.current = next;
+    setDraft(next);
     setPreviewOpen(true);
+    return true;
   }
 
   // Free inline edit from the preview's edit mode.
@@ -748,7 +764,10 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   const interviewCtx = { description, cv: cvReady ? cv : "" };
 
   async function askQuestion(index: number) {
-    if (!ensureContext("interview")) return;
+    if (busy || interviewLock.current || !ensureContext("interview")) return;
+    interviewLock.current = true;
+    setFeedbackRetry(null);
+    setAgent("interview");
     setRunning(true);
     sayBot(index === 0 ? "Let's practise — here's your first question." : "Next question coming up.");
     try {
@@ -760,21 +779,29 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "Interview coaching failed. Please try again.");
     } finally {
+      interviewLock.current = false;
       setRunning(false);
     }
   }
 
-  async function submitAnswer(answer: string) {
+  async function submitAnswer(answer: string, retry?: InterviewAttempt) {
     const q = intQuestion;
-    if (!q) return;
+    if (!q || busy || interviewLock.current) return;
+    const attempt = retry ?? { context: interviewCtx, index: intIndex, question: q.question, answer };
+    interviewLock.current = true;
+    setFeedbackRetry(null);
+    setInput("");
     setRunning(true);
     try {
-      const feedback = await fetchFeedback(interviewCtx, intIndex, q.question, answer);
+      const feedback = await fetchFeedback(attempt.context, attempt.index, attempt.question, attempt.answer);
       setIntPhase("feedback");
-      push(<CardRow>{feedbackCard(feedback, intIndex, answer)}</CardRow>);
+      push(<CardRow>{feedbackCard(feedback, attempt.index, attempt.answer)}</CardRow>);
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "Interview coaching failed. Please try again.");
+      setFeedbackRetry(attempt);
+      setInput(attempt.answer);
     } finally {
+      interviewLock.current = false;
       setRunning(false);
     }
   }
@@ -876,7 +903,8 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: text,
-          history: transcript.slice(0, -1),
+          // send() queues the new user turn; this render still holds only prior turns.
+          history: transcript,
           ...(cvReady ? { cv } : {}),
           ...(roleReady ? { description } : {}),
         }),
@@ -900,7 +928,10 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
 
   function send(text: string, intent?: Intent) {
     const value = text.trim();
-    if (!value || busy || loadFailed || historyLock.current) return;
+    if (!value || busy || loadFailed || historyLock.current || interviewLock.current) return;
+    if (!intent && agent === "interview" && feedbackRetry && value === feedbackRetry.answer) {
+      return void submitAnswer(value, feedbackRetry);
+    }
     sayUser(value);
     // Name the conversation from its first message.
     setConversations((cs) => cs.map((c) => (c.id === activeId && c.title === "New conversation" ? { ...c, title: value.length > 40 ? value.slice(0, 40) + "…" : value } : c)));
@@ -1023,13 +1054,15 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       <main className="occ4-main">
         {historyError && <p role="alert">{historyError}</p>}
         <header className="occ4-head">
-          <button type="button" className="occ4-navtoggle" aria-label="Conversations" onClick={() => setNavOpen(true)}>☰</button>
+          <button type="button" className="occ4-navtoggle" aria-label="Conversations" ref={navButtonRef} aria-expanded={navOpen} onClick={() => setNavOpen(true)}>☰</button>
           <div className="occ4-modepick">
             <button
               type="button"
               className="occ4-mode-btn"
               aria-haspopup="menu"
               aria-expanded={modeOpen}
+              ref={modeButtonRef}
+              disabled={busy || loadFailed}
               onClick={() => setModeOpen((o) => !o)}
             >
               <span className="occ4-mode-dot" aria-hidden />
@@ -1041,8 +1074,21 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
             </button>
             {modeOpen && (
               <>
-                <button type="button" className="occ4-mode-backdrop" aria-label="Close specialist menu" onClick={() => setModeOpen(false)} />
-                <div className="occ4-mode-menu" role="menu">
+                <button type="button" className="occ4-mode-backdrop" aria-label="Close specialist menu" onClick={() => { setModeOpen(false); modeButtonRef.current?.focus(); }} />
+                <div className="occ4-mode-menu" role="menu" ref={modeMenuRef} onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setModeOpen(false);
+                    modeButtonRef.current?.focus();
+                  }
+                  if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+                    e.preventDefault();
+                    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]'));
+                    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+                    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                    items[next]?.focus();
+                  }
+                }}>
                   {SPECIALISTS.map((a) => (
                     <button
                       key={a.id}
@@ -1053,6 +1099,8 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                       onClick={() => {
                         setAgent(a.id);
                         setModeOpen(false);
+                        modeButtonRef.current?.focus();
+                        if (a.id !== "interview") setFeedbackRetry(null);
                         // A specialist runs when picked (Review stays Auto).
                         if (a.id === "simulate") void runSimulate();
                         else if (a.id === "interview") void askQuestion(0);
@@ -1204,6 +1252,12 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
               </button>
             ))}
           </div>
+          {agent === "interview" && feedbackRetry && (
+            <div role="alert" className="occ4-rec-apply">
+              <span>Your answer is preserved. Retry feedback without submitting another answer.</span>
+              <Button variant="primary" size="sm" disabled={busy || loadFailed} onClick={() => void submitAnswer(feedbackRetry.answer, feedbackRetry)}>Retry feedback</Button>
+            </div>
+          )}
           <div className="occ4-box">
             <input
               value={input}
@@ -1281,7 +1335,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   ) : null;
 
   return (
-    <V4CopilotFrame panel={panel} drawerOpen={navOpen} onCloseDrawer={() => setNavOpen(false)}>
+    <V4CopilotFrame panel={panel} drawerOpen={navOpen} onCloseDrawer={() => { setNavOpen(false); navButtonRef.current?.focus(); }}>
       <div className={`occ4-v4body${previewOpen ? " with-preview" : ""}`}>
         {mainEl}
         {paperEl}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blankCV } from "@/lib/cv/schema";
-import { patchCvField, writeCvField, readCvField, parseCvField, cvFieldChoices, cvFieldForEvidence } from "./versionPatch";
+import { patchCvField, writeCvField, readCvField, parseCvField, cvFieldChoices, cvFieldForEvidence, exactCvFieldForEvidence } from "./versionPatch";
 
 describe("OCC structured CV version patch", () => {
   const cv = blankCV();
@@ -19,6 +19,15 @@ describe("OCC structured CV version patch", () => {
     const field = cvFieldForEvidence(cv, "delivered kafka-based authentication workflows for clients");
     expect(field).toEqual({ kind: "experience", itemId: "exp-1", index: 0 });
     expect(cvFieldForEvidence(cv, "something entirely unrelated to this cv")).toBeNull();
+  });
+  it("only maps complete, unique evidence for review approval", () => {
+    const original = cv.basics.summary;
+    expect(exactCvFieldForEvidence(cv, original)?.field).toEqual({ kind: "summary" });
+    expect(exactCvFieldForEvidence(cv, "backend payments")).toBeNull();
+    const ambiguous = { ...cv, experience: cv.experience.map(item => ({ ...item, highlights: [original] })) };
+    expect(exactCvFieldForEvidence(ambiguous, original)).toBeNull();
+    const edited = writeCvField(cv, { kind: "summary" }, "Updated experience and additional evidence.");
+    expect(edited && patchCvField(edited, { kind: "summary" }, original, "Built authentication and backend payments services for clients.")).toBeNull();
   });
   it("writeCvField does a free inline edit (looser than patch) but rejects empty / unknown", () => {
     const edited = writeCvField(cv, { kind: "summary" }, "Short bit.");

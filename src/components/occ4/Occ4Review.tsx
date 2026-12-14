@@ -3,7 +3,8 @@
 import { useState } from "react";
 import type { CVData } from "@/lib/cv/schema";
 import type { OccAdvice } from "@/lib/occ/recommendations";
-import { type CvField, cvFieldForEvidence } from "@/lib/occ/versionPatch";
+import { type CvField, exactCvFieldForEvidence } from "@/lib/occ/versionPatch";
+import { validateEvidenceRewrite } from "@/lib/occ/evidenceRewrite";
 import { CopilotCard } from "@/components/ui/CopilotCard";
 import { Button } from "@/components/ui/Button";
 import { Diff } from "@/components/ui/Diff";
@@ -29,23 +30,28 @@ const ASSESSMENT: Record<OccAdvice["recommendations"][number]["assessment"], { l
 export function Occ4Review({ advice, draft, onApply }: {
   advice: OccAdvice;
   draft: CVData | null;
-  onApply: (field: CvField, replacement: string) => void;
+  onApply: (field: CvField, expected: string, replacement: string) => boolean;
 }) {
   const [applied, setApplied] = useState<Set<number>>(new Set());
+  const [conflicts, setConflicts] = useState<Set<number>>(new Set());
 
   // Map each recommendation to a draft field once, from the draft at render.
   const fields = advice.recommendations.map((r) =>
-    draft && r.cvEvidence && r.sampleWording ? cvFieldForEvidence(draft, r.cvEvidence) : null,
+    draft && r.assessment === "supported" && r.cvEvidence && validateEvidenceRewrite(r.cvEvidence, r.sampleWording)
+      ? exactCvFieldForEvidence(draft, r.cvEvidence) : null,
   );
   const appliable = advice.recommendations
     .map((_, i) => i)
-    .filter((i) => fields[i] && advice.recommendations[i].sampleWording && !applied.has(i));
+    .filter((i) => fields[i] && advice.recommendations[i].sampleWording && !applied.has(i) && !conflicts.has(i));
 
   function apply(i: number) {
     const field = fields[i];
     const rec = advice.recommendations[i];
-    if (!field || !rec.sampleWording || applied.has(i)) return;
-    onApply(field, rec.sampleWording);
+    if (!field || !rec.sampleWording || applied.has(i) || conflicts.has(i)) return;
+    if (!onApply(field.field, field.text, rec.sampleWording)) {
+      setConflicts(prev => new Set(prev).add(i));
+      return;
+    }
     setApplied((prev) => new Set(prev).add(i));
   }
   function applyAll() {
@@ -74,6 +80,8 @@ export function Occ4Review({ advice, draft, onApply }: {
               <div className="occ4-rec-apply">
                 {applied.has(i) ? (
                   <span className="occ4-applied">✓ Applied to your draft</span>
+                ) : conflicts.has(i) ? (
+                  <span role="alert">Your draft has changed. Run a new review before applying this suggestion.</span>
                 ) : (
                   <Button variant="gold" size="sm" onClick={() => apply(i)}>Apply to my CV</Button>
                 )}

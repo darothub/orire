@@ -90,6 +90,15 @@ export function cvFieldForEvidence(cv: CVData, evidence: string): CvField | null
   return best?.field ?? null;
 }
 
+/** Only a unique, complete field may be replaced by an evidence-only rewrite. */
+export function exactCvFieldForEvidence(cv: CVData, evidence: string): CvFieldChoice | null {
+  const normalize = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+  const target = normalize(evidence);
+  if (target.length < 10) return null;
+  const matches = cvFieldChoices(cv).filter(choice => normalize(choice.text) === target);
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export function parseCvField(value: unknown): CvField | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const o = value as Record<string, unknown>;
