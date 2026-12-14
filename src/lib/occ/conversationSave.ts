@@ -4,9 +4,12 @@ export type SavedOccTurn = { role: "you" | "OCC"; text: string };
 /** What a chat was about. The CV is a saved library version, never CV text. */
 export type OccChatContext = { cvDocumentId: string | null; jobDescription: string | null };
 export const CHAT_JD_MAX = 15000;
+export const isConversationCreateKey = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
 
 export type SaveOccConversation = {
   id?: string;
+  expectedUpdatedAt?: string;
+  createKey?: string;
   /** Present only when the client sent it; absent leaves the stored context alone. */
   context?: OccChatContext;
   title: string;
@@ -21,6 +24,9 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
   const x = input as Record<string, unknown>;
   const ids = new Set<string>(OCC_AGENTS.map(agent => agent.id));
   if (x.id !== undefined && (typeof x.id !== "string" || x.id.length > 100 || !/^c[a-z0-9]+$/i.test(x.id))) return null;
+  if (x.expectedUpdatedAt !== undefined && (typeof x.expectedUpdatedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x.expectedUpdatedAt) || !Number.isFinite(Date.parse(x.expectedUpdatedAt)))) return null;
+  if (!x.id && x.expectedUpdatedAt !== undefined) return null;
+  if (x.createKey !== undefined && (x.id !== undefined || !isConversationCreateKey(x.createKey))) return null;
   if (typeof x.title !== "string" || x.title.trim().length < 1 || x.title.length > 120 ||
       typeof x.primaryAgent !== "string" || !ids.has(x.primaryAgent) ||
       !Array.isArray(x.usedAgents) || x.usedAgents.length > 4 ||
@@ -48,6 +54,8 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
   }
   if (total > 60000) return null;
   return { ...(x.id ? { id: x.id as string } : {}),
+    ...(x.expectedUpdatedAt ? { expectedUpdatedAt: x.expectedUpdatedAt as string } : {}),
+    ...(typeof x.createKey === "string" ? { createKey: x.createKey } : {}),
     ...(context ? { context } : {}),
     title: x.title.trim(),
     primaryAgent: (x.primaryAgent as OccAgentId) || DEFAULT_OCC_AGENT,

@@ -23,6 +23,7 @@ interface Props {
   onSave: () => void;
   saveLabel: string;
   canSave: boolean;
+  retrySave?: boolean;
   /** Mobile: close the drawer after a choice. */
   onChoose: () => void;
 }
@@ -37,7 +38,7 @@ const I = {
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d={d} /></svg>;
 
 /** The Copilot's left panel: new chat, quick actions, chats and the Copilot-reply meter. */
-export function V4CopilotPanel({ chats, activeId, busy, onNew, onOpen, onDelete, onAsk, autoSave, onSave, saveLabel, canSave, onChoose }: Props) {
+export function V4CopilotPanel({ chats, activeId, busy, onNew, onOpen, onDelete, onAsk, autoSave, onSave, saveLabel, canSave, retrySave, onChoose }: Props) {
   const [collapsed, toggleCollapsed] = useCollapsed("copilot-panel");
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const plan = useUsageStore((s) => s.summary?.plan);
@@ -92,7 +93,7 @@ export function V4CopilotPanel({ chats, activeId, busy, onNew, onOpen, onDelete,
           </ul>
         )}
         {!collapsed && (autoSave ? (
-          <span className="v4-hint" role="status">{saveLabel}</span>
+          <><span className="v4-hint" role="status">{saveLabel}</span>{retrySave && <button type="button" className="or-btn v4-cop-save" disabled={!canSave} onClick={onSave}>Retry save</button>}</>
         ) : (
           <button type="button" className="or-btn v4-cop-save" disabled={!canSave} onClick={onSave}>{saveLabel}</button>
         ))}

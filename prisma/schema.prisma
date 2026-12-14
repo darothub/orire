@@ -39,6 +39,7 @@ model User {
   occAdviceRuns OccAdviceRun[]
   occCvVersions OccCvVersion[]
   occConversations OccConversation[]
+  occConversationCreateKeys OccConversationCreateKey[]
   occApplications OccApplication[]
   lifecycleEmails LifecycleEmail[]
   passwordResetTokens PasswordResetToken[]
@@ -394,4 +395,14 @@ model MeterReservation {
   refundedAt DateTime?
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([userId, createdAt])
+}
+
+// Opaque first-save receipts survive conversation deletion to prevent resurrection.
+// No transcript, CV, JD or content fingerprint. Account deletion removes receipts.
+model OccConversationCreateKey {
+  userId String
+  key String
+  conversationId String?
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId, key])
 }

@@ -384,6 +384,67 @@ test.describe("v4 Copilot", () => {
     await expect.poll(() => db.occConversation.count({ where: { id: chat.id } })).toBe(0);
   });
 
+  test("a lost first-save acknowledgement retries without duplicate history", async ({ page, db, e2eUser }, testInfo) => {
+    await page.route("**/api/occ/chat", route => route.fulfill({ json: { intent: null, reply: "Keep the first saved reply." } }));
+    let intercepted = false;
+    await page.route("**/api/occ/conversations", async route => {
+      if (route.request().method() !== "POST" || intercepted) return route.continue();
+      intercepted = true;
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      await route.fulfill({ status: 503, json: { error: "Simulated lost acknowledgement" } });
+    });
+    await page.goto("/app/copilot");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What should I focus on?");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    const retry = page.getByRole("button", { name: "Retry save", exact: true });
+    await expect(retry).toBeVisible({ timeout: 10000 });
+    expect(await db.occConversation.count({ where: { userId: e2eUser.id } })).toBe(1);
+    await retry.click();
+    await expect(page.getByRole("status").filter({ hasText: "Saved automatically" })).toBeVisible({ timeout: 10000 });
+    expect(await db.occConversation.count({ where: { userId: e2eUser.id } })).toBe(1);
+    await testInfo.attach("first-save-recovery", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
+  test("privacy deletion in another tab hides cached history and blocks an in-flight save", async ({ page, db, e2eUser }, testInfo) => {
+    const chat = await db.occConversation.create({ data: { userId: e2eUser.id, title: "Cross-tab privacy fixture", messages: { create: { sequence: 0, sender: "OCC", text: "Private cross-tab history" } } } });
+    const other = await page.context().newPage();
+    let release!: () => void;
+    let arrived!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const started = new Promise<void>(resolve => { arrived = resolve; });
+    await page.route("**/api/occ/chat", route => route.fulfill({ json: { intent: null, reply: "Pending private response" } }));
+    await page.route("**/api/occ/conversations", async route => {
+      if (route.request().method() === "POST") { arrived(); await gate; }
+      await route.continue();
+    });
+    try {
+      await page.goto("/app/copilot");
+      const consent = page.getByRole("dialog", { name: "Cookie consent" });
+      if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+      await page.getByRole("button", { name: /^Cross-tab privacy fixture/ }).click();
+      await expect(page.getByText("Private cross-tab history")).toBeVisible();
+      await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What is next?");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await started;
+      await other.goto("/account/career-data");
+      const otherConsent = other.getByRole("dialog", { name: "Cookie consent" });
+      if (await otherConsent.isVisible()) await otherConsent.getByRole("button", { name: "Decline", exact: true }).click();
+      await other.getByRole("button", { name: "Delete conversation Cross-tab privacy fixture", exact: true }).click();
+      await other.getByRole("button", { name: "Delete permanently", exact: true }).click();
+      await expect(other.getByText("Selected data deleted.")).toBeVisible();
+      await expect(page.getByText("Private cross-tab history")).toHaveCount(0);
+      await expect(page.getByText("Pending private response")).toHaveCount(0);
+      release();
+      await expect(page.getByRole("textbox", { name: "Message the Career Copilot" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: /^Cross-tab privacy fixture/ })).toHaveCount(0);
+      expect(await db.occConversation.count({ where: { id: chat.id } })).toBe(0);
+      await testInfo.attach("cross-tab-privacy-deletion", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    } finally { release(); await other.close(); }
+  });
+
   test("a Career chat autosaves, reopens after reload and can be deleted", async ({ page, db, e2eUser }) => {
     await page.route("**/api/occ/chat", (route) => route.fulfill({ json: { intent: null, reply: "Here is a short answer." } }));
     await page.goto("/app/copilot");
