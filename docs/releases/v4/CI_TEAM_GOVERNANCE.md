@@ -22,3 +22,7 @@ GitHub Actions integration ID does not identify a unique workflow: candidate-con
 ## Scope
 
 Ownership, onboarding, security reporting, and PR review standards implemented. CI policy path expansion prevents hosted evidence reuse for changes to scripts, tests and configuration; it is defense in depth, not a substitute for independent rules. CI-08 validates actual behavior; CI-09 finalizes onboarding. No production change.
+
+## CI-09 policy refinement
+
+Owner authorized distinguishing product regression additions and newly added migrations from validation machinery. Test deletion/replacement and obvious skip/control changes still force full independent CI; the conservative diff check is not a security boundary or proof of semantic equivalence. Harness, dependency, workflow, scripts, config and ownership changes retain independent validation. No change to review rules, required gate, or main validation.

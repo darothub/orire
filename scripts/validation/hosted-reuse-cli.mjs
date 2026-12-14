@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { eligibleRun } from "./hosted-reuse.mjs";
-import { validationPolicyPaths } from "./policy-paths.mjs";
+import { policyChangeRequiresFullCI } from "./policy-paths.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
@@ -32,7 +32,12 @@ try {
   git("merge-base", "--is-ancestor", base, pr.head.sha);
   const sameTree = git("rev-parse", pr.head.sha + "^{tree}") === git("rev-parse", "HEAD^{tree}");
   // Changes to the gate itself must be reviewed and tested independently.
-  const samePolicy = !git("diff", "--name-only", base, pr.head.sha, "--", ...validationPolicyPaths);
+  const changesRaw = git("diff", "--name-status", "--no-renames", "-z", base, pr.head.sha);
+  const entries = changesRaw ? changesRaw.split("\0").filter(Boolean) : [];
+  if (entries.length % 2 !== 0) throw new Error("Invalid change list");
+  const changes = [];
+  for (let i = 0; i < entries.length; i += 2) changes.push({ status: entries[i], path: entries[i + 1] });
+  const samePolicy = !policyChangeRequiresFullCI(changes, path => git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=0", base, pr.head.sha, "--", path));
   if (!sameTree || !samePolicy) throw new Error("Integration tree or validation policy changed");
   const workflow = await api("actions/workflows/ci.yml");
   const params = new URLSearchParams({ event: "push", head_sha: pr.head.sha, branch: pr.head.ref, per_page: "30" });
@@ -42,10 +47,13 @@ try {
   if (!run || run.conclusion !== "success" || run.status !== "completed") throw new Error("No latest successful branch run");
   const result = await api("actions/runs/" + run.id + "/attempts/" + run.run_attempt + "/jobs?per_page=100");
   const context = { head: pr.head.sha, base, branch: pr.head.ref, repoId: event.repository.id, workflowId: workflow.id, sameTree, samePolicy, sameRepo: true };
+  if (result.total_count !== result.jobs?.length) throw new Error("Incomplete job listing");
   if (!eligibleRun(run, result.jobs, context)) throw new Error("Branch run lacks matching complete validation");
   reused = true;
+  console.log("Reused authoritative full branch validation: " + run.html_url + " (target " + base + ").");
   summary("Reused authoritative full branch validation: " + run.html_url + " (target " + base + ").");
 } catch (error) {
+  console.log("Independent CI required: " + error.message);
   summary("Independent CI required: " + error.message);
 }
 output("reuse", String(reused));
