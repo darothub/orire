@@ -500,8 +500,82 @@
 .v4-switch.on .v4-switch-track { background: var(--or-violet); }
 .v4-switch.on .v4-switch-track i { left: 18px; }
 
-/* Direct CV import: reuse the shared dialog and button tokens. */
-.v4-import form, .v4-import label { display: flex; flex-direction: column; gap: 12px; }
-.v4-import input { max-width: 100%; color: inherit; }
-.v4-import p { line-height: 1.5; }
-.v4-import [role="alert"] { color: var(--or-ink); font-weight: 600; }
+/* Direct CV import — shared by Library and Studio. */
+.v4-dialog.v4-import {
+  box-sizing: border-box; width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+  margin: auto; padding: 26px; border-radius: var(--or-radius-lg); overflow-y: auto;
+  box-shadow: var(--or-shadow); font-family: var(--or-font-sans);
+  opacity: 0; transform: translateY(8px) scale(.98);
+  transition: opacity .18s ease, transform .18s ease, overlay .18s allow-discrete, display .18s allow-discrete;
+}
+.v4-dialog.v4-import[open] { opacity: 1; transform: none; }
+@starting-style { .v4-dialog.v4-import[open] { opacity: 0; transform: translateY(8px) scale(.98); } }
+.v4-dialog.v4-import::backdrop { background: rgba(15, 12, 24, .69); backdrop-filter: blur(3px); }
+.v4-import-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.v4-import-icon, .v4-import-drop-icon {
+  display: grid; place-items: center; flex: none; width: 48px; height: 48px;
+  color: var(--or-violet-soft); background: var(--or-violet-ghost); border-radius: var(--or-radius-md);
+}
+.v4-import svg { width: 23px; height: 23px; flex: none; }
+.v4-import-icon.is-saved { color: var(--or-match); background: var(--or-match-ghost); }
+.v4-import-icon-button {
+  display: grid; place-items: center; flex: none; width: 44px; height: 44px;
+  border: 0; border-radius: var(--or-radius-sm); background: transparent; color: var(--or-ink-soft); cursor: pointer;
+}
+.v4-import-icon-button:hover:not(:disabled) { background: var(--or-raised); color: var(--or-ink); }
+.v4-import-icon-button:disabled { opacity: .45; cursor: wait; }
+.v4-import-title h2 {
+  margin: 0; color: var(--or-ink); font-family: var(--or-font-display); font-size: 25px;
+  font-weight: 700; letter-spacing: -.025em; line-height: 1.2;
+}
+.v4-import-title p { margin: 7px 0 20px; color: var(--or-ink-soft); font-size: 14px; line-height: 1.5; }
+.v4-import-content { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.v4-import-drop {
+  width: 100%; min-width: 0; min-height: 190px; padding: 20px 12px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  border: 1.5px dashed var(--or-violet); border-radius: var(--or-radius-md);
+  background: var(--or-violet-ghost); color: var(--or-ink); font: inherit; text-align: center; cursor: pointer;
+  transition: background .18s, border-color .18s, transform .18s;
+}
+.v4-import-drop:hover:not(:disabled), .v4-import-drop.is-dragging {
+  background: color-mix(in srgb, var(--or-violet) 22%, var(--or-surface));
+  border-color: var(--or-violet-soft);
+}
+.v4-import-drop.is-dragging { transform: scale(1.015); }
+.v4-import-drop-icon { border-radius: 50%; width: 54px; height: 54px; background: color-mix(in srgb, var(--or-violet) 22%, var(--or-surface)); }
+.v4-import-drop strong { font-size: 15px; }
+.v4-import-drop > span:not(.v4-import-drop-icon) { font-size: 13px; color: var(--or-ink-soft); }
+.v4-import-drop b { color: var(--or-violet-soft); text-decoration: underline; text-underline-offset: 3px; }
+.v4-import-drop small, .v4-import-file-info small { font-size: 12px; color: var(--or-muted); line-height: 1.5; }
+.v4-import-file {
+  display: flex; align-items: center; gap: 12px; padding: 12px; min-width: 0;
+  border: 1px solid var(--or-line-strong); border-radius: var(--or-radius-md); background: var(--or-surface-2);
+}
+.v4-import-file .v4-import-icon { width: 44px; height: 44px; }
+.v4-import-file-info { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.v4-import-file-info strong { font-size: 14px; line-height: 1.35; }
+.v4-import-check { color: var(--or-match); display: grid; place-items: center; }
+.v4-import-selection.is-dragging .v4-import-file { border-color: var(--or-violet); background: var(--or-violet-ghost); }
+.v4-import-replace {
+  align-self: flex-start; background: transparent; border: 0; min-height: 44px; padding: 0 3px;
+  color: var(--or-violet-soft); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.v4-import-replace:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+.v4-import-replace:disabled { opacity: .5; cursor: wait; }
+.v4-import-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--or-ink-soft); font-size: 12px; line-height: 1.5; }
+.v4-import-note svg { width: 16px; height: 16px; color: var(--or-violet-soft); }
+.v4-import-error { color: var(--or-ink); background: var(--or-gap-ghost); border-left: 3px solid var(--or-gap); border-radius: var(--or-radius-sm); padding: 10px 12px; font-size: 13px; line-height: 1.5; margin: 0; }
+.v4-import .v4-import-primary { min-height: 48px; font-size: 14px; width: 100%; }
+.v4-import-primary svg { width: 18px; height: 18px; }
+.v4-import button:focus-visible { outline: 2px solid var(--or-violet); outline-offset: 3px; }
+.v4-import-spinner { width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: v4-import-spin .7s linear infinite; }
+@keyframes v4-import-spin { to { transform: rotate(360deg); } }
+@media (max-width: 480px) {
+  .v4-dialog.v4-import { padding: 20px; }
+  .v4-import-title h2 { font-size: 23px; }
+  .v4-import-drop { min-height: 176px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v4-dialog.v4-import, .v4-import-drop { transition: none; transform: none; }
+  .v4-import-spinner { animation: none; }
+}

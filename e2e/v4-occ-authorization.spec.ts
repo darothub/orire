@@ -75,8 +75,8 @@ test.describe("V4 OCC authoritative entitlement", () => {
   });
 });
 
-test.describe("V4 direct CV import without OCC", () => {
-  test.skip(!publicV4 || aiOn, "Requires public V4 with the independent AI switch off");
+test.describe("V4 direct CV import independent of OCC", () => {
+  test.skip(!publicV4, "Requires isolated public V4 server");
   for (const entry of ["studio", "library"] as const) {
     test(`import a new private CV from ${entry} and preserve existing versions`, async ({ page, db, e2eUser }, testInfo) => {
       await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
@@ -93,16 +93,65 @@ test.describe("V4 direct CV import without OCC", () => {
       await upload.click();
       const dialog = page.getByRole("dialog", { name: "Upload new CV" });
       await expect(dialog).toBeVisible();
-      await testInfo.attach(`import-${entry}-dialog`, { body: await page.screenshot(), contentType: "image/png" });
+      const submit = dialog.getByRole("button", { name: "Import CV", exact: true });
+      const browse = dialog.getByRole("button", { name: "Browse files", exact: true });
+      const picker = dialog.locator('input[type="file"]');
+      await expect(submit).toBeDisabled();
+      await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
+      const contentWidth = await dialog.locator("form").evaluate((element) => element.clientWidth);
+      expect(Math.abs((await submit.boundingBox())!.width - contentWidth)).toBeLessThan(2);
+      await testInfo.attach(`import-${entry}-dialog`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      await dialog.getByRole("button", { name: "Close upload dialog" }).click();
+      await expect(dialog).toBeHidden();
+      await upload.click();
+      await expect(dialog).toBeVisible();
+      await picker.setInputFiles({ name: "invalid.png", mimeType: "image/png", buffer: Buffer.from("invalid") });
+      await expect(dialog.getByRole("alert")).toContainText("Choose a PDF, DOCX or TXT file.");
+      await expect(submit).toBeDisabled();
+      await picker.setInputFiles({ name: "oversized.txt", mimeType: "text/plain", buffer: Buffer.alloc(1024 * 1024 + 1, 65) });
+      await expect(dialog.getByRole("alert")).toContainText("up to 1 MB");
+      await expect(submit).toBeDisabled();
+      const chooserPromise = page.waitForEvent("filechooser");
+      await browse.focus();
+      await browse.press("Enter");
+      const chooser = await chooserPromise;
+      await chooser.setFiles({ name: "sample.txt", mimeType: "text/plain", buffer: Buffer.from("Sample CV") });
+      await expect(dialog.getByText("sample.txt", { exact: true })).toBeVisible();
+      await expect(submit).toBeEnabled();
+      const replacementPromise = page.waitForEvent("filechooser");
+      await dialog.getByRole("button", { name: "Choose a different file" }).click();
+      const replacement = await replacementPromise;
+      await replacement.setFiles({ name: "replacement.txt", mimeType: "text/plain", buffer: Buffer.from("Other CV") });
+      await expect(dialog.getByText("replacement.txt", { exact: true })).toBeVisible();
+      await dialog.getByRole("button", { name: "Remove selected file" }).click();
+      await expect(submit).toBeDisabled();
+      await expect(browse).toBeVisible();
       const original = await db.document.findMany({ where: { userId: e2eUser.id } });
       const file = await Packer.toBuffer(new Document({ sections: [{ children: [
         new Paragraph("Jane Example"), new Paragraph("Software Engineer"),
         new Paragraph("Professional Experience"), new Paragraph("Software Engineer at Example Ltd"),
         new Paragraph("Skills"), new Paragraph("Java, SQL"),
       ] }] }));
-      await dialog.locator('input[type="file"]').setInputFiles({ name: "new-candidate.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: file });
-      await dialog.getByRole("button", { name: "Import CV", exact: true }).click();
+      const docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+      if (entry === "library") {
+        const transfer = await page.evaluateHandle(({ bytes, mime }) => {
+          const data = new DataTransfer();
+          data.items.add(new File([new Uint8Array(bytes)], "new-candidate.docx", { type: mime }));
+          return data;
+        }, { bytes: Array.from(file), mime: docxMime });
+        await browse.dispatchEvent("dragenter", { dataTransfer: transfer });
+        await expect(browse).toContainText("Drop your CV to select it");
+        await browse.dispatchEvent("drop", { dataTransfer: transfer });
+        await transfer.dispose();
+      } else {
+        await picker.setInputFiles({ name: "new-candidate.docx", mimeType: docxMime, buffer: file });
+      }
+      await expect(dialog.getByText("new-candidate.docx", { exact: true })).toBeVisible();
+      await expect(submit).toBeEnabled();
+      await testInfo.attach(`import-${entry}-selected`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      await submit.click();
       await expect(dialog.getByRole("status")).toContainText("saved as a new private version", { timeout: 20_000 });
+      await testInfo.attach(`import-${entry}-success`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
       const imported = await db.document.findFirstOrThrow({ where: { userId: e2eUser.id, title: "new-candidate" } });
       expect(imported.shareToken).toBeNull();
       for (const previous of original) expect(await db.document.findUnique({ where: { id: previous.id } })).toEqual(previous);
