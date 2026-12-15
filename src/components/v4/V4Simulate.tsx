@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
@@ -23,6 +23,7 @@ import { Card } from "@/components/ui/Card";
 import { MatchRing } from "@/components/ui/MatchRing";
 import { V4ChangeList } from "./V4ChangeList";
 import { V4Progress } from "./V4Progress";
+import { V4CurrentCvPreview } from "./V4CurrentCvPreview";
 
 const ORIGIN = "Simulate";
 type CompareView = "side" | "gaps";
@@ -165,6 +166,13 @@ function ResultView({ onNew, usageNote }: { onNew: () => void; usageNote: string
   const retone = useRetone(ideal, jd, ORIGIN);
   const [view, setView] = useState<CompareView>("side");
   const [menu, setMenu] = useState(false);
+  const previewDialog = useRef<HTMLDialogElement>(null);
+  const [previewNotice, setPreviewNotice] = useState("");
+
+  function showUpdatedCv(notice: string) {
+    setPreviewNotice(notice);
+    previewDialog.current?.showModal();
+  }
 
   // Keep the studio's skill chips aligned with this gap, and record the live
   // score (debounced) so the history line shows progress as you edit.
@@ -196,15 +204,18 @@ function ResultView({ onNew, usageNote }: { onNew: () => void; usageNote: string
         title="Simulate the gap"
         sub={`Your latest CV against an example ideal candidate for ${label || "this role"}.`}
         menu={
-          <div className="v4-menu">
-            <button type="button" className="or-btn" aria-label="More actions" aria-expanded={menu} onClick={() => setMenu((o) => !o)}>⋯</button>
-            {menu && (
-              <div className="v4-menu-list" role="menu">
-                <button type="button" role="menuitem" onClick={() => { setMenu(false); onNew(); }}>New simulation</button>
-                <button type="button" role="menuitem" onClick={() => { setMenu(false); printGapReport({ label: label || "Target role", match, baseScore, rankedSkills, rankedSections }); }}>Gap report (PDF)</button>
-                <button type="button" role="menuitem" className="danger" onClick={() => { setMenu(false); discardTarget(); }}>Clear target</button>
-              </div>
-            )}
+          <div className="v4-sim-head-actions">
+            <V4CurrentCvPreview dialogRef={previewDialog} notice={previewNotice} onClose={() => setPreviewNotice("")} />
+            <div className="v4-menu">
+              <button type="button" className="or-btn" aria-label="More actions" aria-expanded={menu} onClick={() => setMenu((o) => !o)}>⋯</button>
+              {menu && (
+                <div className="v4-menu-list" role="menu">
+                  <button type="button" role="menuitem" onClick={() => { setMenu(false); onNew(); }}>New simulation</button>
+                  <button type="button" role="menuitem" onClick={() => { setMenu(false); printGapReport({ label: label || "Target role", match, baseScore, rankedSkills, rankedSections }); }}>Gap report (PDF)</button>
+                  <button type="button" role="menuitem" className="danger" onClick={() => { setMenu(false); discardTarget(); }}>Clear target</button>
+                </div>
+              )}
+            </div>
           </div>
         }
       />
@@ -271,14 +282,14 @@ function ResultView({ onNew, usageNote }: { onNew: () => void; usageNote: string
                 <li key={s.skill}>
                   <span><b>{s.skill}</b></span>
                   {s.impact > 0 && <em className="v4-pts">+{s.impact} pts</em>}
-                  <button type="button" className="or-btn" onClick={() => acceptSkill(s.skill)}>Add skill</button>
+                  <button type="button" className="or-btn" onClick={() => { acceptSkill(s.skill); showUpdatedCv(`Added ${s.skill} to your CV.`); }}>Add skill</button>
                 </li>
               ))}
               {rankedSections.map((s) => (
                 <li key={s.key}>
                   <span><b>Missing section: {SECTION_LABELS[s.key as SectionKey]}</b><small>The reference CV has one.</small></span>
                   {s.impact > 0 && <em className="v4-pts">+{s.impact} pts</em>}
-                  <button type="button" className="or-btn" onClick={() => addSection(s.key as SectionKey)}>Add section</button>
+                  <button type="button" className="or-btn" onClick={() => { addSection(s.key as SectionKey); showUpdatedCv(`${SECTION_LABELS[s.key as SectionKey]} section added. Add your own details in Edit.`); }}>Add section</button>
                 </li>
               ))}
             </ul>
@@ -323,7 +334,7 @@ function ResultView({ onNew, usageNote }: { onNew: () => void; usageNote: string
             {changes.length === 0 && <p className="v4-muted">The rewrite didn’t change anything.</p>}
           </div>
           <div className="v4-sim-actions">
-            <button type="button" className="or-btn gold" disabled={changes.length === 0} onClick={retone.apply}>Apply to my CV</button>
+            <button type="button" className="or-btn gold" disabled={changes.length === 0} onClick={() => { retone.apply(); showUpdatedCv("Rewrite applied to your CV."); }}>Apply to my CV</button>
             <button type="button" className="or-btn" onClick={retone.discard}>Discard</button>
           </div>
         </Card>

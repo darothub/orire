@@ -75,6 +75,88 @@ test.describe("V4 OCC authoritative entitlement", () => {
   });
 });
 
+
+test.describe("V4 applied CV previews", () => {
+  test.skip(!publicV4 || !aiOn, "Requires public V4 with AI enabled");
+  for (const viewport of ["desktop", "mobile"] as const) {
+    for (const tool of ["simulate", "refine"] as const) {
+      test(`${tool} shows the real updated CV after applying changes (${viewport})`, async ({ page, db, e2eUser }, testInfo) => {
+        await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
+        const source = { ...sampleCV, certifications: [], order: sampleCV.order.filter((key) => key !== "certifications") };
+        const document = await db.document.create({ data: { userId: e2eUser.id, title: "Test preview CV", data: JSON.parse(JSON.stringify(source)) } });
+        await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: document.id } });
+        await signIn(page);
+        await page.setViewportSize(viewport === "desktop" ? { width: 1440, height: 900 } : { width: 390, height: 844 });
+        const ideal = { ...sampleCV, basics: { ...sampleCV.basics, fullName: "Ideal Candidate" }, skills: [...sampleCV.skills, { id: "additional-skill", category: "Tools", items: ["Kubernetes"] }] };
+        const rewrittenSummary = "Product designer with 8+ years shaping fintech and healthcare products.";
+        const proposedSummary = "Product designer pairing rigorous research with a strong craft bar.";
+        const proposedBullet = "Built accessibility patterns used across three squads.";
+        await page.route("**/api/ai/simulate", (route) => route.fulfill({ json: { ok: true, raw: JSON.stringify(ideal) } }));
+        await page.route("**/api/ai/retone", (route) => route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: rewrittenSummary }) } }));
+        await page.route("**/api/ai/refine", (route) => route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: proposedSummary, experience: [{ ref: 0, highlights: [source.experience[0].highlights[0], proposedBullet, source.experience[0].highlights[2]] }] }) } }));
+        await page.goto("/app/studio/simulate");
+        const consent = page.getByRole("dialog", { name: "Cookie consent" });
+        if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+        await page.getByPlaceholder("Paste the full job posting here.").fill("Senior product designer with research, accessibility and Kubernetes experience.");
+        await page.getByRole("button", { name: "Run simulation", exact: true }).click();
+        await expect(page.getByRole("heading", { name: "Biggest wins" })).toBeVisible();
+        const dialog = page.getByRole("dialog", { name: "Current CV preview" });
+        const paper = dialog.locator(".paper");
+        const close = dialog.getByRole("button", { name: "Close CV preview" });
+        if (tool === "simulate") {
+          await page.getByRole("button", { name: "Add skill", exact: true }).click();
+          await expect(dialog).toBeVisible();
+          await expect(paper).toBeVisible();
+          await expect(paper).toContainText("Kubernetes");
+          await expect(paper).toContainText(source.basics.fullName);
+          await expect(paper).not.toContainText("Ideal Candidate");
+          await testInfo.attach(`simulate-applied-skill-${viewport}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+          await close.click();
+          await expect(dialog).toBeHidden();
+          await page.getByRole("button", { name: "Add section", exact: true }).click();
+          await expect(dialog).toBeVisible();
+          await expect(dialog.getByRole("status")).toContainText("section added");
+          await expect(paper).toContainText("Kubernetes");
+          await close.click();
+          await page.getByRole("button", { name: "Preview rewrite", exact: true }).click();
+          await page.getByRole("button", { name: "Apply to my CV", exact: true }).click();
+          await expect(dialog).toBeVisible();
+          await expect(paper).toBeVisible();
+          await expect(paper).toContainText(rewrittenSummary);
+          await testInfo.attach(`simulate-applied-rewrite-${viewport}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+        } else {
+          await page.getByRole("link", { name: "Refine", exact: true }).click();
+          await page.getByRole("button", { name: "Run Refine", exact: true }).click();
+          const proposed = page.getByRole("region", { name: "CV after the changes" });
+          await expect(proposed).toContainText(proposedSummary);
+          await expect(proposed).toContainText(proposedBullet);
+          await page.locator(".v4-change").filter({ has: page.getByText("Summary", { exact: true }) }).getByRole("button", { name: "Skip", exact: true }).click();
+          await expect(proposed).toContainText(source.basics.summary);
+          await expect(proposed).not.toContainText(proposedSummary);
+          await expect(proposed).toContainText(proposedBullet);
+          await proposed.getByText("Preview of selected changes").scrollIntoViewIfNeeded();
+          await testInfo.attach(`refine-selected-preview-${viewport}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+          await page.getByRole("button", { name: "Apply 1 change", exact: true }).click();
+          await expect(dialog).toBeVisible();
+          await expect(paper).toBeVisible();
+          await expect(paper).toContainText(source.basics.summary);
+          await expect(paper).toContainText(proposedBullet);
+          await expect(paper).not.toContainText(proposedSummary);
+          await testInfo.attach(`refine-applied-preview-${viewport}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+        }
+        await close.click();
+        await expect(dialog).toBeHidden();
+        await page.getByRole("button", { name: "Preview CV", exact: true }).click();
+        await expect(dialog).toBeVisible();
+        await expect(paper).toContainText(tool === "simulate" ? rewrittenSummary : proposedBullet);
+        await close.click();
+        await page.getByRole("link", { name: "Edit", exact: true }).click();
+        await expect(page.getByRole("region", { name: "CV preview" })).toContainText(tool === "simulate" ? rewrittenSummary : proposedBullet);
+      });
+    }
+  }
+});
+
 test.describe("V4 direct CV import independent of OCC", () => {
   test.skip(!publicV4, "Requires isolated public V4 server");
   for (const entry of ["studio", "library"] as const) {

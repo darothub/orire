@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRef, useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { Pill } from "@/components/ui/Pill";
 import { useCVStore } from "@/lib/store/cvStore";
@@ -13,6 +14,7 @@ import { V4_COPILOT_HREF, V4_SIMULATE_HREF } from "@/lib/v4/nav";
 import { V4ChangeList } from "./V4ChangeList";
 import { V4Paper } from "./V4Paper";
 import { V4Progress } from "./V4Progress";
+import { V4CurrentCvPreview } from "./V4CurrentCvPreview";
 
 /** Refine: rewrite the whole CV for one job description, then accept or skip each change. */
 export function V4Refine() {
@@ -22,7 +24,9 @@ export function V4Refine() {
   const label = useTargetStore((s) => s.label);
   const usage = useUsageStore((s) => s.summary?.metrics.refine);
   const refine = useStudioRefine();
-  const { hasJob, running, review, skipped, message } = refine;
+  const { hasJob, running, review, selectedCv, skipped, message } = refine;
+  const previewDialog = useRef<HTMLDialogElement>(null);
+  const [previewNotice, setPreviewNotice] = useState("");
 
   if (hydrated && !started) {
     return (
@@ -47,6 +51,7 @@ export function V4Refine() {
           </div>
         </div>
         <div className="v4-refine-actions">
+          <V4CurrentCvPreview dialogRef={previewDialog} notice={previewNotice} onClose={() => setPreviewNotice("")} />
           <Link href={V4_SIMULATE_HREF} className="or-btn">{hasJob ? "Change job description" : "Add a job description"}</Link>
           <button type="button" className="or-btn gold" disabled={!hasJob || running} onClick={() => void refine.run()}>
             {running ? "Refining…" : "Run Refine"}
@@ -72,13 +77,17 @@ export function V4Refine() {
               </div>
             </div>
             <V4ChangeList changes={review.changes} skipped={skipped} onToggle={refine.toggle} />
-            <button type="button" className="or-btn gold v4-refine-apply" onClick={refine.apply} disabled={left === 0}>
+            <button type="button" className="or-btn gold v4-refine-apply" onClick={() => {
+              refine.apply();
+              setPreviewNotice(`Applied ${left} ${left === 1 ? "change" : "changes"} to your CV.`);
+              previewDialog.current?.showModal();
+            }} disabled={left === 0}>
               Apply {left} {left === 1 ? "change" : "changes"}
             </button>
           </div>
           <section className="v4-refine-after" aria-label="CV after the changes">
-            <Pill tone="offer">After</Pill>
-            <V4Paper cv={review.after} templateId={templateId} styled />
+            <Pill tone="offer">Preview of selected changes</Pill>
+            {selectedCv && <V4Paper cv={selectedCv} templateId={templateId} styled inert />}
           </section>
         </div>
       )}
