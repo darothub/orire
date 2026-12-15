@@ -68,3 +68,14 @@ describe("rebaseProposal", () => {
     expect(out.experience[0].highlights[0]).toContain("Cut deploy time");
   });
 });
+
+it("does not rebase a rewrite onto a different entry with identical text", () => {
+  const base = clone(sampleCV);
+  const after = rewritten(base);
+  const live = clone(base);
+  live.experience[0].id = "replacement-entry";
+  const result = rebaseProposal(base, after, live);
+  expect(result.changes.map(c => c.id)).not.toContain("exp:0");
+  expect(result.skipped.map(c => c.id)).toContain("exp:0");
+  expect(applyOffered(live, after, result.changes, []).experience[0]).toEqual(live.experience[0]);
+});

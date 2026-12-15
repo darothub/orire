@@ -48,6 +48,24 @@ function sectionLines(cv: CVData, id: string): string[] | null {
   return null;
 }
 
+// A positional rewrite is valid only for the same stable source entry.
+function sameEntry(base: CVData, live: CVData, id: string): boolean {
+  const [kind, raw] = id.split(":");
+  const index = Number(raw);
+  if (kind === "exp") {
+    const a = base.experience[index], b = live.experience[index];
+    return !!a && !!b && a.id === b.id && a.company === b.company && a.role === b.role &&
+      (a.startDate ?? "") === (b.startDate ?? "") && (a.endDate ?? "") === (b.endDate ?? "") &&
+      Boolean(a.current) === Boolean(b.current);
+  }
+  if (kind === "prj") {
+    const a = base.projects[index], b = live.projects[index];
+    return !!a && !!b && a.id === b.id && a.name === b.name && (a.role ?? "") === (b.role ?? "") &&
+      (a.startDate ?? "") === (b.startDate ?? "") && (a.endDate ?? "") === (b.endDate ?? "");
+  }
+  return true;
+}
+
 const same = (a: string[] | null, b: string[] | null) =>
   a !== null && b !== null && a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -76,7 +94,7 @@ export function rebaseProposal(base: CVData, after: CVData, live: CVData): Rebas
   const changes: CvChange[] = [];
   const skipped: CvChange[] = [];
   for (const change of proposed) {
-    const untouched = same(sectionLines(base, change.id), sectionLines(live, change.id));
+    const untouched = sameEntry(base, live, change.id) && same(sectionLines(base, change.id), sectionLines(live, change.id));
     const offered = liveDiff.get(change.id);
     if (untouched && offered) changes.push(offered);
     else if (!untouched) skipped.push(change);

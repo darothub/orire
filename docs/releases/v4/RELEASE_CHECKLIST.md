@@ -118,7 +118,8 @@ These are deferred to named phases, not waived. Production configuration snapsho
 - [ ] R2.8 CV document management.
   - [x] R2.8.1 Document facade, transactional library and fact updates, and V4 revision/undo safeguards. See [owned CV persistence](DOCUMENT_OWNERSHIP.md).
   - [ ] R2.8.2 Version-bound autosave: implementation and database regression pending final CI and merge.
-  - [ ] R2.8.3 Proposal provenance and import acceptance.
+  - [ ] R2.8.3 Stale proposal entry identity and import employment-period integrity: implemented, final hosted CI pending. Signed proposal provenance and full import/browser acceptance remain R2.9/R2.13 and R5.
+  - [ ] R5 document conflict recovery and import-format journeys; validate local draft recovery and visual evidence.
 - [ ] R2.9 OCC engine and versioned contracts.
 - [ ] R2.10 Application tracking.
 - [ ] R2.11 Templates and publishing.

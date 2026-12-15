@@ -109,9 +109,17 @@ export function mergeParsedCVs(sources: ParsedCV[]): MergeResult {
 
   // ── Lists: concatenate, then collapse duplicates by a stable key. ─────────
   const expMap = new Map<string, ParsedCV["experience"][number]>();
+  // Missing dates can enrich one unambiguous entry, but conflicting known
+  // dates must not collapse distinct periods of employment.
+  const compatible = (a?: string, b?: string) => !norm(a) || !norm(b) || norm(a) === norm(b);
+  let distinctExperience = 0;
   for (const s of sources) {
     for (const e of s.experience) {
-      const key = `${norm(e.company)}|${norm(e.role)}`;
+      const candidates = [...expMap.entries()].filter(([, p]) =>
+        norm(p.company) === norm(e.company) && norm(p.role) === norm(e.role) &&
+        compatible(p.startDate, e.startDate) && compatible(p.endDate, e.endDate) &&
+        !(p.current === true && norm(e.endDate)) && !(e.current === true && norm(p.endDate)));
+      const key = candidates.length === 1 ? candidates[0][0] : String(distinctExperience++);
       const prev = expMap.get(key);
       if (prev) {
         duplicatesRemoved++;
