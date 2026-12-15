@@ -1,7 +1,7 @@
 "use server";
 
 import { documents } from "@/composition/documents";
-import { auth } from "@/lib/auth/auth";
+import { identity } from "@/composition/identity";
 import { requireVerifiedAction } from "@/lib/auth/guard";
 import { prisma } from "@/lib/db/prisma";
 import type { CVData } from "@/lib/cv/schema";
@@ -17,8 +17,8 @@ export interface WorkingCV {
 }
 
 async function requireUserId(): Promise<string | null> {
-  const session = await auth();
-  return session?.user?.id ?? null;
+  const actor = await identity.sessionIdentity();
+  return actor.status === "unauthenticated" ? null : actor.userId;
 }
 
 /** Save the signed-in user's working CV. */
@@ -26,11 +26,12 @@ export async function saveWorkingCV(input: {
   data: CVData;
   template: string;
   baseline: CVData | null;
-  title?: string;
-}): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
+  expected: { id: string; updatedAt: string } | null;
+}): Promise<{ ok: true; id: string; updatedAt: string } | { ok: false; reason: string }> {
   const gate = await requireVerifiedAction("save your CV to the cloud");
   if (!gate.ok) return { ok: false, reason: gate.reason };
-  return { ok: true, id: await documents.saveWorking(gate.userId, input) };
+  if (input.expected !== null && (!input.expected || typeof input.expected.id !== "string" || typeof input.expected.updatedAt !== "string" || !Number.isFinite(Date.parse(input.expected.updatedAt)))) return { ok: false, reason: "conflict" };
+  return documents.saveBoundWorking(gate.userId, input);
 }
 
 /** Load the signed-in user's active working CV. */

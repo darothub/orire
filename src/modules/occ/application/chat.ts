@@ -1,4 +1,4 @@
-import { chatUserPrompt, parseChatReply, CHAT_SYSTEM, type ChatInput, type ChatReply } from "@/lib/occ/chat";
+import { chatUserPrompt, parseChatReply, CHAT_SYSTEM, type ChatInput, type ChatReply } from "../contracts";
 
 export interface ChatProvider {
   generate(system: string, user: string, input: ChatInput): Promise<string | null>;

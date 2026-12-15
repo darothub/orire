@@ -57,6 +57,7 @@ export function CloudSync() {
     savesReady.current = false;
     let cancelled = false;
     (async () => {
+      useCVStore.setState({ cloudBinding: undefined });
       try {
         const remote = await loadWorkingCV();
         if (cancelled) return;
@@ -65,13 +66,17 @@ export function CloudSync() {
             cv: remote.data,
             template: remote.template,
             baseline: remote.baseline,
+            binding: { id: remote.id, updatedAt: remote.updatedAt },
           });
+        } else {
+          useCVStore.setState({ cloudBinding: null });
         }
         // Empty cloud: leave whatever StorageScope put in the bucket (sample
         // after account switch, or a true first-time guest draft). Autosave
         // creates the first Document on the next real edit.
       } catch {
-        // Adopt hiccup must not wedge the session — autosave still arms.
+        // Fail closed on an unknown server version; never infer an empty cloud.
+        useSyncStore.getState().setStatus("error");
       } finally {
         if (!cancelled) {
           savesReady.current = true;
@@ -147,26 +152,48 @@ export function CloudSync() {
   useEffect(() => {
     if (status !== "authenticated" || !scopeReady || !sessionUserId) return;
 
+    let cancelled = false;
+    let inFlight = false;
+    let queued = false;
     const runSave = async () => {
+      if (cancelled) return;
+      if (inFlight) { queued = true; return; }
+      const st = useCVStore.getState();
+      if (st.cloudBinding === undefined) { useSyncStore.getState().setStatus("error"); return; }
+      const expected = st.cloudBinding;
+      const snapshot = { data: st.cv, template: st.activeTemplate, baseline: st.baseline, expected };
+      inFlight = true;
       useSyncStore.getState().setStatus("saving");
-      const snapshot = () => {
-        const st = useCVStore.getState();
-        return { data: st.cv, template: st.activeTemplate, baseline: st.baseline };
-      };
-      let res = await saveWorkingCV(snapshot());
-      if (!res.ok) {
-        await new Promise((r) => setTimeout(r, 1200));
-        res = await saveWorkingCV(snapshot());
+      try {
+        const res = await saveWorkingCV(snapshot);
+        if (cancelled || useCVStore.getState().cloudBinding !== expected) return;
+        if (res.ok) {
+          useCVStore.setState({ cloudBinding: { id: res.id, updatedAt: res.updatedAt } });
+          useSyncStore.getState().setStatus("saved");
+        } else {
+          // A conflict must never be retried against a freshly loaded target.
+          useSyncStore.getState().setStatus("error");
+          queued = false;
+        }
+      } catch {
+        if (!cancelled) useSyncStore.getState().setStatus("error");
+        queued = false;
+      } finally {
+        inFlight = false;
+        if (queued && !cancelled) { queued = false; scheduleSave(); }
       }
-      useSyncStore.getState().setStatus(res.ok ? "saved" : "error");
     };
-
     const scheduleSave = () => {
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => void runSave(), 1500);
     };
     schedulePendingSave.current = scheduleSave;
     const unsub = useCVStore.subscribe((s, prev) => {
+      if (s.cloudBinding !== prev.cloudBinding && (s.cv !== prev.cv || s.activeTemplate !== prev.activeTemplate || s.baseline !== prev.baseline)) {
+        if (timer.current) clearTimeout(timer.current);
+        queued = false;
+        return;
+      }
       if (s.cv === prev.cv && s.activeTemplate === prev.activeTemplate && s.baseline === prev.baseline) {
         return;
       }
@@ -179,6 +206,7 @@ export function CloudSync() {
       scheduleSave();
     });
     return () => {
+      cancelled = true;
       unsub();
       schedulePendingSave.current = null;
       pendingEdit.current = false;

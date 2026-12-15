@@ -6,4 +6,4 @@ export const OCC_ENGINE_MANIFEST = Object.freeze({
   chatPolicyRevision: "chat-grounding-1",
   evaluationRevision: "baseline-pending",
 });
-export type { ChatInput, ChatReply } from "@/lib/occ/chat";
+export * from "./chat";

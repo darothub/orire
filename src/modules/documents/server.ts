@@ -1,5 +1,5 @@
 import "server-only";
-import { loadWorking, saveWorking } from "./infrastructure/working";
+import { loadWorking, saveWorking, saveBoundWorking } from "./infrastructure/working";
 import {
   activateLibraryVersion,
   createLibraryVersion,
@@ -13,7 +13,7 @@ import { approveRevision, listRevisionSources, undoRevision } from "./infrastruc
 
 /** Authenticated host entry points supply the actor to these operations. */
 export const documentService = Object.freeze({
-  loadWorking, saveWorking,
+  loadWorking, saveWorking, saveBoundWorking,
   activateLibraryVersion, createLibraryVersion, deleteLibraryVersion,
   duplicateLibraryVersion, listLibrary, updateLibraryMetadata,
   loadFacts, mergeFactLedger,
