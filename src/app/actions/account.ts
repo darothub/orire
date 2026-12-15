@@ -11,7 +11,6 @@
 
 "use server";
 
-import { auth } from "@/lib/auth/auth";
 import { identity } from "@/composition/identity";
 import { prisma } from "@/lib/db/prisma";
 import { cancelSubscriptionWithRetry, isStripeConfigured } from "@/lib/billing/stripe";
@@ -85,9 +84,10 @@ export async function exportAccountData(): Promise<ExportAccountResult> {
  * (now orphaned) session out afterwards.
  */
 export async function deleteAccount(): Promise<DeleteAccountResult> {
-  const session = await auth();
-  const userId = session?.user?.id ?? null;
-  if (!userId) return { error: "You’re not signed in." };
+  const actor = await identity.sessionIdentity();
+  if (actor.status === "unauthenticated") return { error: "You’re not signed in." };
+  // Current unverified accounts retain the right to delete their data.
+  const userId = actor.userId;
 
   // Cancel any active Stripe subscription so billing stops for a leaving
   // customer. We retry transient failures, but never block deletion — the

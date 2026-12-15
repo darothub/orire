@@ -20,6 +20,7 @@ model User {
   emailVerified DateTime?
   image         String?
   passwordHash  String?
+  sessionVersion Int      @default(0)
   createdAt     DateTime  @default(now())
   /// The library version currently open in the editor (autosave target).
   activeDocumentId String?

@@ -24,6 +24,7 @@ export interface E2EUser {
   id: string;
   name: string;
   email: string;
+  sessionVersion?: number;
 }
 
 /** Add a valid Auth.js cookie for this test's database identity. */
@@ -34,6 +35,7 @@ export async function addSessionCookie(context: BrowserContext, user: E2EUser) {
       sub: user.id,
       name: user.name,
       email: user.email,
+      sessionVersion: user.sessionVersion ?? 0,
     },
     secret: E2E_AUTH_SECRET,
     salt: SESSION_COOKIE,
