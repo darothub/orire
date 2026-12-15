@@ -19,14 +19,11 @@ export interface ProviderMeta {
 export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   openai: {
     id: "openai",
-    // Default to the cheap, JSON-reliable budget tier (GPT-5 Mini). Nano is the
-    // rock-bottom option; gpt-5 is the mid upgrade; o3 is the premium reasoner.
+    // Default to the JSON-capable managed budget model verified on production.
     label: "OpenAI (ChatGPT)",
-    defaultModel: "gpt-5-mini",
+    defaultModel: "gpt-5.4-mini",
     models: [
-      "gpt-5-nano",
-      "gpt-5-mini",
-      "gpt-5",
+      "gpt-5.4-mini",
       "gpt-4o-mini",
       "o4-mini",
       "o3",

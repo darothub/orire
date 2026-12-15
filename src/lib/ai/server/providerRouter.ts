@@ -3,18 +3,18 @@
  *
  * Routes tasks to optimal providers:
  * - CV refinement → Claude Haiku 4.5 (superior instruction-following, strict fact-grounding)
- * - Cover letter → GPT-5-Mini (creative writing)
- * - Interview simulate → GPT-5-Mini (ideal candidate profile generation)
- * - Judge ("Help me pick the best") → GPT-5-Mini (ChatGPT, provider hidden in UI)
- * - Retone/restructure → GPT-5-Mini (tone adjustment)
- * - Copilot chat replies → GPT-5-Mini (the cheap model; short answers)
+ * - Cover letter → GPT-5.4 Mini (creative writing)
+ * - Interview simulate → GPT-5.4 Mini (ideal candidate profile generation)
+ * - Judge ("Help me pick the best") → GPT-5.4 Mini (ChatGPT, provider hidden in UI)
+ * - Retone/restructure → GPT-5.4 Mini (tone adjustment)
+ * - Copilot chat replies → GPT-5.4 Mini (the cheap model; short answers)
  *
  * This dual-provider approach optimizes for both cost and quality:
  * - Haiku: refinement
- * - GPT-5-Mini: cover letter + simulate + retone + judge
+ * - GPT-5.4 Mini: cover letter + simulate + retone + judge
  */
 
-import type { ProviderId } from "@/lib/ai/types";
+import { PROVIDERS, type ProviderId } from "@/lib/ai/types";
 
 export type AiTaskType = "refine" | "cover-letter" | "simulate" | "judge" | "retone" | "evidence" | "bullet-review" | "agent-analyze" | "agent-rewrite" | "chat";
 
@@ -26,8 +26,8 @@ export interface RouteDecision {
 /** Orire's managed default model per provider — the model used when a task is
  *  routed (or failed over) to that provider on orire's keys. */
 export const MANAGED_MODEL: Record<ProviderId, string> = {
-  openai: "gpt-5-mini",
-  anthropic: "claude-haiku-4-5",
+  openai: PROVIDERS.openai.defaultModel,
+  anthropic: PROVIDERS.anthropic.defaultModel,
 };
 
 /** The other managed provider — the failover target. */
@@ -55,29 +55,29 @@ export function routeFallback(taskType: AiTaskType): RouteDecision {
 export function routeTask(taskType: AiTaskType): RouteDecision {
   switch (taskType) {
     case "refine":
-      return { provider: "anthropic", model: "claude-haiku-4-5" };
+      return { provider: "anthropic", model: MANAGED_MODEL.anthropic };
 
     case "cover-letter":
-      return { provider: "openai", model: "gpt-5-mini" };
+      return { provider: "openai", model: MANAGED_MODEL.openai };
 
     case "simulate":
-      return { provider: "openai", model: "gpt-5-mini" };
+      return { provider: "openai", model: MANAGED_MODEL.openai };
 
     case "judge":
       // "Help me pick the best" runs on Orire's managed ChatGPT key by default
       // (deterministic settings applied in the route), with the judge identity
       // hidden from the UI.
-      return { provider: "openai", model: "gpt-5-mini" };
+      return { provider: "openai", model: MANAGED_MODEL.openai };
 
     case "agent-rewrite":
-      return { provider: "anthropic", model: "claude-haiku-4-5" };
+      return { provider: "anthropic", model: MANAGED_MODEL.anthropic };
 
     case "agent-analyze":
     case "chat":
     case "retone":
     case "evidence":
     case "bullet-review":
-      return { provider: "openai", model: "gpt-5-mini" };
+      return { provider: "openai", model: MANAGED_MODEL.openai };
 
     default:
       // Fallback (unreachable in practice, but TS needs exhaustive check)

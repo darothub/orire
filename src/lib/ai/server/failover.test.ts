@@ -15,7 +15,7 @@ vi.mock("@/lib/ai/server/serverKey", () => ({
 
 import { isAvailabilityFailure, runRoutedWithFailover } from "./failover";
 
-// simulate routes to openai (gpt-5-mini); fallback is anthropic (claude-haiku-4-5).
+// simulate routes to openai (gpt-5.4-mini); fallback is anthropic (claude-haiku-4-5).
 const okCall = (content: string): ProviderCall => ({ ok: true, content });
 const failCall = (status?: number): ProviderCall => ({ ok: false, status, body: "boom" });
 
@@ -72,7 +72,7 @@ describe("runRoutedWithFailover", () => {
     expect(res.call).toEqual(okCall("backup"));
     expect(res.provider).toBe("anthropic");
     expect(res.fellBack).toBe(true);
-    expect(runProvider).toHaveBeenNthCalledWith(1, expect.objectContaining({ provider: "openai", model: "gpt-5-mini" }));
+    expect(runProvider).toHaveBeenNthCalledWith(1, expect.objectContaining({ provider: "openai", model: "gpt-5.4-mini" }));
     expect(runProvider).toHaveBeenNthCalledWith(2, expect.objectContaining({ provider: "anthropic", model: "claude-haiku-4-5" }));
     expect(runProvider).toHaveBeenCalledTimes(2);
   });

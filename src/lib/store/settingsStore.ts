@@ -28,7 +28,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: "orire-settings-v1",
-      version: 5,
+      version: 6,
       // v1 → v2: orire moved from BYO keys to managed server keys. Any
       // persisted per-provider `keys` are dropped — they are no longer read.
       // v2 → v3: the model catalog was refreshed (GPT-5 / Claude 4.5 lineup).
@@ -37,6 +37,7 @@ export const useSettingsStore = create<SettingsState>()(
       // v3 → v4: deepSpellcheck toggle (later removed).
       // v4 → v5: drop non-contextual dictionary spellcheck setting; AI review
       // on Pro/Career handles sentence-context spelling instead.
+      // v5 → v6: drop retired GPT-5 model selections and backfill the new default.
       migrate: (persisted) => {
         const p = (persisted ?? {}) as Record<string, unknown>;
         delete p.keys;
