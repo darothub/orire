@@ -15,7 +15,7 @@ vi.mock("@/lib/ai/server/serverKey", () => ({
 
 import { isAvailabilityFailure, runRoutedWithFailover } from "./failover";
 
-// simulate routes to openai (gpt-5-mini); fallback is anthropic (claude-haiku-4-5).
+// simulate routes to openai (gpt-5.4-mini); fallback is anthropic (claude-haiku-4-5).
 const okCall = (content: string): ProviderCall => ({ ok: true, content });
 const failCall = (status?: number): ProviderCall => ({ ok: false, status, body: "boom" });
 
@@ -32,6 +32,7 @@ describe("isAvailabilityFailure", () => {
     expect(isAvailabilityFailure(failCall(429))).toBe(true);
     expect(isAvailabilityFailure(failCall(401))).toBe(true);
     expect(isAvailabilityFailure(failCall(403))).toBe(true);
+    expect(isAvailabilityFailure(failCall(404))).toBe(true);
   });
   it("treats deterministic 4xx and success as non-failover", () => {
     expect(isAvailabilityFailure(failCall(400))).toBe(false);
@@ -62,6 +63,24 @@ describe("runRoutedWithFailover", () => {
     const res=await runRoutedWithFailover("simulate",{system:"s",user:"u"});
     expect(res.call).toEqual(okCall("backup"));
     expect(res.provider).toBe("anthropic");
+    expect(runProvider).toHaveBeenCalledTimes(2);
+  });
+
+  it("serves Copilot chat via Anthropic when OpenAI rejects its managed model", async () => {
+    runProvider.mockResolvedValueOnce(failCall(404)).mockResolvedValueOnce(okCall("backup"));
+    const res = await runRoutedWithFailover("chat", { system: "s", user: "u" });
+    expect(res.call).toEqual(okCall("backup"));
+    expect(res.provider).toBe("anthropic");
+    expect(res.fellBack).toBe(true);
+    expect(runProvider).toHaveBeenNthCalledWith(1, expect.objectContaining({ provider: "openai", model: "gpt-5.4-mini" }));
+    expect(runProvider).toHaveBeenNthCalledWith(2, expect.objectContaining({ provider: "anthropic", model: "claude-haiku-4-5" }));
+    expect(runProvider).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops after the fallback also rejects its model", async () => {
+    runProvider.mockResolvedValueOnce(failCall(404)).mockResolvedValueOnce(failCall(404));
+    const res = await runRoutedWithFailover("chat", { system: "s", user: "u" });
+    expect(res.call.ok).toBe(false);
     expect(runProvider).toHaveBeenCalledTimes(2);
   });
 

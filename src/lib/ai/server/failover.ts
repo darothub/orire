@@ -9,7 +9,8 @@
  * instead of surfacing "assistant is down" to the user.
  *
  * We fail over on availability failures, including provider credential
- * failures (401/403) that may be isolated to one provider. Bad requests (400)
+ * failures (401/403) or an unavailable managed model (404) that may be
+ * isolated to one provider. Bad requests (400)
  * remain non-retryable. These are upstream statuses, not user auth errors.
  *
  * Refine is intentionally NOT routed through here: it is gated by a signed run
@@ -34,11 +35,12 @@ export interface ServedCall {
   noKey?: boolean;
 }
 
-const AVAILABILITY_STATUS = new Set([401, 403, 408, 409, 425, 429, 500, 502, 503, 504, 529]);
+const AVAILABILITY_STATUS = new Set([401, 403, 404, 408, 409, 425, 429, 500, 502, 503, 504, 529]);
 
 /**
  * Whether a failed call is worth retrying on the other provider: transport
- * errors/timeouts (no status), provider auth errors (401/403) and transient
+ * errors/timeouts (no status), provider auth errors (401/403), unavailable
+ * managed models (404) and transient
  * 5xx statuses. Invalid input (400) is not.
  */
 export function isAvailabilityFailure(call: ProviderCall): boolean {

@@ -209,11 +209,11 @@ describe("runProvider", () => {
     await runProvider({
       provider: "openai",
       ...base,
-      model: "gpt-5-mini",
+      model: "gpt-5.4-mini",
       opts: { temperature: 0, seed: 1217 },
       deps,
     });
-    expect(body.model).toBe("gpt-5-mini");
+    expect(body.model).toBe("gpt-5.4-mini");
     expect("temperature" in body).toBe(false);
     expect("seed" in body).toBe(false);
   });

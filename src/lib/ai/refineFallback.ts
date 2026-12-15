@@ -13,7 +13,7 @@
  *   - the target is the OTHER managed provider on its managed budget model;
  *   - allowed only when the plan may use that provider AND that model tier.
  *
- * The managed defaults (gpt-5-mini / claude-haiku-4-5) are both budget-tier, so
+ * The managed defaults (gpt-5.4-mini / claude-haiku-4-5) are both budget-tier, so
  * the model gate passes on every plan — the real gate is provider-permission,
  * which correctly excludes Free (OpenAI-only) from failing over to Claude.
  */

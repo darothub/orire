@@ -499,3 +499,9 @@
 .v4-switch.on { border-color: var(--or-violet); }
 .v4-switch.on .v4-switch-track { background: var(--or-violet); }
 .v4-switch.on .v4-switch-track i { left: 18px; }
+
+/* Direct CV import: reuse the shared dialog and button tokens. */
+.v4-import form, .v4-import label { display: flex; flex-direction: column; gap: 12px; }
+.v4-import input { max-width: 100%; color: inherit; }
+.v4-import p { line-height: 1.5; }
+.v4-import [role="alert"] { color: var(--or-ink); font-weight: 600; }

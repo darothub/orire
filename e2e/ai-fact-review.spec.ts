@@ -29,7 +29,7 @@ for (const viewport of [
         body: JSON.stringify({
           ok: true,
           provider: "openai",
-          model: "gpt-5-mini",
+          model: "gpt-5.4-mini",
           raw: JSON.stringify({
             summary: "Experienced product designer improving accessible interfaces.",
             experience: [
