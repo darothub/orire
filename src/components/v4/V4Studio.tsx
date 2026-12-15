@@ -14,6 +14,7 @@ import { V4_COPILOT_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
 import { Toggle } from "@/components/ui/Toggle";
 import { AutoTextarea } from "@/components/editor/AutoTextarea";
 import { V4Paper } from "./V4Paper";
+import { V4CvImport } from "./V4CvImport";
 
 type MobileTab = "preview" | "blocks" | "coach";
 type PanelTab = "details" | "coach";
@@ -56,7 +57,8 @@ export function V4Studio() {
     return (
       <div className="v4-empty-state">
         <b>No CV yet</b>
-        <p>Import your CV or start from a blank one in the Copilot, then come back to polish it here.</p>
+        <p>Upload your CV to start editing, or open Copilot to work conversationally.</p>
+        <V4CvImport />
         <Link href={V4_COPILOT_HREF} className="v4-link">Open Copilot</Link>
       </div>
     );
@@ -73,6 +75,7 @@ export function V4Studio() {
             ))}
             <button type="button" className="v4-chip" onClick={openMore}>More templates</button>
           </div>
+          <V4CvImport />
           <Toggle checked={previewEdit} onChange={setPreviewEdit} label="Live edit" tone="match" />
         </div>
 

@@ -11,6 +11,7 @@ import { useHydrated } from "@/lib/v4/useHydrated";
 import { Button } from "@/components/ui/Button";
 import { V4Shell } from "./V4Shell";
 import { V4Paper } from "./V4Paper";
+import { V4CvImport } from "./V4CvImport";
 import { V4_STUDIO_HREF } from "@/lib/v4/nav";
 
 const templateName = (id: string) => getTemplateInfo(id)?.name ?? id;
@@ -99,6 +100,7 @@ export function V4Library() {
               </button>
             ))}
           </div>
+          <V4CvImport />
           <div className="v4-lib-save-btn">{saveButton}</div>
         </div>
 

@@ -1,4 +1,6 @@
 import { test, expect, signIn } from "./fixtures";
+import { Document, Packer, Paragraph } from "docx";
+import { sampleCV } from "../src/lib/cv/sample";
 
 const publicV4 = process.env.ORIRE_V4_ENABLED === "true" && process.env.ORIRE_V4_ROLLOUT_MODE === "public";
 const aiOn = process.env.ORIRE_OCC_ENABLED === "true";
@@ -71,4 +73,45 @@ test.describe("V4 OCC authoritative entitlement", () => {
     expect((await response.json()).code).toBe("plan");
     expect((await db.usageCounter.findUnique({ where: { userId_metric_period: { userId: e2eUser.id, metric: "interview", period } } }))?.count).toBe(15);
   });
+});
+
+test.describe("V4 direct CV import without OCC", () => {
+  test.skip(!publicV4 || aiOn, "Requires public V4 with the independent AI switch off");
+  for (const entry of ["studio", "library"] as const) {
+    test(`import a new private CV from ${entry} and preserve existing versions`, async ({ page, db, e2eUser }, testInfo) => {
+      await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
+      if (entry === "library") {
+        const old = await db.document.create({ data: { userId: e2eUser.id, title: "Existing CV", data: JSON.parse(JSON.stringify(sampleCV)) } });
+        await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: old.id } });
+      }
+      await signIn(page);
+      await page.setViewportSize(entry === "studio" ? { width: 1440, height: 900 } : { width: 390, height: 844 });
+      await page.goto(`/app/${entry}`);
+      const consent = page.getByRole("dialog", { name: "Cookie consent" });
+      if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+      const upload = page.getByRole("button", { name: "Upload new CV", exact: true });
+      await upload.click();
+      const dialog = page.getByRole("dialog", { name: "Upload new CV" });
+      await expect(dialog).toBeVisible();
+      await testInfo.attach(`import-${entry}-dialog`, { body: await page.screenshot(), contentType: "image/png" });
+      const original = await db.document.findMany({ where: { userId: e2eUser.id } });
+      const file = await Packer.toBuffer(new Document({ sections: [{ children: [
+        new Paragraph("Jane Example"), new Paragraph("Software Engineer"),
+        new Paragraph("Professional Experience"), new Paragraph("Software Engineer at Example Ltd"),
+        new Paragraph("Skills"), new Paragraph("Java, SQL"),
+      ] }] }));
+      await dialog.locator('input[type="file"]').setInputFiles({ name: "new-candidate.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: file });
+      await dialog.getByRole("button", { name: "Import CV", exact: true }).click();
+      await expect(dialog.getByRole("status")).toContainText("saved as a new private version", { timeout: 20_000 });
+      const imported = await db.document.findFirstOrThrow({ where: { userId: e2eUser.id, title: "new-candidate" } });
+      expect(imported.shareToken).toBeNull();
+      for (const previous of original) expect(await db.document.findUnique({ where: { id: previous.id } })).toEqual(previous);
+      expect(await db.usageCounter.count({ where: { userId: e2eUser.id } })).toBe(0);
+      await dialog.getByRole("button", { name: "Open in Studio", exact: true }).click();
+      await expect(page).toHaveURL(/\/app\/studio$/);
+      await expect(page.getByRole("region", { name: "CV preview" })).toContainText("Jane Example", { timeout: 20_000 });
+      expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(imported.id);
+      await testInfo.attach(`import-${entry}-studio`, { body: await page.screenshot(), contentType: "image/png" });
+    });
+  }
 });
