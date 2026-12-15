@@ -27,3 +27,7 @@ Tests cover fully failed calls, successful fallback with one accounting call, sa
 Provider execution exactly-once behavior, cached result recovery, request replay across uncertain network outcomes, cross-process coach-step execution/refund identity and broader crash reconciliation remain cross-context orchestration/reliability work (R2.13–R2.14). Billing accounting idempotency alone does not prove those runtime guarantees. This is not an automatic background reconciler; it relies on webhook delivery/retry. Older deployment workers do not participate in the new revision protocol.
 
 The additive migration adds a revision column with default zero and must precede new code. It does not change existing plans/counters. Rollback is a compatible code revert while preserving the column, counters and ledgers. No UI layout, production settings, credentials or live payment change.
+
+## Final architecture disposition
+
+R2.7.1–4 are merged (#396–#399), with the release checklist recording full branch and PR CI. No additional billing persistence refactor is needed for this batch. Live payment-provider configuration and paid/free entitlement journeys remain mandatory R5/R7 acceptance; crash recovery and execution idempotency remain R2.13–14. No live payment operations performed.

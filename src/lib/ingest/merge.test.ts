@@ -63,3 +63,13 @@ describe("mergeParsedCVs", () => {
     expect(merged.notes.filter((n) => /email/i.test(n))).toHaveLength(1);
   });
 });
+
+it("preserves separate employment periods and does not guess an ambiguous undated match", () => {
+  const job = { company: "Acme", role: "Engineer", highlights: ["Built X"] };
+  const a = cv({ experience: [{ ...job, id: "a", startDate: "2018", endDate: "2020" }] });
+  const b = cv({ experience: [{ ...job, id: "b", startDate: "2022", endDate: "2024" }] });
+  const c = cv({ experience: [{ ...job, id: "c", highlights: ["Uncertain period"] }] });
+  const result = mergeParsedCVs([a, b, c]);
+  expect(result.merged.experience.map(e => e.id)).toEqual(["a", "b", "c"]);
+  expect(result.stats.duplicatesRemoved).toBe(0);
+});
