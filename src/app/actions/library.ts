@@ -2,10 +2,9 @@
 
 import { auth } from "@/lib/auth/auth";
 import { requireVerifiedAction } from "@/lib/auth/guard";
-import { prisma } from "@/lib/db/prisma";
 import type { CVData } from "@/lib/cv/schema";
 import { documents } from "@/composition/documents";
-import { newShareToken } from "@/lib/share/token";
+import { publishing } from "@/composition/publishing";
 
 /**
  * Server actions for the cloud-backed CV version library (Story 2). Each
@@ -93,9 +92,7 @@ export async function setActiveVersion(id: string): Promise<{ ok: boolean }> {
 export async function markVersionExported(id: string): Promise<{ ok: boolean }> {
   const gate = await requireVerifiedAction("mark a version exported");
   if (!gate.ok) return { ok: false };
-  const userId = gate.userId;
-  const res = await prisma.document.updateMany({ where: { id, userId }, data: { lastExportedAt: new Date() } });
-  return { ok: res.count > 0 };
+  return publishing.stampExport(gate.userId, id);
 }
 
 /**
@@ -105,22 +102,12 @@ export async function markVersionExported(id: string): Promise<{ ok: boolean }> 
 export async function shareVersion(id: string): Promise<{ ok: true; token: string } | { ok: false; reason: string }> {
   const gate = await requireVerifiedAction("share a library version");
   if (!gate.ok) return { ok: false, reason: gate.reason };
-  const userId = gate.userId;
-
-  const owned = await prisma.document.findFirst({ where: { id, userId }, select: { shareToken: true } });
-  if (!owned) return { ok: false, reason: "not-found" };
-  if (owned.shareToken) return { ok: true, token: owned.shareToken };
-
-  const token = newShareToken();
-  await prisma.document.updateMany({ where: { id, userId }, data: { shareToken: token, sharedAt: new Date() } });
-  return { ok: true, token };
+  return publishing.enableShare(gate.userId, id);
 }
 
 /** Revoke the public share link for a version (link stops working immediately). */
 export async function unshareVersion(id: string): Promise<{ ok: boolean }> {
   const gate = await requireVerifiedAction("unshare a library version");
   if (!gate.ok) return { ok: false };
-  const userId = gate.userId;
-  const res = await prisma.document.updateMany({ where: { id, userId }, data: { shareToken: null, sharedAt: null } });
-  return { ok: res.count > 0 };
+  return publishing.revokeShare(gate.userId, id);
 }
