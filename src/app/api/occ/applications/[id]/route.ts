@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/db/prisma";
+import { applications } from "@/composition/applications";
 import { requireV4User } from "@/lib/v4/access";
 import { validateApplicationStatus } from "@/lib/occ/applicationSave";
 
@@ -35,8 +35,8 @@ export async function PATCH(request: Request, { params }: Params) {
   if ("link" in x) patch.link = typeof x.link === "string" && x.link.trim() ? x.link.trim().slice(0, 500) : null;
   if (Object.keys(patch).length === 0) return send({ error: "Nothing to update" }, 400);
 
-  const result = await prisma.occApplication.updateMany({ where: { id, userId: access.userId }, data: patch });
-  if (!result.count) return send({ error: "Not found" }, 404);
+  const result = await applications.updateApplication(access.userId, id, patch);
+  if (!result) return send({ error: "Not found" }, 404);
   return send({ updated: true });
 }
 
@@ -45,7 +45,7 @@ export async function DELETE(_request: Request, { params }: Params) {
   if (!access) return send({ error: "Not available" }, 403);
   const { id } = await params;
   if (id.length > 100) return send({ error: "Not found" }, 404);
-  const result = await prisma.occApplication.deleteMany({ where: { id, userId: access.userId } });
-  if (!result.count) return send({ error: "Not found" }, 404);
+  const result = await applications.deleteApplication(access.userId, id);
+  if (!result) return send({ error: "Not found" }, 404);
   return send({ deleted: true });
 }

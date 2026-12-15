@@ -1,14 +1,12 @@
 import { NextResponse } from "next/server";
 import { requireV4User, v4AiEnabled } from "@/lib/v4/access";
 import { meterStore } from "@/lib/plan/meterStore";
-import { runRoutedWithFailover } from "@/lib/ai/server/failover";
-import { DETERMINISTIC } from "@/lib/ai/server/providerCall";
-import { fakeAiFor, fakeChatReply } from "@/lib/ai/server/fakeProvider";
+import { runOccChat } from "@/composition/occ";
 import { aiRateLimit } from "@/lib/ratelimit/guard";
 import { routeTask } from "@/lib/ai/server/providerRouter";
 import { bodyTooLarge } from "@/lib/ai/server/limits";
 import { gateMeter } from "@/lib/plan/meterGate";
-import { CHAT_SYSTEM, chatUserPrompt, parseChatInput, parseChatReply } from "@/lib/occ/chat";
+import { parseChatInput } from "@/lib/occ/chat";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -36,27 +34,14 @@ export async function POST(req: Request) {
   if (!run.ok) return respond({ error: run.error, code: "no-runs" }, run.status);
 
   try {
-    let content: string;
-    if (fakeAiFor("openai") || fakeAiFor("anthropic")) {
-      content = fakeChatReply(input.message);
-    } else {
-      const served = await runRoutedWithFailover("chat", {
-        system: CHAT_SYSTEM,
-        user: chatUserPrompt(input),
-        opts: { ...DETERMINISTIC, maxTokens: 500 },
-      });
-      if (!served.call.ok) {
-        await run.undo();
-        return respond({ error: "The Copilot is unavailable right now. Try again in a moment." }, 503);
-      }
-      content = served.call.content;
-    }
-    const reply = parseChatReply(content);
-    if (!reply) {
+    const result = await runOccChat(input);
+    if (!result.ok) {
       await run.undo();
-      return respond({ error: "The Copilot could not answer that. Try rephrasing." }, 502);
+      return result.reason === "unavailable"
+        ? respond({ error: "The Copilot is unavailable right now. Try again in a moment." }, 503)
+        : respond({ error: "The Copilot could not answer that. Try rephrasing." }, 502);
     }
-    return respond(reply, 200);
+    return respond(result.reply, 200);
   } catch {
     await run.undo();
     return respond({ error: "The Copilot is unavailable right now. Try again in a moment." }, 503);
