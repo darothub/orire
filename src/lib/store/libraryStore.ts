@@ -167,6 +167,8 @@ export const useLibraryStore = create<LibraryState>()(
           if (!res.ok) return null;
           set({ lastCompany: input.company.trim() || get().lastCompany });
           await get().refreshFromCloud();
+          const saved = get().versions.find(v => v.id === res.id);
+          if (saved && get().activeId === res.id) useCVStore.setState({ cloudBinding: { id: saved.id, updatedAt: new Date(saved.updatedAt).toISOString() } });
           return res.id;
         }
         const id = uid();
@@ -252,8 +254,11 @@ export const useLibraryStore = create<LibraryState>()(
         if (!v) return;
         // Set the server autosave pointer BEFORE loading the CV, so the
         // debounced save can't write this CV back onto the old active row.
-        if (get().cloud) await setActiveVersion(id);
-        useCVStore.getState().hydrateFromCloud({ cv: v.cv, template: v.template, baseline: v.baseline });
+        if (get().cloud) {
+          const result = await setActiveVersion(id);
+          if (!result.ok) return;
+        }
+        useCVStore.getState().hydrateFromCloud({ cv: v.cv, template: v.template, baseline: v.baseline, binding: get().cloud ? { id, updatedAt: new Date(v.updatedAt).toISOString() } : undefined });
         set({ activeId: id });
       },
 

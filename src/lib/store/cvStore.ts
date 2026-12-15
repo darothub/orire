@@ -52,6 +52,8 @@ interface CVState {
   /** True once the user brings in a real CV (upload / rebrand / refine / cloud).
    *  Rating stays at zero until this flips (req: no score before first upload). */
   started: boolean;
+  /** In-memory cloud editor binding; undefined means not yet loaded. */
+  cloudBinding: { id: string; updatedAt: string } | null | undefined;
 
   setBasics: (patch: BasicsPatch) => void;
 
@@ -122,7 +124,7 @@ interface CVState {
    *  rating baseline. */
   loadCV: (next: CVData) => void;
   /** Replace the full working document from a saved cloud copy. */
-  hydrateFromCloud: (d: { cv: CVData; template: string; baseline: CVData | null }) => void;
+  hydrateFromCloud: (d: { cv: CVData; template: string; baseline: CVData | null; binding?: { id: string; updatedAt: string } }) => void;
   /** Manually snapshot the current CV as the initial baseline for rating. */
   captureBaseline: () => void;
   /** Set the initial baseline explicitly (e.g. the uploaded original). */
@@ -141,6 +143,7 @@ export const useCVStore = create<CVState>()(
       activeTemplate: "aurora",
       baseline: null,
       started: false,
+      cloudBinding: undefined,
       skillSuggestions: [],
       skillSource: [],
       ignoredSkills: [],
@@ -482,15 +485,15 @@ export const useCVStore = create<CVState>()(
 
       loadCV: (next) => set({ cv: next, started: true }),
 
-      hydrateFromCloud: ({ cv, template, baseline }) =>
-        set({ cv, activeTemplate: template, baseline, started: true }),
+      hydrateFromCloud: ({ cv, template, baseline, binding }) =>
+        set({ cv, activeTemplate: template, baseline, started: true, cloudBinding: binding }),
 
       captureBaseline: () => set((s) => ({ baseline: s.cv, started: true })),
       setBaseline: (cv) => set({ baseline: cv, started: true }),
       clearBaseline: () => set({ baseline: null }),
 
       startBlank: () => set({ cv: blankCV(), activeTemplate: "aurora", baseline: null, started: true, skillSuggestions: [], skillSource: [], ignoredSkills: [] }),
-      reset: () => set({ cv: sampleCV, activeTemplate: "aurora", baseline: null, started: false, skillSuggestions: [], skillSource: [], ignoredSkills: [] }),
+      reset: () => set({ cloudBinding: undefined, cv: sampleCV, activeTemplate: "aurora", baseline: null, started: false, skillSuggestions: [], skillSource: [], ignoredSkills: [] }),
     }),
     {
       // Anonymous default; StorageScope rebinds to `orire-cv:u:<id>:v1` on sign-in.

@@ -1,6 +1,6 @@
 import { test, expect } from "./fixtures";
 import { sampleCV } from "../src/lib/cv/sample";
-import { loadWorking, saveWorking } from "../src/modules/documents/infrastructure/working";
+import { loadWorking, saveWorking, saveBoundWorking } from "../src/modules/documents/infrastructure/working";
 import {
   activateLibraryVersion,
   createLibraryVersion,
@@ -72,4 +72,22 @@ test("parallel fact edits preserve both updates and a newer tombstone", async ({
     mergeFactLedger(e2eUser.id, [removed]),
   ]);
   expect(await loadFacts(e2eUser.id)).toEqual(expect.arrayContaining([added, removed]));
+});
+
+test("bound autosave rejects stale versions, switched targets and deleted targets", async ({ db, e2eUser }) => {
+  const first = await saveBoundWorking(e2eUser.id, { ...content, expected: null });
+  expect(first.ok).toBe(true);
+  if (!first.ok) throw new Error("First save failed");
+  const expected = { id: first.id, updatedAt: first.updatedAt };
+  const newer = { ...sampleCV, basics: { ...sampleCV.basics, summary: "Newer edit" } };
+  const saved = await saveBoundWorking(e2eUser.id, { ...content, data: newer, expected });
+  expect(saved.ok).toBe(true);
+  expect(await saveBoundWorking(e2eUser.id, { ...content, expected })).toEqual({ ok: false, reason: "conflict" });
+  expect(await saveBoundWorking(e2eUser.id, { ...content, expected: null })).toEqual({ ok: false, reason: "conflict" });
+  const other = await createLibraryVersion(e2eUser.id, { ...content, title: "Other document" });
+  expect(await saveBoundWorking(e2eUser.id, { ...content, expected })).toEqual({ ok: false, reason: "conflict" });
+  expect(await loadWorking(e2eUser.id)).toMatchObject({ id: other, title: "Other document", data: sampleCV });
+  await deleteLibraryVersion(e2eUser.id, first.id);
+  expect(await saveBoundWorking(e2eUser.id, { ...content, expected })).toEqual({ ok: false, reason: "conflict" });
+  expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
 });
