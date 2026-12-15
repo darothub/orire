@@ -98,8 +98,13 @@ test.describe("V4 direct CV import independent of OCC", () => {
       const picker = dialog.locator('input[type="file"]');
       await expect(submit).toBeDisabled();
       await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
-      const contentWidth = await dialog.locator("form").evaluate((element) => element.clientWidth);
-      expect(Math.abs((await submit.boundingBox())!.width - contentWidth)).toBeLessThan(2);
+      // Compare both visual bounds in the same frame: the dialog animates its
+      // scale on entry, while clientWidth reports untransformed layout pixels.
+      await expect.poll(() => submit.evaluate((button) => {
+        const form = button.closest("form")!.getBoundingClientRect();
+        const bounds = button.getBoundingClientRect();
+        return Math.max(Math.abs(bounds.left - form.left), Math.abs(bounds.right - form.right));
+      })).toBeLessThan(2);
       await testInfo.attach(`import-${entry}-dialog`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
       await dialog.getByRole("button", { name: "Close upload dialog" }).click();
       await expect(dialog).toBeHidden();
