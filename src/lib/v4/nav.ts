@@ -7,6 +7,8 @@ export const V4_HOME_HREF = V4_BASE;
 export const V4_COPILOT_HREF = `${V4_BASE}/copilot`;
 export const V4_STUDIO_HREF = `${V4_BASE}/studio`;
 export const V4_SIMULATE_HREF = `${V4_STUDIO_HREF}/simulate`;
+/** Open the job-description form even when a simulation target already exists. */
+export const V4_SIMULATE_EDIT_HREF = `${V4_SIMULATE_HREF}?edit=job-description`;
 export const V4_REFINE_HREF = `${V4_STUDIO_HREF}/refine`;
 export const V4_INTERVIEW_HREF = `${V4_STUDIO_HREF}/interview`;
 export const V4_LIBRARY_HREF = `${V4_BASE}/library`;

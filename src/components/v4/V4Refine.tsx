@@ -10,7 +10,7 @@ import { useUsageStore } from "@/lib/store/usageStore";
 import { remainingNote } from "@/lib/plan/plan";
 import { useStudioRefine } from "@/lib/v4/useStudioRefine";
 import { useHydrated } from "@/lib/v4/useHydrated";
-import { V4_COPILOT_HREF, V4_SIMULATE_HREF } from "@/lib/v4/nav";
+import { V4_COPILOT_HREF, V4_SIMULATE_EDIT_HREF } from "@/lib/v4/nav";
 import { V4ChangeList } from "./V4ChangeList";
 import { V4Paper } from "./V4Paper";
 import { V4Progress } from "./V4Progress";
@@ -52,7 +52,7 @@ export function V4Refine() {
         </div>
         <div className="v4-refine-actions">
           <V4CurrentCvPreview dialogRef={previewDialog} notice={previewNotice} onClose={() => setPreviewNotice("")} />
-          <Link href={V4_SIMULATE_HREF} className="or-btn">{hasJob ? "Change job description" : "Add a job description"}</Link>
+          <Link href={V4_SIMULATE_EDIT_HREF} className="or-btn">{hasJob ? "Change job description" : "Add a job description"}</Link>
           <button type="button" className="or-btn gold" disabled={!hasJob || running} onClick={() => void refine.run()}>
             {running ? "Refining…" : "Run Refine"}
           </button>

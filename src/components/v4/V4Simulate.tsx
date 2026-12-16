@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { usePlanStore } from "@/lib/store/planStore";
@@ -18,7 +18,7 @@ import { TONE_OPTIONS, useRetone } from "@/lib/ai/useRetone";
 import { useSimulateRun } from "@/lib/ai/useSimulateRun";
 import { compareBullets } from "@/lib/v4/simulate";
 import { useHydrated } from "@/lib/v4/useHydrated";
-import { V4_COPILOT_HREF, V4_LIBRARY_HREF, V4_STUDIO_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
+import { V4_COPILOT_HREF, V4_LIBRARY_HREF, V4_STUDIO_HREF, V4_PLAN_HREF, V4_SIMULATE_HREF } from "@/lib/v4/nav";
 import { Card } from "@/components/ui/Card";
 import { MatchRing } from "@/components/ui/MatchRing";
 import { V4ChangeList } from "./V4ChangeList";
@@ -30,6 +30,8 @@ type CompareView = "side" | "gaps";
 
 /** Simulate the gap: compare your CV with an example ideal candidate for a role. */
 export function V4Simulate() {
+  const router = useRouter();
+  const editJob = useSearchParams().get("edit") === "job-description";
   const hydrated = useHydrated();
   const started = useCVStore((s) => s.started);
   const ideal = useTargetStore((s) => s.ideal);
@@ -46,11 +48,16 @@ export function V4Simulate() {
     );
   }
 
-  const showSetup = !ideal || recompose;
+  // Ordinary navigation keeps the results; Refine explicitly requests the form.
+  const showSetup = !ideal || recompose || editJob;
+  function closeSetup() {
+    setRecompose(false);
+    if (editJob) router.replace(V4_SIMULATE_HREF);
+  }
   return (
     <div className="v4-stack">
       {showSetup ? (
-        <SetupView sim={sim} canKeep={recompose} onKeep={() => setRecompose(false)} onDone={() => setRecompose(false)} />
+        <SetupView sim={sim} canKeep={Boolean(ideal)} onKeep={closeSetup} onDone={closeSetup} />
       ) : (
         <ResultView onNew={() => { setRecompose(true); sim.backToInput(); }} usageNote={sim.usageNote} />
       )}
