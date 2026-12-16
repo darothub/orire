@@ -169,3 +169,58 @@ test.describe("V4 direct CV import independent of OCC", () => {
     });
   }
 });
+
+test.describe("V4 Refine job-description navigation", () => {
+  test.skip(!publicV4, "Requires isolated public V4 server");
+  for (const viewport of ["desktop", "mobile"] as const) {
+    test(`Refine opens the job editor with a saved simulation (${viewport})`, async ({ page, db, e2eUser }, testInfo) => {
+      await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
+      const document = await db.document.create({ data: { userId: e2eUser.id, title: "Test CV", data: JSON.parse(JSON.stringify(sampleCV)) } });
+      await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: document.id } });
+      await signIn(page);
+      await page.setViewportSize(viewport === "desktop" ? { width: 1440, height: 900 } : { width: 390, height: 844 });
+      const firstJob = "Senior product designer with accessibility and research experience.";
+      const nextJob = "Lead product designer experienced in design systems and mentoring.";
+      const requests: string[] = [];
+      await page.route("**/api/ai/simulate", async (route) => {
+        requests.push(route.request().postDataJSON().jobDescription);
+        await route.fulfill({ json: { ok: true, raw: JSON.stringify(sampleCV) } });
+      });
+      await page.goto("/app/studio/refine");
+      const consent = page.getByRole("dialog", { name: "Cookie consent" });
+      if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+      await page.getByRole("link", { name: "Add a job description", exact: true }).click();
+      const input = page.getByPlaceholder("Paste the full job posting here.");
+      const run = page.getByRole("button", { name: "Run simulation", exact: true });
+      await expect(input).toBeVisible();
+      await input.fill(firstJob);
+      await page.getByPlaceholder("For example: Stripe, Senior Frontend").fill("First role");
+      await run.click();
+      await expect(page.getByRole("tab", { name: "First role", exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/\/app\/studio\/simulate$/);
+      await expect(input).toHaveCount(0);
+      await page.getByRole("link", { name: "Refine", exact: true }).click();
+      await page.getByRole("link", { name: "Change job description", exact: true }).click();
+      await expect(input).toBeVisible();
+      await expect(input).toHaveValue(firstJob);
+      await expect(run).toBeEnabled();
+      expect(requests).toEqual([firstJob]);
+      await testInfo.attach(`refine-change-job-${viewport}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      await page.getByRole("button", { name: "Keep current target", exact: true }).click();
+      await expect(page).toHaveURL(/\/app\/studio\/simulate$/);
+      await expect(page.getByRole("tab", { name: "First role", exact: true })).toBeVisible();
+      await page.getByRole("link", { name: "Refine", exact: true }).click();
+      await page.getByRole("link", { name: "Change job description", exact: true }).click();
+      await expect(input).toHaveValue(firstJob);
+      await input.fill(nextJob);
+      await page.getByPlaceholder("For example: Stripe, Senior Frontend").fill("Next role");
+      await run.click();
+      await expect(page.getByRole("tab", { name: "Next role", exact: true })).toBeVisible();
+      await expect(page.getByRole("tab", { name: "First role", exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/\/app\/studio\/simulate$/);
+      expect(requests).toEqual([firstJob, nextJob]);
+      await page.getByRole("link", { name: "Refine", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Refine for Next role" })).toBeVisible();
+    });
+  }
+});
