@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { applyReviewed, type CvChange } from "@/lib/ai/cvDiff";
 import type { CVData } from "@/lib/cv/schema";
 import { useCVStore } from "@/lib/store/cvStore";
@@ -28,6 +28,7 @@ export function useStudioRefine() {
   const [message, setMessage] = useState("");
 
   const hasJob = jd.trim().length > 0;
+  const selectedCv = useMemo(() => review ? applyReviewed(review.before, review.after, skipped) : null, [review, skipped]);
 
   async function run() {
     const before = useCVStore.getState().cv;
@@ -50,8 +51,8 @@ export function useStudioRefine() {
   }
 
   function apply() {
-    if (!review) return;
-    applyRefinedCV(applyReviewed(review.before, review.after, new Set(skipped)));
+    if (!review || !selectedCv) return;
+    applyRefinedCV(selectedCv);
     setMessage(`Applied ${review.changes.length - skipped.size} of ${review.changes.length} changes.`);
     setReview(null);
   }
@@ -65,5 +66,5 @@ export function useStudioRefine() {
     setSkipped(new Set());
   }
 
-  return { hasJob, running, review, skipped, message, run, toggle, acceptAll, apply, dismiss };
+  return { hasJob, running, review, selectedCv, skipped, message, run, toggle, acceptAll, apply, dismiss };
 }

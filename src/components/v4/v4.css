@@ -579,3 +579,16 @@
   .v4-dialog.v4-import, .v4-import-drop { transition: none; transform: none; }
   .v4-import-spinner { animation: none; }
 }
+
+/* The applied CV stays in the current Studio tool and uses its active template. */
+.v4-sim-head-actions { display: flex; align-items: flex-start; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.v4-dialog.v4-current-cv { width: min(850px, calc(100vw - 24px)); max-height: 90dvh; padding: 0; margin: auto; inset: 0; overflow-y: auto; overscroll-behavior: contain; }
+.v4-current-cv-head { position: sticky; top: 0; z-index: 1; background: var(--or-surface); border-bottom: 1px solid var(--or-line-strong); padding: 16px 20px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.v4-current-cv-head > div { min-width: 0; }
+.v4-current-cv-head .or-btn { flex-shrink: 0; }
+.v4-current-cv-paper { padding: 16px 20px 20px; }
+@media (max-width: 480px) {
+  .v4-current-cv-head { padding: 12px; }
+  .v4-current-cv-paper { padding: 10px; }
+  .v4-sim-head-actions { min-width: 90px; }
+}
