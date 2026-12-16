@@ -103,10 +103,20 @@ test.describe("V4 applied CV previews", () => {
         const dialog = page.getByRole("dialog", { name: "Current CV preview" });
         const paper = dialog.locator(".paper");
         const close = dialog.getByRole("button", { name: "Close CV preview" });
+        async function expectCenteredPreview() {
+          await expect.poll(() => dialog.evaluate((element) => {
+            const rect = element.getBoundingClientRect();
+            return Math.max(
+              Math.abs(rect.left + rect.width / 2 - window.innerWidth / 2),
+              Math.abs(rect.top + rect.height / 2 - window.innerHeight / 2),
+            );
+          })).toBeLessThan(2);
+        }
         if (tool === "simulate") {
           await page.getByRole("button", { name: "Add skill", exact: true }).click();
           await expect(dialog).toBeVisible();
           await expect(paper).toBeVisible();
+          await expectCenteredPreview();
           await expect(paper).toContainText("Kubernetes");
           await expect(paper).toContainText(source.basics.fullName);
           await expect(paper).not.toContainText("Ideal Candidate");
@@ -122,6 +132,7 @@ test.describe("V4 applied CV previews", () => {
           await page.getByRole("button", { name: "Apply to my CV", exact: true }).click();
           await expect(dialog).toBeVisible();
           await expect(paper).toBeVisible();
+          await expectCenteredPreview();
           await expect(paper).toContainText(rewrittenSummary);
           await testInfo.attach(`simulate-applied-rewrite-${viewport}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
         } else {
@@ -139,6 +150,7 @@ test.describe("V4 applied CV previews", () => {
           await page.getByRole("button", { name: "Apply 1 change", exact: true }).click();
           await expect(dialog).toBeVisible();
           await expect(paper).toBeVisible();
+          await expectCenteredPreview();
           await expect(paper).toContainText(source.basics.summary);
           await expect(paper).toContainText(proposedBullet);
           await expect(paper).not.toContainText(proposedSummary);
