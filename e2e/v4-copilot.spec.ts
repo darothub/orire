@@ -274,7 +274,7 @@ test.describe("v4 Copilot", () => {
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
     await page.getByRole("button", { name: "Hide CV & JD", exact: true }).click();
-    const refine = page.getByRole("button", { name: "Refine for the JD", exact: true });
+    const refine = page.locator(".occ4-main").getByRole("button", { name: "Refine for the JD", exact: true });
     await refine.click();
     const cards = page.locator(".or-rcard").filter({ has: page.getByText("Refine — tailored to the JD", { exact: false }) });
     const first = cards.nth(0);
@@ -371,6 +371,16 @@ test.describe("v4 Copilot", () => {
     } finally { release(); }
     await expect(page.getByText("Private saved response")).toBeVisible();
     await expect(newChat).toBeEnabled();
+    await expect(saved).toHaveText("History isolation fixture");
+    await expect(saved).toHaveCSS("white-space", "nowrap");
+    await expect(saved).toHaveCSS("text-overflow", "ellipsis");
+    const row = page.getByRole("listitem").filter({ has: saved });
+    const rowHeight = await row.evaluate(el => el.clientHeight);
+    await page.getByRole("button", { name: "Delete History isolation fixture" }).click();
+    await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
+    expect(await row.evaluate(el => el.clientHeight)).toBe(rowHeight);
+    await page.getByRole("button", { name: "Keep chat" }).click();
+    await expect(saved).toBeVisible();
     await page.getByRole("button", { name: "Delete History isolation fixture" }).click();
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "Could not delete this conversation" })).toBeVisible();
