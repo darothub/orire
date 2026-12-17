@@ -371,6 +371,16 @@ test.describe("v4 Copilot", () => {
     } finally { release(); }
     await expect(page.getByText("Private saved response")).toBeVisible();
     await expect(newChat).toBeEnabled();
+    await expect(saved).toHaveText("History isolation fixture");
+    await expect(saved).toHaveCSS("white-space", "nowrap");
+    await expect(saved).toHaveCSS("text-overflow", "ellipsis");
+    const row = page.getByRole("listitem").filter({ has: saved });
+    const rowHeight = await row.evaluate(el => el.clientHeight);
+    await page.getByRole("button", { name: "Delete History isolation fixture" }).click();
+    await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
+    expect(await row.evaluate(el => el.clientHeight)).toBe(rowHeight);
+    await page.getByRole("button", { name: "Keep chat" }).click();
+    await expect(saved).toBeVisible();
     await page.getByRole("button", { name: "Delete History isolation fixture" }).click();
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "Could not delete this conversation" })).toBeVisible();

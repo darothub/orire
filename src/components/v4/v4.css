@@ -455,14 +455,32 @@
 .v4-cop-item:hover:not(:disabled) { background: var(--or-surface-2); }
 .v4-cop-chats { flex: 1 1 auto; min-height: 0; }
 .v4-cop-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; }
-.v4-cop-list li { display: flex; align-items: center; border: 1px solid transparent; border-radius: var(--or-radius-md); }
-.v4-cop-list li.on { background: rgba(130, 115, 246, 0.16); border-color: var(--or-violet); }
-.v4-cop-chat { flex: 1; min-width: 0; min-height: 44px; padding: 6px 10px; display: flex; flex-direction: column; justify-content: center; border: 0; background: transparent; color: var(--or-ink-soft); font: inherit; text-align: left; cursor: pointer; }
-.v4-cop-chat b { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--or-ink); }
-.v4-cop-chat span { font-size: 12px; color: var(--or-muted); }
-.v4-cop-del { flex: none; font-size: 13px; opacity: 0; }
-.v4-cop-list li:hover .v4-cop-del, .v4-cop-list li.on .v4-cop-del, .v4-cop-del:focus-visible { opacity: 1; }
+.v4-cop-list li { display: flex; flex: none; align-items: center; border-radius: 10px; }
+.v4-cop-list li:hover { background: var(--or-surface-2); }
+.v4-cop-list li.on { background: rgba(130, 115, 246, 0.16); }
+.v4-cop-chat {
+  flex: 1; min-width: 0; min-height: 36px; padding: 0 6px 0 10px; border: 0; background: transparent;
+  color: var(--or-ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .v4-cop-confirm { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+.v4-cop-del, .v4-cop-confirm button {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  background: transparent; border: 0; border-radius: 8px; color: var(--or-muted); cursor: pointer;
+}
+.v4-cop-del svg { width: 16px; height: 16px; stroke-linecap: round; }
+.v4-cop-del:disabled, .v4-cop-confirm button:disabled { cursor: not-allowed; }
+.v4-cop-confirm .v4-cop-delete-confirm { width: auto; padding: 0 8px; font: 600 12px var(--or-font-sans); }
+.v4-cop-confirm .v4-cop-delete-confirm, .v4-cop-del:hover { color: #ff998b; background: var(--or-gap-ghost); }
+html[data-theme="light"] :is(.v4-cop-delete-confirm, .v4-cop-del:hover) { color: #ab3026; }
+.v4-cop-list button:focus-visible { outline-offset: -2px; }
+@media (min-width: 861px) and (hover: hover) and (pointer: fine) {
+  .v4-cop-list li:not(.on, :hover, :focus-within) .v4-cop-del { opacity: 0; }
+}
+@media (max-width: 860px), (any-pointer: coarse) {
+  .v4-cop-del, .v4-cop-confirm button { width: 44px; height: 44px; }
+  .v4-cop-chat { min-height: 44px; }
+}
 .v4-cop-save { margin-top: 6px; }
 .v4-cop-lock { margin-left: auto; display: inline-flex; color: var(--or-ink-muted, var(--or-ink-soft)); }
 .v4-cop-lock svg { width: 14px; height: 14px; }

@@ -29,6 +29,7 @@ interface Props {
 }
 
 const I = {
+  trash: "M3 6h18M9 6V3h6v3M5 6l1 14q0 1 1 1h10q1 0 1-1l1-14M10 10v7m4-7v7",
   plus: "M12 5v14M5 12h14",
   history: "M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8M3 3v5h5M12 7v5l3 2",
   lock: "M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z",
@@ -76,17 +77,17 @@ export function V4CopilotPanel({ chats, activeId, busy, onNew, onOpen, onDelete,
           <ul className="v4-cop-list">
             {chats.map((c) => (
               <li key={c.id} className={c.id === activeId ? "on" : ""}>
-                <button type="button" className="v4-cop-chat" aria-current={c.id === activeId} disabled={busy} onClick={() => { onOpen(c.id); onChoose(); }}>
-                  <b>{c.title}</b>
-                  <span>{chatMeta(c.saved)}</span>
+                <button type="button" className="v4-cop-chat" title={c.title} aria-describedby={`chat-status-${c.id}`} aria-current={c.id === activeId} disabled={busy} onClick={() => { onOpen(c.id); onChoose(); }}>
+                  {c.title}
                 </button>
+                <span hidden id={`chat-status-${c.id}`}>{chatMeta(c.saved)}</span>
                 {confirmDel === c.id ? (
                   <span className="v4-cop-confirm">
-                    <button type="button" className="or-btn danger" disabled={busy} onClick={() => { setConfirmDel(null); onDelete(c.id); }}>Delete</button>
-                    <button type="button" className="v4-iconbtn" aria-label="Keep chat" onClick={() => setConfirmDel(null)}>✕</button>
+                    <button type="button" className="v4-cop-delete-confirm" disabled={busy} onClick={() => { setConfirmDel(null); onDelete(c.id); }}>Delete</button>
+                    <button type="button" aria-label="Keep chat" onClick={() => setConfirmDel(null)}>✕</button>
                   </span>
                 ) : (
-                  <button type="button" className="v4-iconbtn v4-cop-del" disabled={busy} aria-label={`Delete ${c.title}`} onClick={() => setConfirmDel(c.id)}>✕</button>
+                  <button type="button" className="v4-cop-del" title="Delete chat" disabled={busy} aria-label={`Delete ${c.title}`} onClick={() => setConfirmDel(c.id)}><Icon d={I.trash} /></button>
                 )}
               </li>
             ))}
