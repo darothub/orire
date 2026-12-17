@@ -18,7 +18,7 @@ interface Props {
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
   onAsk: (shortcut: AskShortcut) => void;
-  /** Career chats save themselves: the Save button becomes a status line. */
+  /** Career chats only surface a save control on failure. */
   autoSave: boolean;
   onSave: () => void;
   saveLabel: string;
@@ -94,7 +94,10 @@ export function V4CopilotPanel({ chats, activeId, busy, onNew, onOpen, onDelete,
           </ul>
         )}
         {!collapsed && (autoSave ? (
-          <><span className="v4-hint" role="status">{saveLabel}</span>{retrySave && <button type="button" className="or-btn v4-cop-save" disabled={!canSave} onClick={onSave}>Retry save</button>}</>
+          retrySave && <>
+            <span className="v4-hint" role="alert">Couldn’t save this chat.</span>
+            <button type="button" className="or-btn v4-cop-save" disabled={!canSave} onClick={onSave}>Retry save</button>
+          </>
         ) : (
           <button type="button" className="or-btn v4-cop-save" disabled={!canSave} onClick={onSave}>{saveLabel}</button>
         ))}

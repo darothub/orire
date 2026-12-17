@@ -102,7 +102,13 @@ const CHIPS: { label: string; intent: Intent; hint?: string }[] = [
 // swaps the full working state when you switch — so you can tailor for a few
 // jobs in parallel. (Cross-reload/device persistence of the transcript is a
 // follow-up that reuses /api/occ/conversations.)
-type ConvMeta = { id: string; title: string; backendId?: string; readOnly?: boolean };
+type ConvMeta = { id: string; title: string; backendId?: string; readOnly?: boolean; saveError?: boolean; conflict?: string };
+type ChatWriter = {
+  backendId?: string;
+  writing: boolean;
+  blocked?: boolean;
+  next?: () => Promise<void>;
+};
 type InterviewAttempt = { context: { description: string; cv: string }; index: number; question: string; answer: string };
 type ConvSnapshot = {
   messages: Msg[]; agent: Specialist; cv: string; draft: CVData | null; description: string;
@@ -156,11 +162,13 @@ export function Occ4Workspace() {
   const [conversations, setConversations] = useState<ConvMeta[]>([{ id: "c1", title: "New conversation" }]);
   const [activeId, setActiveId] = useState("c1");
   const [transcript, setTranscript] = useState<SavedOccTurn[]>([]);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const activeChat = conversations.find(c => c.id === activeId);
+  const writers = useRef(new Map<string, ChatWriter>());
   const [historyBusy, setHistoryBusy] = useState(false);
   const historyLock = useRef(false);
   const [historyError, setHistoryError] = useState("");
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [historyLoadFailed, setLoadFailed] = useState(false);
+  const loadFailed = historyLoadFailed || !!activeChat?.conflict;
   // An action the user asked for that's waiting on missing CV/JD context. Once
   // both are present it runs automatically (resume effect), so a gated action
   // never dead-ends.
@@ -168,17 +176,16 @@ export function Occ4Workspace() {
   const router = useRouter();
   const snapshots = useRef<Map<string, ConvSnapshot>>(new Map());
   const convSeq = useRef(1);
-  // Transcript length last written to the server, per saved conversation (or local id before its first save).
+  // Last acknowledged transcript and context, keyed by server ID.
   const savedSig = useRef<Map<string, string>>(new Map());
   const savedVersions = useRef<Map<string, string>>(new Map());
-  const pendingCreates = useRef<Map<string, { key: string; body: string; sig: string; title: string }>>(new Map());
+  const pendingCreates = useRef<Map<string, { key: string; body: string; sig: string }>>(new Map());
   const deletedBackendIds = useRef(new Set<string>());
   const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
   function markDeleted(id: string) {
     deletedBackendIds.current.add(id);
     setDeletedIds(new Set(deletedBackendIds.current));
   }
-  // What the server holds for a chat: its length and the context it was saved with.
   const saveSig = () => JSON.stringify([transcript, cvDocId, roleReady ? description : ""]);
 
   // Every plan can chat with its own reply allowance. Some actions need a higher plan.
@@ -190,7 +197,7 @@ export function Occ4Workspace() {
   const roleReady = description.trim().length >= 30;
   // In-flight work on the active conversation. While busy, navigation between
   // conversations is locked so a resolving run can't write into another thread.
-  const busy = running || !!uploading || historyBusy || saveState === "saving";
+  const busy = running || !!uploading || historyBusy;
 
   useEffect(() => {
     if (modeOpen) modeMenuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
@@ -259,7 +266,7 @@ export function Occ4Workspace() {
   // Career chats save themselves a moment after each turn (text only). The
   // manual Save chat button is gone for them. Stops on an error until the next turn.
   const autoSave = plan === "career";
-  const activeBackendId = conversations.find((c) => c.id === activeId)?.backendId;
+  const activeBackendId = activeChat?.backendId;
   const activeDeleted = !!activeBackendId && deletedIds.has(activeBackendId);
   // Deletion hides private content immediately. Wait for any in-flight handler
   // to settle before clearing state so a late reply cannot enter a fresh chat.
@@ -270,6 +277,7 @@ export function Occ4Workspace() {
       const removed = conversations.filter(c => c.backendId && deletedIds.has(c.backendId));
       for (const c of removed) {
         snapshots.current.delete(c.id);
+        writers.current.delete(c.id);
         pendingCreates.current.delete(c.id);
         if (c.backendId) { savedVersions.current.delete(c.backendId); savedSig.current.delete(c.backendId); }
       }
@@ -284,17 +292,14 @@ export function Occ4Workspace() {
       setConversations(remaining);
     });
     return () => cancelAnimationFrame(frame);
-    // Reset uses only stable setters and refs; avoid re-scheduling on ordinary renders.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy, conversations, deletedIds, activeDeleted]);
   useEffect(() => {
-    if (!autoSave || busy || activeDeleted || loadFailed || transcript.length === 0 || saveState === "error") return;
-    if (savedSig.current.get(activeBackendId ?? activeId) === saveSig()) return;
+    if (!autoSave || busy || activeDeleted || loadFailed || transcript.length === 0 || activeChat?.saveError) return;
     const t = setTimeout(() => void saveActive(), 1500);
     return () => clearTimeout(t);
     // saveActive reads the latest state through its own closure on each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoSave, busy, activeDeleted, loadFailed, transcript, saveState, activeBackendId, activeId, cvDocId, description]);
+  }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, description]);
 
   function captureSnapshot(): ConvSnapshot {
     return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry };
@@ -304,14 +309,14 @@ export function Occ4Workspace() {
     setMessages([]); setAgent(DEFAULT_SPECIALIST); setCv(""); setCvDocId(null); setDraft(null); setDescription("");
     setCvFileName(""); setRoleFileName(""); setCoverage(null); setTemplateId("aurora");
     setIntPhase("idle"); setIntIndex(0); setIntQuestion(null); setFeedbackRetry(null); lastStructuredRef.current = "";
-    setContextOpen(false); setPreviewOpen(false); setEditMode(false); setUploadError(""); setTranscript([]); setSaveState("idle"); setPending(null);
+    setContextOpen(false); setPreviewOpen(false); setEditMode(false); setUploadError(""); setTranscript([]); setPending(null);
   }
   function applySnapshot(s: ConvSnapshot) {
     setLoadFailed(false); setInput(s.feedbackRetry?.answer ?? "");
     setMessages(s.messages); setAgent(s.agent); setCv(s.cv); setCvDocId(s.cvDocId); setDraft(s.draft); setDescription(s.description);
     setCvFileName(s.cvFileName); setRoleFileName(s.roleFileName); setCoverage(s.coverage); setTemplateId(s.templateId);
     setIntPhase(s.intPhase); setIntIndex(s.intIndex); setIntQuestion(s.intQuestion); setFeedbackRetry(s.feedbackRetry); lastStructuredRef.current = s.lastStructured;
-    setUploadError(""); setTranscript(s.transcript); setSaveState("idle"); setEditMode(false); setPending(null);
+    setUploadError(""); setTranscript(s.transcript); setEditMode(false); setPending(null);
   }
   // A conversation counts as empty when it's a local (unsaved) one the user
   // hasn't interacted with yet — no transcript turns. Saved conversations
@@ -323,6 +328,12 @@ export function Occ4Workspace() {
     const snap = snapshots.current.get(id);
     return !snap || snap.transcript.length === 0;
   }
+  function stashActiveChat() {
+    if (historyLoadFailed) return;
+    snapshots.current.set(activeId, captureSnapshot());
+    // Switching cancels the debounce timer. Flush the outgoing chat without waiting.
+    if (!activeChat?.saveError) saveActive();
+  }
   function newConversation() {
     setNavOpen(false);
     setHistoryError("");
@@ -332,7 +343,7 @@ export function Occ4Workspace() {
     if (isEmptyConversation(activeId)) return;
     const existingEmpty = conversations.find((c) => c.id !== activeId && isEmptyConversation(c.id));
     if (existingEmpty) return switchConversation(existingEmpty.id);
-    if (!loadFailed) snapshots.current.set(activeId, captureSnapshot());
+    stashActiveChat();
     const id = "c" + (++convSeq.current);
     setConversations((cs) => [...cs, { id, title: "New conversation" }]);
     setActiveId(id);
@@ -347,14 +358,15 @@ export function Occ4Workspace() {
     if (!c) return;
     setHistoryError("");
     const pendingCreate = pendingCreates.current.get(id);
-    if (c.backendId || pendingCreate) {
+    const backendId = writers.current.get(id)?.backendId ?? c.backendId;
+    if (backendId || pendingCreate) {
       historyLock.current = true;
       setHistoryBusy(true);
       try {
-        const url = c.backendId ? `/api/occ/conversations/${encodeURIComponent(c.backendId)}` : `/api/occ/conversations?createKey=${encodeURIComponent(pendingCreate!.key)}`;
+        const url = backendId ? `/api/occ/conversations/${encodeURIComponent(backendId)}` : `/api/occ/conversations?createKey=${encodeURIComponent(pendingCreate!.key)}`;
         const response = await fetch(url, { method: "DELETE" });
-        if (!response.ok && !(c.backendId && response.status === 404)) throw new Error("Delete failed");
-        const deleted = c.backendId ?? (await response.json()).id;
+        if (!response.ok && !(backendId && response.status === 404)) throw new Error("Delete failed");
+        const deleted = backendId ?? (await response.json()).id;
         if (typeof deleted === "string") {
           deletedBackendIds.current.add(deleted);
           publishConversationDeleted(deleted);
@@ -367,10 +379,11 @@ export function Occ4Workspace() {
         setHistoryBusy(false);
       }
     }
+    writers.current.delete(id);
     snapshots.current.delete(id);
     pendingCreates.current.delete(id);
-    savedSig.current.delete(c.backendId ?? id);
-    if (c.backendId) savedVersions.current.delete(c.backendId);
+    savedSig.current.delete(backendId ?? id);
+    if (backendId) savedVersions.current.delete(backendId);
     const remaining = conversations.filter((x) => x.id !== id && (!x.backendId || !deletedBackendIds.current.has(x.backendId)));
     if (remaining.length === 0) {
       const nid = "c" + (++convSeq.current);
@@ -379,7 +392,8 @@ export function Occ4Workspace() {
       resetActiveState();
       return;
     }
-    setConversations(remaining);
+    // A different chat may have finished its first save during the DELETE.
+    setConversations(cs => cs.filter(x => x.id !== id && (!x.backendId || !deletedBackendIds.current.has(x.backendId))));
     if (id === activeId) {
       const next = remaining[0];
       setActiveId(next.id);
@@ -398,7 +412,7 @@ export function Occ4Workspace() {
     if (id === activeId) return;
     const candidate = conversations.find(c => c.id === id);
     if (!candidate || (candidate.backendId && deletedBackendIds.current.has(candidate.backendId))) return;
-    if (!loadFailed) snapshots.current.set(activeId, captureSnapshot());
+    stashActiveChat();
     const snap = snapshots.current.get(id);
     const target = conversations.find((c) => c.id === id);
     setActiveId(id);
@@ -443,63 +457,83 @@ export function Occ4Workspace() {
     } catch {
       setLoadFailed(true);
       setHistoryError("Could not load this conversation. Reload before continuing.");
-      setSaveState("error");
     } finally {
       historyLock.current = false;
       setHistoryBusy(false);
     }
   }
-  // Explicit save of the active conversation's transcript (text only; CV/JD are
-  // never persisted). Upserts by the stored backend id.
-  async function saveActive() {
-    if (busy || activeDeleted || loadFailed || historyLock.current || transcript.length === 0) return;
-    if (activeBackendId && deletedBackendIds.current.has(activeBackendId)) return;
-    historyLock.current = true;
-    setSaveState("saving");
-    const active = conversations.find((c) => c.id === activeId);
-    const title = active && active.title !== "New conversation" ? active.title : (transcript[0]?.text.slice(0, 60) || "Conversation");
+  // Only serialize writes for the same chat. A newer snapshot supersedes
+  // any queued snapshot, but must use the version returned by the current POST.
+  function saveActive() {
+    if (!autoSave || busy || activeDeleted || loadFailed || historyLock.current || !transcript.length) return;
+    const writer: ChatWriter = writers.current.get(activeId) ?? { backendId: activeBackendId, writing: false };
+    if (writer.blocked) return;
+    writers.current.set(activeId, writer);
+    if (writer.writing) {
+      writer.next = () => writeSnapshot(writer);
+      return;
+    }
+    void writeSnapshot(writer);
+  }
+
+  async function writeSnapshot(writer: ChatWriter) {
+    const current = () => writers.current.get(activeId) === writer;
+    const id = writer.backendId;
+    if (!current() || writer.blocked || (id && deletedBackendIds.current.has(id))) return;
+    const latest = saveSig();
+    if (id && savedSig.current.get(id) === latest && !activeChat?.saveError) return;
+    writer.writing = true;
+    const title = activeChat && activeChat.title !== "New conversation" ? activeChat.title : (transcript[0]?.text.slice(0, 60) || "Conversation");
     try {
       const payload = {
-        id: active?.backendId, expectedUpdatedAt: active?.backendId ? savedVersions.current.get(active.backendId) : undefined,
+        id, expectedUpdatedAt: id ? savedVersions.current.get(id) : undefined,
         title, primaryAgent: "review", usedAgents: ["review"], turns: transcript,
         context: { cvDocumentId: cvDocId, jobDescription: roleReady ? description : null },
       };
-      let sig = saveSig();
-      let savedTitle = title;
+      let sig = latest;
       let body = JSON.stringify(payload);
-      if (!active?.backendId) {
+      if (!id) {
         let pendingCreate = pendingCreates.current.get(activeId);
         if (!pendingCreate) {
           const key = crypto.randomUUID();
-          pendingCreate = { key, body: JSON.stringify({ ...payload, createKey: key }), sig, title };
+          pendingCreate = { key, body: JSON.stringify({ ...payload, createKey: key }), sig };
           pendingCreates.current.set(activeId, pendingCreate);
         }
-        ({ body, sig, title: savedTitle } = pendingCreate);
+        ({ body, sig } = pendingCreate);
       }
       const r = await fetch("/api/occ/conversations", {
         method: "POST", headers: { "Content-Type": "application/json" }, body,
       });
       const data = await r.json();
-      if (r.status === 404 && active?.backendId) { markDeleted(active.backendId); return setSaveState("error"); }
+      if (!current() || (id && deletedBackendIds.current.has(id))) return;
+      if (r.status === 404 && id) return markDeleted(id);
       if (r.status === 409 || r.status === 404) {
-        setLoadFailed(true);
-        setHistoryError(r.status === 404
+        writer.blocked = true;
+        const conflict = r.status === 404
           ? "This conversation was deleted in another session. Reload to refresh history."
-          : "This conversation changed in another session. Your unsaved work is still here. Copy it before reloading.");
-        return setSaveState("error");
+          : "This conversation changed in another session. Your unsaved work is still here. Copy it before reloading.";
+        setConversations(cs => cs.map(c => c.id === activeId ? { ...c, conflict } : c));
+        return;
       }
-      if (!r.ok || typeof data?.id !== "string" || typeof data?.updatedAt !== "string") return setSaveState("error");
+      if (!r.ok || typeof data?.id !== "string" || typeof data?.updatedAt !== "string") throw new Error("Save failed");
       const backendId = data.id as string;
+      writer.backendId = backendId;
       pendingCreates.current.delete(activeId);
       savedVersions.current.set(backendId, data.updatedAt);
       savedSig.current.set(backendId, sig);
-      setConversations((cs) => cs.map((c) => (c.id === activeId ? { ...c, backendId, title: savedTitle } : c)));
-      if (deletedBackendIds.current.has(backendId)) markDeleted(backendId);
-      setSaveState("saved");
+      if (!id || activeChat?.saveError) {
+        setConversations(cs => cs.map(c => c.id === activeId ? { ...c, backendId, saveError: false } : c));
+      }
+      if (deletedBackendIds.current.has(backendId)) return markDeleted(backendId);
+      // A lost create acknowledgement must replay the original payload first.
+      if (sig !== latest) writer.next ??= () => writeSnapshot(writer);
     } catch {
-      setSaveState("error");
+      if (current() && !writer.next) setConversations(cs => cs.map(c => c.id === activeId ? { ...c, saveError: true } : c));
     } finally {
-      historyLock.current = false;
+      writer.writing = false;
+      const next = writer.next;
+      writer.next = undefined;
+      if (next) void next();
     }
   }
 
@@ -513,7 +547,8 @@ export function Occ4Workspace() {
   // Keep a text transcript (you/OCC turns) for persistence — alongside the rich
   // card messages, which aren't serialised. Capped to the save limits.
   const logTurn = (role: "you" | "OCC", text: string) => {
-    setSaveState("idle");
+    setConversations(cs => cs.some(c => c.id === activeId && c.saveError)
+      ? cs.map(c => c.id === activeId ? { ...c, saveError: false } : c) : cs);
     setTranscript((t) => (t.length >= 100 ? t : [...t, { role, text: text.slice(0, 2500) }]));
   };
   const sayUser = (text: string) => { logTurn("you", text); push(<ChatMessage role="user" avatar="You">{text}</ChatMessage>); };
@@ -1123,15 +1158,15 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       }}
       autoSave={autoSave}
       onSave={() => void saveActive()}
-      saveLabel={plan !== undefined && plan !== "career" ? "Saved chats are on Career" : saveLabelFor(saveState, autoSave)}
+      saveLabel={plan ? "Saved chats are on Career" : "Save chat"}
       canSave={!busy && !activeDeleted && !loadFailed && transcript.length > 0 && plan === "career"}
-      retrySave={saveState === "error" && !loadFailed && !activeDeleted}
+      retrySave={activeChat?.saveError && !loadFailed && !activeDeleted}
       onChoose={() => setNavOpen(false)}
     />
   );
   const mainEl = (
       <main className="occ4-main">
-        {historyError && <p role="alert">{historyError}</p>}
+        {(historyError || activeChat?.conflict) && <p role="alert">{historyError || activeChat?.conflict}</p>}
         <header className="occ4-head">
           <button type="button" className="occ4-navtoggle" aria-label="Conversations" ref={navButtonRef} aria-expanded={navOpen} onClick={() => setNavOpen(true)}>☰</button>
           <div className="occ4-modepick">
@@ -1586,15 +1621,6 @@ function restoredNote(cv: boolean, job: boolean, cvDeleted: boolean, title?: str
   return cvDeleted
     ? "Here's your saved conversation. The CV version it used has been deleted from your library, so add your CV again to continue."
     : "Here's your saved conversation. Add your CV and the job description to continue working.";
-}
-
-function saveLabelFor(state: "idle" | "saving" | "saved" | "error", auto: boolean): string {
-  if (state === "saving") return "Saving…";
-  if (auto) {
-    if (state === "saved") return "Saved automatically";
-    return state === "error" ? "Couldn't save this chat. It retries after your next message." : "Chats save automatically";
-  }
-  return state === "saved" ? "Saved ✓" : state === "error" ? "Save failed, retry" : "Save chat";
 }
 
 function renderActionLock(label: string, needs: ActionLock): ReactNode {
