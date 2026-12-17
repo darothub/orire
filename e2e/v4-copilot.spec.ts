@@ -1,4 +1,10 @@
+import type { Page } from "@playwright/test";
 import { test, expect, signIn } from "./fixtures";
+
+function nextSave(page: Page) {
+  return page.waitForResponse(response => response.url().endsWith("/api/occ/conversations")
+    && response.request().method() === "POST" && response.ok(), { timeout: 10_000 });
+}
 
 /**
  * V4 Copilot and Interview browser regression against the isolated CI server.
@@ -68,10 +74,11 @@ test.describe("v4 Copilot", () => {
       await page.getByRole("button", { name: "Hide CV & JD", exact: true }).click();
     }
     async function send(message: string, number: number) {
+      const saved = nextSave(page);
       await box.fill(message);
       await box.press("Enter");
       await expect(page.getByText("Response " + number, { exact: true })).toBeVisible();
-      await expect(page.getByRole("status").filter({ hasText: "Saved automatically" })).toBeVisible({ timeout: 10_000 });
+      expect(await (await saved).json()).toMatchObject({ saved: true });
     }
     await context(firstCv, firstJd);
     await send("What should I focus on?", 1);
@@ -412,8 +419,10 @@ test.describe("v4 Copilot", () => {
     const retry = page.getByRole("button", { name: "Retry save", exact: true });
     await expect(retry).toBeVisible({ timeout: 10000 });
     expect(await db.occConversation.count({ where: { userId: e2eUser.id } })).toBe(1);
+    const recovered = nextSave(page);
     await retry.click();
-    await expect(page.getByRole("status").filter({ hasText: "Saved automatically" })).toBeVisible({ timeout: 10000 });
+    expect(await (await recovered).json()).toMatchObject({ saved: true });
+    await expect(retry).toHaveCount(0);
     expect(await db.occConversation.count({ where: { userId: e2eUser.id } })).toBe(1);
     await testInfo.attach("first-save-recovery", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
@@ -455,13 +464,65 @@ test.describe("v4 Copilot", () => {
     } finally { release(); await other.close(); }
   });
 
+  test("slow autosave keeps the composer usable and saves later turns to the original chat", async ({ page, db, e2eUser }, testInfo) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let saves = 0;
+    let replies = 0;
+    await page.route("**/api/occ/chat", route => route.fulfill({ json: { intent: null, reply: "Reply " + ++replies } }));
+    await page.route("**/api/occ/conversations", async route => {
+      if (route.request().method() === "POST" && ++saves === 1) await gate;
+      await route.continue();
+    });
+    await page.goto("/app/copilot");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const newChat = page.getByRole("button", { name: "New chat", exact: true });
+    const status = page.getByText(/^(Saving…|Saved automatically|Chats save automatically)$/);
+    try {
+      await box.fill("What should I focus on?");
+      await box.press("Enter");
+      await expect(page.getByText("Reply 1", { exact: true })).toBeVisible();
+      await box.fill("Could you explain further?");
+      await expect.poll(() => saves).toBe(1);
+      await expect(box).toBeFocused();
+      await expect(box).toHaveValue("Could you explain further?");
+      await expect(newChat).toBeEnabled();
+      await expect(status).toHaveCount(0);
+      await testInfo.attach("background-save", { body: await page.screenshot(), contentType: "image/png" });
+      await box.press("Enter");
+      await expect(page.getByText("Reply 2", { exact: true })).toBeVisible();
+      await newChat.click();
+      await box.fill("Unsent draft in a new chat");
+      expect(saves).toBe(1);
+    } finally { release(); }
+
+    await expect.poll(() => db.occConversation.findMany({
+      where: { userId: e2eUser.id }, select: { messages: { orderBy: { sequence: "asc" }, select: { text: true } } },
+    }), { timeout: 10_000 }).toEqual([{ messages: [
+      { text: "What should I focus on?" }, { text: "Reply 1" },
+      { text: "Could you explain further?" }, { text: "Reply 2" },
+    ] }]);
+    expect(saves).toBe(2);
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("Unsent draft in a new chat");
+    await expect(status).toHaveCount(0);
+    await expect(page.getByText("Reply 2", { exact: true })).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Conversations", exact: true }).click();
+    await expect(newChat).toBeVisible();
+    await expect(status).toHaveCount(0);
+    await testInfo.attach("background-save-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
   test("a Career chat autosaves, reopens after reload and can be deleted", async ({ page, db, e2eUser }) => {
     await page.route("**/api/occ/chat", (route) => route.fulfill({ json: { intent: null, reply: "Here is a short answer." } }));
     await page.goto("/app/copilot");
     await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What should I focus on this week?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByText("Here is a short answer.")).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "Saved automatically" })).toBeVisible({ timeout: 10_000 });
+    await expect.poll(() => db.occConversation.count({ where: { userId: e2eUser.id } })).toBe(1);
 
     const saved = await db.occConversation.findMany({ where: { userId: e2eUser.id }, include: { messages: true } });
     expect(saved).toHaveLength(1);
