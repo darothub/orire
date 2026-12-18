@@ -10,6 +10,11 @@ function nextSave(page: Page) {
  * V4 Copilot and Interview browser regression against the isolated CI server.
  * Requires explicit public rollout mode and the independent OCC flag in CI.
  */
+async function openContext(page: Page) {
+  await page.getByRole("button", { name: "Tools and attachments" }).click();
+  await page.getByRole("menuitem", { name: "Upload CV" }).click();
+}
+
 test.describe("v4 Copilot", () => {
   test.skip(process.env.ORIRE_OCC_ENABLED !== "true" || process.env.ORIRE_V4_ROLLOUT_MODE !== "public", "Run with ORIRE_OCC_ENABLED=true");
 
@@ -68,10 +73,10 @@ test.describe("v4 Copilot", () => {
     const secondCv = "Sam Example\nWork Experience\nTeacher at Beta School\nSkills: Mathematics and teaching";
     const secondJd = "We are hiring a teacher. Responsibilities include mathematics lessons and curriculum planning.";
     async function context(cv: string, jd: string) {
-      await page.getByRole("button", { name: "Add CV & JD", exact: true }).click();
+      await openContext(page);
       await page.getByPlaceholder("…or paste your CV text").fill(cv);
       await page.getByPlaceholder("…or paste the role's job description").fill(jd);
-      await page.getByRole("button", { name: "Hide CV & JD", exact: true }).click();
+      await page.getByRole("button", { name: "Done", exact: true }).click();
     }
     async function send(message: string, number: number) {
       const saved = nextSave(page);
@@ -108,7 +113,7 @@ test.describe("v4 Copilot", () => {
     await page.goto("/app/copilot");
     const consent = page.getByRole("dialog", { name: "Cookie consent" });
     if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
-    await page.getByRole("button", { name: "Add CV & JD", exact: true }).click();
+    await openContext(page);
     const cv = page.getByPlaceholder("…or paste your CV text");
     const upload = page.locator('input[type="file"]').first();
     const original = "Jane Example\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL";
@@ -137,6 +142,49 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("invalid-upload-context-preserved", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  test("search isolates chat titles and agent choices wait for Send", async ({ page, db, e2eUser }, testInfo) => {
+    await db.occConversation.createMany({ data: ["Backend engineer", "Teaching role"].map(title => ({ userId: e2eUser.id, title })) });
+    await page.goto("/app/copilot");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    const sidebar = page.getByRole("navigation", { name: "Copilot", exact: true });
+    const search = sidebar.getByRole("searchbox", { name: "Search chats" });
+    await expect(sidebar.getByText("Ask Copilot to")).toHaveCount(0);
+    await expect(sidebar.getByRole("button", { name: "Teaching role", exact: true })).toBeVisible();
+    await search.fill("BACKEND");
+    await expect(sidebar.getByRole("button", { name: "Backend engineer", exact: true })).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: "Teaching role", exact: true })).toHaveCount(0);
+    await search.fill("zzz");
+    await expect(sidebar.getByText("No matching chats")).toBeVisible();
+    await search.clear();
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await input.fill("Help with this role");
+    const picker = page.getByRole("button", { name: /^Agent: / });
+    const thread = page.locator(".occ4-thread");
+    const initial = await thread.innerText();
+    await testInfo.attach("copilot-desktop", { body: await page.screenshot(), contentType: "image/png" });
+    for (const label of ["CV Review", "Simulate", "Interview Coach", "Cover Letter", "Refine", "Auto"]) {
+      await picker.click();
+      await page.getByRole("menuitemradio", { name: new RegExp("^" + label) }).click();
+      await expect(picker).toHaveAccessibleName("Agent: " + label);
+      await expect(input).toHaveValue("Help with this role");
+      await expect(input).toBeFocused();
+      expect(await thread.innerText()).toBe(initial);
+      await expect(page.locator(".occ4-context")).toHaveCount(0);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await picker.click();
+    await expect(page.getByRole("menu")).toBeInViewport({ ratio: 1 });
+    await testInfo.attach("copilot-mobile-agents", { body: await page.screenshot(), contentType: "image/png" });
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Tools and attachments" }).click();
+    await expect(page.getByRole("menu")).toBeInViewport({ ratio: 1 });
+    await testInfo.attach("copilot-mobile-tools", { body: await page.screenshot(), contentType: "image/png" });
+    await page.getByRole("menuitem", { name: "Add job description" }).click();
+    await expect(page.getByRole("textbox", { name: "Job description" })).toBeFocused();
+    await expect(input).toHaveValue("Help with this role");
+  });
+
   test("specialist menu supports keyboard focus and reduced motion", async ({ page }, testInfo) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/app/copilot");
@@ -147,11 +195,14 @@ test.describe("v4 Copilot", () => {
     await trigger.press("Enter");
     const menu = page.getByRole("menu");
     const review = menu.getByRole("menuitemradio", { name: /CV Review/ });
+    const auto = menu.getByRole("menuitemradio", { name: /^Auto/ });
+    await expect(auto).toBeFocused();
+    await auto.press("ArrowDown");
     await expect(review).toBeFocused();
     await review.press("ArrowDown");
     await expect(menu.getByRole("menuitemradio", { name: /Simulate/ })).toBeFocused();
     await page.keyboard.press("End");
-    await expect(menu.getByRole("menuitemradio", { name: /Cover letter/ })).toBeFocused();
+    await expect(menu.getByRole("menuitemradio", { name: /Cover Letter/ })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(trigger).toBeFocused();
@@ -196,12 +247,14 @@ test.describe("v4 Copilot", () => {
     await page.goto("/app/copilot");
     const consent = page.getByRole("dialog", { name: "Cookie consent" });
     if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
-    await page.getByRole("button", { name: "Add CV & JD", exact: true }).click();
+    await openContext(page);
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nWork Experience\nTeacher at Example School\nSkills: Mathematics and teaching");
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a teacher. Responsibilities include mathematics lessons and curriculum planning.");
-    await page.getByRole("button", { name: "Hide CV & JD", exact: true }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
     await page.locator(".occ4-mode-btn").click();
     await page.getByRole("menuitemradio", { name: /Interview Coach/ }).click();
+    await expect(page.getByText(question, { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByText(question, { exact: true })).toBeVisible();
     const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
     await box.fill(answer);
@@ -236,15 +289,18 @@ test.describe("v4 Copilot", () => {
     await page.goto("/app/copilot");
     const consent = page.getByRole("dialog", { name: "Cookie consent" });
     if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
-    await page.getByRole("button", { name: "Add CV & JD", exact: true }).click();
+    await openContext(page);
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
-    await page.getByRole("button", { name: "Hide CV & JD", exact: true }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
     const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
     await composer.fill("Review my CV");
     await composer.press("Enter");
     const apply = page.getByRole("button", { name: "Apply to my CV", exact: true });
     await expect(apply).toHaveCount(1);
+    for (const name of ["Refine my CV", "Simulate fit", "Practise an interview"]) {
+      await expect(page.locator(".occ4-thread").getByRole("button", { name, exact: true })).toBeVisible();
+    }
     await page.locator(".occ4-head .occ4-pv-toggle").click();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     // Identify the field by its stable accessible label, not mutable textarea content.
@@ -277,11 +333,14 @@ test.describe("v4 Copilot", () => {
     await page.goto("/app/copilot");
     const consent = page.getByRole("dialog", { name: "Cookie consent" });
     if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
-    await page.getByRole("button", { name: "Add CV & JD", exact: true }).click();
+    await openContext(page);
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
-    await page.getByRole("button", { name: "Hide CV & JD", exact: true }).click();
-    const refine = page.locator(".occ4-main").getByRole("button", { name: "Refine for the JD", exact: true });
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: "Agent: Auto" }).click();
+    await page.getByRole("menuitemradio", { name: /^Refine/ }).click();
+    expect(runs).toBe(0);
+    const refine = page.getByRole("button", { name: "Send", exact: true });
     await refine.click();
     const cards = page.locator(".or-rcard").filter({ has: page.getByText("Refine — tailored to the JD", { exact: false }) });
     const first = cards.nth(0);
