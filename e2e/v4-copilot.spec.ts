@@ -10,6 +10,14 @@ function nextSave(page: Page) {
  * V4 Copilot and Interview browser regression against the isolated CI server.
  * Requires explicit public rollout mode and the independent OCC flag in CI.
  */
+async function openCopilot(page: Page) {
+  await page.goto("/app/copilot");
+  // The consent banner mounts after hydration and can overlap the composer.
+  const consent = page.getByRole("dialog", { name: "Cookie consent" });
+  await consent.getByRole("button", { name: "Decline", exact: true }).click();
+  await expect(consent).toBeHidden();
+}
+
 async function openContext(page: Page) {
   await page.getByRole("button", { name: "Tools and attachments" }).click();
   await page.getByRole("menuitem", { name: "Upload CV" }).click();
@@ -26,7 +34,7 @@ test.describe("v4 Copilot", () => {
   });
 
   test("the Copilot is its own menu item and the header switch moves between it and the Studio", async ({ page }) => {
-    await page.goto("/app/copilot");
+    await openCopilot(page);
     const menu = page.getByRole("navigation", { name: "Orire" });
     await expect(menu.getByRole("link", { name: "Copilot" })).toHaveAttribute("aria-current", "page");
     const toggle = page.getByRole("switch", { name: "Copilot" });
@@ -49,7 +57,7 @@ test.describe("v4 Copilot", () => {
       expect(body.message).toBe("What should I focus on this week?");
       await route.fulfill({ json: { intent: "review", reply: "Start by checking your CV against the role." } });
     });
-    await page.goto("/app/copilot");
+    await openCopilot(page);
     const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
     await box.fill("What should I focus on this week?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -64,9 +72,7 @@ test.describe("v4 Copilot", () => {
       requests.push(route.request().postDataJSON());
       await route.fulfill({ json: { intent: null, reply: "Response " + requests.length } });
     });
-    await page.goto("/app/copilot");
-    const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
     const firstCv = "Jane Example\nWork Experience\nSoftware Engineer at Alpha Ltd\nSkills: Java and SQL";
     const firstJd = "We are hiring a backend engineer. Responsibilities include Java services and database development.";
@@ -110,9 +116,7 @@ test.describe("v4 Copilot", () => {
   });
 
   test("invalid uploads preserve context and delayed parsing locks conversation switching", async ({ page }, testInfo) => {
-    await page.goto("/app/copilot");
-    const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     await openContext(page);
     const cv = page.getByPlaceholder("…or paste your CV text");
     const upload = page.locator('input[type="file"]').first();
@@ -144,9 +148,7 @@ test.describe("v4 Copilot", () => {
 
   test("search isolates chat titles and agent choices wait for Send", async ({ page, db, e2eUser }, testInfo) => {
     await db.occConversation.createMany({ data: ["Backend engineer", "Teaching role"].map(title => ({ userId: e2eUser.id, title })) });
-    await page.goto("/app/copilot");
-    const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     const sidebar = page.getByRole("navigation", { name: "Copilot", exact: true });
     const search = sidebar.getByRole("searchbox", { name: "Search chats" });
     await expect(sidebar.getByText("Ask Copilot to")).toHaveCount(0);
@@ -187,9 +189,7 @@ test.describe("v4 Copilot", () => {
 
   test("specialist menu supports keyboard focus and reduced motion", async ({ page }, testInfo) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto("/app/copilot");
-    const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     const trigger = page.locator(".occ4-mode-btn");
     await trigger.focus();
     await trigger.press("Enter");
@@ -244,9 +244,7 @@ test.describe("v4 Copilot", () => {
         else await route.fulfill({ json: { feedback: { strength: "You explained your approach.", improvement: "Add a real outcome.", example: null, followUp: "How did you check understanding?", betterWording: null, whyBetter: null } } });
       }
     });
-    await page.goto("/app/copilot");
-    const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     await openContext(page);
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nWork Experience\nTeacher at Example School\nSkills: Mathematics and teaching");
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a teacher. Responsibilities include mathematics lessons and curriculum planning.");
@@ -286,9 +284,7 @@ test.describe("v4 Copilot", () => {
         ],
       } } });
     });
-    await page.goto("/app/copilot");
-    const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     await openContext(page);
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
@@ -330,9 +326,7 @@ test.describe("v4 Copilot", () => {
         raw: JSON.stringify({ title: "Java Software Engineer", summary: runs === 1 ? replacement : original }),
       } });
     });
-    await page.goto("/app/copilot");
-    const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     await openContext(page);
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
@@ -372,7 +366,7 @@ test.describe("v4 Copilot", () => {
   test("when the plan's replies are used up the chat says so instead of failing", async ({ page }) => {
     await page.route("**/api/occ/chat", (route) =>
       route.fulfill({ status: 402, json: { error: "You've used all 5 Copilot replies.", code: "no-runs" } }));
-    await page.goto("/app/copilot");
+    await openCopilot(page);
     await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What should I focus on this week?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByText("You've used your Copilot replies")).toBeVisible();
@@ -387,8 +381,7 @@ test.describe("v4 Copilot", () => {
       await route.fulfill({ json: { intent: null, reply: "This reply belongs to the original chat." } });
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/app/copilot");
-    await page.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
     const newChat = page.getByRole("button", { name: "New chat", exact: true });
     try {
@@ -424,9 +417,7 @@ test.describe("v4 Copilot", () => {
         await route.fulfill({ status: 503, json: { error: "Temporary failure" } });
       }
     });
-    await page.goto("/app/copilot");
-    const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     const saved = page.getByRole("button", { name: /^History isolation fixture/ });
     const newChat = page.getByRole("button", { name: "New chat", exact: true });
     const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
@@ -470,9 +461,7 @@ test.describe("v4 Copilot", () => {
       expect(response.status()).toBe(201);
       await route.fulfill({ status: 503, json: { error: "Simulated lost acknowledgement" } });
     });
-    await page.goto("/app/copilot");
-    const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What should I focus on?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     const retry = page.getByRole("button", { name: "Retry save", exact: true });
@@ -499,9 +488,7 @@ test.describe("v4 Copilot", () => {
       await route.continue();
     });
     try {
-      await page.goto("/app/copilot");
-      const consent = page.getByRole("dialog", { name: "Cookie consent" });
-      if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+      await openCopilot(page);
       await page.getByRole("button", { name: /^Cross-tab privacy fixture/ }).click();
       await expect(page.getByText("Private cross-tab history")).toBeVisible();
       await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What is next?");
@@ -533,9 +520,7 @@ test.describe("v4 Copilot", () => {
       if (route.request().method() === "POST" && ++saves === 1) await gate;
       await route.continue();
     });
-    await page.goto("/app/copilot");
-    const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await openCopilot(page);
     const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
     const newChat = page.getByRole("button", { name: "New chat", exact: true });
     const status = page.getByText(/^(Saving…|Saved automatically|Chats save automatically)$/);
@@ -577,7 +562,7 @@ test.describe("v4 Copilot", () => {
 
   test("a Career chat autosaves, reopens after reload and can be deleted", async ({ page, db, e2eUser }) => {
     await page.route("**/api/occ/chat", (route) => route.fulfill({ json: { intent: null, reply: "Here is a short answer." } }));
-    await page.goto("/app/copilot");
+    await openCopilot(page);
     await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What should I focus on this week?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByText("Here is a short answer.")).toBeVisible();
