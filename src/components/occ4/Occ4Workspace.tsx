@@ -42,7 +42,8 @@ import { fetchFeedback, fetchQuestion } from "@/lib/v4/interviewApi";
 import { V4CopilotFrame } from "@/components/v4/V4CopilotFrame";
 import { V4CopilotPanel } from "@/components/v4/V4CopilotPanel";
 import { useUsageStore } from "@/lib/store/usageStore";
-import { CHAT_ACTION_LABEL, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
+import { ComposerMenu } from "./ComposerMenu";
+import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
 import type { ChatIntent, ChatReply } from "@/lib/occ/chat";
 import "./occ4.css";
 import { V4_SIMULATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
@@ -67,36 +68,22 @@ type Msg = { id: number; node: ReactNode };
 type Intent = "review" | "refine" | "match" | "simulate" | "template" | "interview" | "cover" | "save" | "library" | "export" | "applications" | "default";
 type MatchResult = { coverage: number; matched: number; matchedTerms: string[]; unverifiedTerms: string[]; checked: number; disclaimer: string };
 
-// occ4's specialists behave like a model picker. Kept local (not the shared
-// OCC_AGENTS) so occ2/occ3 are untouched: Review is Auto, Simulate/Interview/
-// Cover are explicit. Selecting one runs it.
-type Specialist = "review" | "simulate" | "interview" | "cover";
-const DEFAULT_SPECIALIST: Specialist = "review";
-const SPECIALISTS: { id: Specialist; label: string; desc: string }[] = [
-  { id: "review", label: "CV Review", desc: "Compare your CV with the JD and suggest fixes" },
-  { id: "simulate", label: "Simulate", desc: "Model the gap against the JD and score coverage" },
-  { id: "interview", label: "Interview Coach", desc: "Practise questions with grounded feedback" },
-  { id: "cover", label: "Cover letter", desc: "Draft a grounded letter from your CV" },
-];
+const DEFAULT_SPECIALIST: CopilotAgent = "auto";
+const TOOLS = [
+  { id: "cv", label: "Upload CV", icon: "M12 16V4M7 9l5-5 5 5M4 16v4h16v-4" },
+  { id: "library", label: "Choose from library", icon: "M3 6h7l2 2h9v12H3z" },
+  { id: "job", label: "Add job description", icon: "M3 7h18v13H3zM9 7V4h6v3M3 12h18M12 10v4" },
+  { id: "template", label: "Templates", icon: "M4 4h16v16H4zM4 10h16M10 10v10" },
+  { id: "save", label: "Save to library", icon: "M5 3h14v18l-7-5-7 5z" },
+  { id: "export", label: "Export CV", icon: "M12 4v12M7 11l5 5 5-5M4 16v4h16v-4" },
+  { id: "applications", label: "Applications", icon: "M4 5h16v14H4zM9 5v14M15 5v14" },
+] as const;
 
 const Spark = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="var(--or-violet)" strokeWidth="2" aria-hidden>
     <path d="M12 2l2.4 7.4H22l-6 4.5 2.3 7.1L12 16.5 5.7 21l2.3-7.1-6-4.5h7.6z" />
   </svg>
 );
-
-// Chips are quick ACTIONS on the draft — specialists (Interview, Cover) live in
-// the picker, so they're not duplicated here.
-const CHIPS: { label: string; intent: Intent; hint?: string }[] = [
-  { label: "Review", intent: "review", hint: "Critique your CV against the JD — advice only, nothing rewritten. Free." },
-  { label: "Refine for the JD", intent: "refine", hint: "Rewrite your whole CV in the role's voice as accept/reject diffs. Uses one monthly refine." },
-  { label: "Keyword coverage", intent: "match", hint: "Which role keywords appear in your CV — a deterministic check, not a score." },
-  { label: "Templates", intent: "template", hint: "Restyle the working draft with a different template." },
-  { label: "My library", intent: "library", hint: "Open a saved CV version as the working draft." },
-  { label: "Save to library", intent: "save", hint: "Save the working draft as a new version." },
-  { label: "Export", intent: "export", hint: "Download the draft as PDF or Word, or copy as text." },
-  { label: "Applications", intent: "applications", hint: "Track where each application stands — Saved, Applied, Interview, Offer." },
-];
 
 // A conversation is scoped to one CV + JD. occ4 keeps several in memory and
 // swaps the full working state when you switch — so you can tailor for a few
@@ -111,7 +98,7 @@ type ChatWriter = {
 };
 type InterviewAttempt = { context: { description: string; cv: string }; index: number; question: string; answer: string };
 type ConvSnapshot = {
-  messages: Msg[]; agent: Specialist; cv: string; draft: CVData | null; description: string;
+  messages: Msg[]; agent: CopilotAgent; cv: string; draft: CVData | null; description: string;
   cvFileName: string; roleFileName: string; coverage: number | null; templateId: string;
   intPhase: "idle" | "question" | "feedback"; intIndex: number; intQuestion: InterviewQuestion | null;
   lastStructured: string; transcript: SavedOccTurn[]; cvDocId: string | null;
@@ -120,7 +107,8 @@ type ConvSnapshot = {
 
 /** Integrated V4 conversation, hosted by the V4 shell. */
 export function Occ4Workspace() {
-  const [agent, setAgent] = useState<Specialist>(DEFAULT_SPECIALIST);
+  const [agent, setAgent] = useState<CopilotAgent>(DEFAULT_SPECIALIST);
+  const agentLabel = COPILOT_AGENTS.find(a => a.id === agent)?.label;
   const [input, setInput] = useState("");
   const [cv, setCv] = useState("");
   // The working draft — the structured spine every tool reads and writes. When
@@ -129,9 +117,9 @@ export function Occ4Workspace() {
   const [description, setDescription] = useState("");
   const [contextOpen, setContextOpen] = useState(false);
   const [running, setRunning] = useState(false);
-  const [modeOpen, setModeOpen] = useState(false);
-  const modeButtonRef = useRef<HTMLButtonElement>(null);
-  const modeMenuRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const cvField = useRef<HTMLTextAreaElement>(null);
+  const jobField = useRef<HTMLTextAreaElement>(null);
   const navButtonRef = useRef<HTMLButtonElement>(null);
   const [uploading, setUploading] = useState<null | "cv" | "jobDescription">(null);
   const [uploadError, setUploadError] = useState("");
@@ -199,9 +187,6 @@ export function Occ4Workspace() {
   // conversations is locked so a resolving run can't write into another thread.
   const busy = running || !!uploading || historyBusy;
 
-  useEffect(() => {
-    if (modeOpen) modeMenuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
-  }, [modeOpen]);
   useEffect(() => { descriptionRef.current = description; }, [description]);
   useEffect(() => { liveDraftRef.current = draft; }, [draft]);
   // Keep the preview's coverage ring in step with the working draft — recomputes
@@ -316,7 +301,7 @@ export function Occ4Workspace() {
     setMessages(s.messages); setAgent(s.agent); setCv(s.cv); setCvDocId(s.cvDocId); setDraft(s.draft); setDescription(s.description);
     setCvFileName(s.cvFileName); setRoleFileName(s.roleFileName); setCoverage(s.coverage); setTemplateId(s.templateId);
     setIntPhase(s.intPhase); setIntIndex(s.intIndex); setIntQuestion(s.intQuestion); setFeedbackRetry(s.feedbackRetry); lastStructuredRef.current = s.lastStructured;
-    setUploadError(""); setTranscript(s.transcript); setEditMode(false); setPending(null);
+    setContextOpen(false); setUploadError(""); setTranscript(s.transcript); setEditMode(false); setPending(null);
   }
   // A conversation counts as empty when it's a local (unsaved) one the user
   // hasn't interacted with yet — no transcript turns. Saved conversations
@@ -576,7 +561,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     setPending(intent);
     setContextOpen(true);
     const what = needCv && needJd ? "your CV and the job description" : needCv ? "your CV" : "the job description";
-    sayBot(`Add ${what} and I'll ${INTENT_VERB[intent] ?? "continue"} — paste it below or use “Add CV & JD”.`);
+    sayBot(`Add ${what} and I'll ${INTENT_VERB[intent] ?? "continue"} — paste it below or use the + menu.`);
     return false;
   }
   // Refine — a full-CV, JD-tailored rewrite. Reuses the studio's metered,
@@ -627,7 +612,15 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       if (!response.ok) {
         throw new Error(typeof data.error === "string" ? data.error : data.error?.message ?? "OCC could not analyse your CV.");
       }
-      push(<CardRow><Occ4Review advice={data.advice as OccAdvice} draft={draft} onApply={handleApply} /></CardRow>);
+      push(<CardRow>
+        <Occ4Review advice={data.advice as OccAdvice} draft={draft} onApply={handleApply} />
+        <div className="occ4-chiprow">
+          {(["refine", "simulate", "interview"] as const).map(intent =>
+            <button type="button" className="occ4-chip" key={intent}
+              onClick={() => handleRef.current(intent, CHAT_ACTION_LABEL[intent])}>{CHAT_ACTION_LABEL[intent]}</button>
+          )}
+        </div>
+      </CardRow>);
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "The review failed. Please try again.");
     } finally {
@@ -991,7 +984,10 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     // The v4 Copilot follows the CV Studio's plan rules, however the action was asked for.
     const lock = intent in CHAT_ACTION_LABEL ? actionLock(plan, intent as ChatIntent) : null;
     if (lock) return push(<CardRow>{renderActionLock(CHAT_ACTION_LABEL[intent as ChatIntent], lock)}</CardRow>);
-    if (intent === "simulate") return push(<CardRow>{renderSimulateHandoff()}</CardRow>);
+    if (intent === "simulate") {
+      if (plan === "career") return void runSimulate();
+      return push(<CardRow>{renderSimulateHandoff()}</CardRow>);
+    }
     if (intent === "review") return void runReview(text);
     if (intent === "refine") return void runRefine();
     if (intent === "match") return void runMatch();
@@ -1048,9 +1044,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     sayUser(value);
     // Name the conversation from its first message.
     setConversations((cs) => cs.map((c) => (c.id === activeId && c.title === "New conversation" ? { ...c, title: value.length > 40 ? value.slice(0, 40) + "…" : value } : c)));
-    // An explicit action (a chip or a panel button) always wins. Otherwise the
-    // selected specialist/mode routes the message — except CV Review, which is
-    // Auto: it classifies the message by what you actually asked for.
+    // A tool applies once. The selected agent only routes composer submissions.
     if (intent) return handle(intent, value);
     // Waiting on context (a gated action set `pending`)? Treat a pasted JD or CV
     // as the missing input instead of a command, then the resume effect fires the
@@ -1070,12 +1064,29 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     }
     if (agent === "interview") {
       if (intPhase === "question") return void submitAnswer(value);
-      if (intPhase === "feedback") return sayBot("Tap “Next question” to continue, or switch to CV Review.");
-      return void askQuestion(0);
+      if (intPhase === "feedback") return sayBot("Tap “Next question” to continue, or switch to Auto.");
     }
-    if (agent === "simulate") return void runSimulate();
-    if (agent === "cover") return void runCover();
-    handle(classify(value), value);
+    handle(agent === "auto" ? classify(value) : agent, value);
+  }
+
+  function submitMessage() {
+    const answering = agent === "interview" && intPhase !== "idle";
+    const text = input.trim() || (agent !== "auto" && !answering ? CHAT_ACTION_LABEL[agent] : "");
+    if (!text || busy || loadFailed) return;
+    setContextOpen(false);
+    send(text);
+    setInput("");
+  }
+
+  function chooseTool(tool: typeof TOOLS[number]) {
+    if (tool.id === "cv" || tool.id === "job") {
+      setContextOpen(true);
+      const field = tool.id === "cv" ? cvField : jobField;
+      requestAnimationFrame(() => field.current?.focus());
+      return;
+    }
+    setContextOpen(false);
+    send(tool.label, tool.id);
   }
 
   // Upload an existing CV / JD (PDF, DOCX, TXT) and extract its text via the same
@@ -1150,12 +1161,6 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       onNew={newConversation}
       onOpen={switchConversation}
       onDelete={(id) => void deleteConversation(id)}
-      onAsk={(a) => {
-        if (busy || loadFailed || historyLock.current) return;
-        const lock = actionLock(plan, a.intent);
-        if (lock) { sayUser(a.label); return push(<CardRow>{renderActionLock(a.label, lock)}</CardRow>); }
-        send(a.label, a.intent);
-      }}
       autoSave={autoSave}
       onSave={() => void saveActive()}
       saveLabel={plan ? "Saved chats are on Career" : "Save chat"}
@@ -1169,70 +1174,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
         {(historyError || activeChat?.conflict) && <p role="alert">{historyError || activeChat?.conflict}</p>}
         <header className="occ4-head">
           <button type="button" className="occ4-navtoggle" aria-label="Conversations" ref={navButtonRef} aria-expanded={navOpen} onClick={() => setNavOpen(true)}>☰</button>
-          <div className="occ4-modepick">
-            <button
-              type="button"
-              className="occ4-mode-btn"
-              aria-haspopup="menu"
-              aria-expanded={modeOpen}
-              ref={modeButtonRef}
-              disabled={busy || loadFailed}
-              onClick={() => setModeOpen((o) => !o)}
-            >
-              <span className="occ4-mode-dot" aria-hidden />
-              <span className="occ4-mode-label">{SPECIALISTS.find((s) => s.id === agent)?.label}</span>
-              {agent === DEFAULT_SPECIALIST && <span className="occ4-mode-auto">Auto</span>}
-              <svg className="occ4-mode-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-                <path d="M6 9l6 6 6-6" />
-              </svg>
-            </button>
-            {modeOpen && (
-              <>
-                <button type="button" className="occ4-mode-backdrop" aria-label="Close specialist menu" onClick={() => { setModeOpen(false); modeButtonRef.current?.focus(); }} />
-                <div className="occ4-mode-menu" role="menu" ref={modeMenuRef} onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    setModeOpen(false);
-                    modeButtonRef.current?.focus();
-                  }
-                  if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
-                    e.preventDefault();
-                    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]'));
-                    const index = items.indexOf(document.activeElement as HTMLButtonElement);
-                    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-                    items[next]?.focus();
-                  }
-                }}>
-                  {SPECIALISTS.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={a.id === agent}
-                      className={`occ4-mode-item${a.id === agent ? " on" : ""}`}
-                      onClick={() => {
-                        setAgent(a.id);
-                        setModeOpen(false);
-                        modeButtonRef.current?.focus();
-                        if (a.id !== "interview") setFeedbackRetry(null);
-                        // A specialist runs when picked (Review stays Auto).
-                        if (a.id === "simulate") void runSimulate();
-                        else if (a.id === "interview") void askQuestion(0);
-                        else if (a.id === "cover") void runCover();
-                      }}
-                    >
-                      <span className="occ4-mode-item-top">
-                        <b>{a.label}</b>
-                        {a.id === DEFAULT_SPECIALIST && <span className="occ4-mode-auto">Auto</span>}
-                      </span>
-                      <span className="occ4-mode-desc">{a.desc}</span>
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-          <span className="occ4-preview-note">occ4 · preview</span>
+          <strong className="occ4-chat-title">{activeChat?.title}</strong>
           <span className="occ4-ctx">
             {cvReady ? "CV ✓" : "CV —"} · {roleReady ? "JD ✓" : "JD —"}
           </span>
@@ -1248,9 +1190,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
 
         <div className="occ4-thread" ref={threadRef} aria-busy={busy}>
           <ChatMessage role="bot">
-            Add your CV and the job description, then pick a specialist or ask me to review, simulate the
-            gap, preview a template or draft a cover letter. Everything stays grounded in what&rsquo;s
-            actually in your documents.
+            What would you like to work on? Ask a question or use + to add your CV and a job description.
           </ChatMessage>
           {messages.map((m) => (
             <div key={m.id}>{m.node}</div>
@@ -1276,7 +1216,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                     </svg>
                     {uploading === "cv" ? "Reading…" : "Upload PDF / DOCX / TXT"}
                     <input
-                      type="file"
+                      type="file" aria-label="Upload CV"
                       accept=".pdf,.docx,.txt"
                       disabled={busy || loadFailed}
                       onChange={(e) => void uploadDocument("cv", e)}
@@ -1285,6 +1225,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                 </div>
                 <textarea
                   disabled={busy || loadFailed}
+                  ref={cvField} aria-label="CV text"
                   value={cv}
                   onChange={(e) => { setCv(e.target.value); setCvDocId(null); }}
                   onBlur={structurePastedCv}
@@ -1302,7 +1243,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                     </svg>
                     {uploading === "jobDescription" ? "Reading…" : "Upload PDF / DOCX / TXT"}
                     <input
-                      type="file"
+                      type="file" aria-label="Upload job description"
                       accept=".pdf,.docx,.txt"
                       disabled={busy || loadFailed}
                       onChange={(e) => void uploadDocument("jobDescription", e)}
@@ -1311,6 +1252,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                 </div>
                 <textarea
                   disabled={busy || loadFailed}
+                  ref={jobField} aria-label="Job description"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="…or paste the role's job description"
@@ -1324,48 +1266,11 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
                 </p>
               )}
               <div className="occ4-context-actions">
-                <Button
-                  variant="gold"
-                  size="sm"
-                  disabled={!cvReady || !roleReady || busy || loadFailed}
-                  onClick={() => {
-                    setContextOpen(false);
-                    send("Review my CV against the JD", "review");
-                  }}
-                >
-                  Review my CV
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!cvReady || !roleReady || busy || loadFailed}
-                  onClick={() => {
-                    setContextOpen(false);
-                    send("Keyword coverage", "match");
-                  }}
-                >
-                  Keyword coverage
-                </Button>
-                {(!cvReady || !roleReady) && (
-                  <span className="occ4-context-hint">Add both your CV and the JD to continue.</span>
-                )}
+                <span className="occ4-context-hint">Upload a PDF, DOCX or TXT file, or paste text above.</span>
+                <Button variant="ghost" size="sm" onClick={() => { setContextOpen(false); inputRef.current?.focus(); }}>Done</Button>
               </div>
-              <p className="occ4-context-note">
-                Upload a PDF, DOCX or TXT, or paste text. Used only to run your request — nothing is
-                sent anywhere until you ask for a review or comparison.
-              </p>
             </div>
           )}
-          <div className="occ4-chips">
-            <button type="button" className="occ4-chip" onClick={() => setContextOpen((o) => !o)}>
-              {contextOpen ? "Hide CV & JD" : cvReady && roleReady ? "CV & JD ✓" : "Add CV & JD"}
-            </button>
-            {CHIPS.map((c) => (
-              <button key={c.intent} type="button" className="occ4-chip" title={c.hint} disabled={busy || loadFailed} onClick={() => send(c.label, c.intent)}>
-                {c.label}
-              </button>
-            ))}
-          </div>
           {agent === "interview" && feedbackRetry && (
             <div role="alert" className="occ4-rec-apply">
               <span>Your answer is preserved. Retry feedback without submitting another answer.</span>
@@ -1374,33 +1279,44 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
           )}
           <div className="occ4-box">
             <input
+              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  send(input);
-                  setInput("");
-                }
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) submitMessage();
               }}
               placeholder={
                 running
                   ? "Working…"
                   : agent === "interview" && intPhase === "question"
                     ? "Type your answer…"
-                    : "Ask Orire to do something…"
+                    : agent === "auto" ? "Message Copilot…" : CHAT_ACTION_LABEL[agent]
               }
               aria-label="Message the Career Copilot"
               disabled={busy || loadFailed}
             />
+            <ComposerMenu label="Tools and attachments" items={TOOLS} disabled={busy || loadFailed} onChoose={chooseTool}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M5 12h14M12 5v14" /></svg>
+            </ComposerMenu>
+            <ComposerMenu label={`Agent: ${agentLabel}`}
+              items={COPILOT_AGENTS} selected={agent} disabled={busy || loadFailed}
+              onChoose={item => {
+                if (item.id !== agent) setPending(null);
+                setAgent(item.id);
+                inputRef.current?.focus();
+              }}>
+              <span className="occ4-mode-dot" aria-hidden />
+              <span className="occ4-mode-label">{agentLabel}</span>
+              <svg className="occ4-mode-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </ComposerMenu>
             <button
               type="button"
               className="occ4-send"
               aria-label="Send"
               disabled={busy || loadFailed}
-              onClick={() => {
-                send(input);
-                setInput("");
-              }}
+              onClick={submitMessage}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
                 <path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" />
