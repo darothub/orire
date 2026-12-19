@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { guidancePrompt, validGuidance, wordCeiling } from "@/lib/ai/taskGuidance";
 import type { CVData } from "@/lib/cv/schema";
-import { classify, guidanceFor, refineScope } from "./copilotTask";
+import { classify, guidanceFor, missingDocument, refineScope } from "./copilotTask";
 import { feedbackRequest, questionRequest } from "./interview";
 
 const cv = { experience: [{ company: "Mastercard" }, { company: "Acme Ltd" }], projects: [{ name: "Orire" }] } as unknown as CVData;
@@ -57,5 +57,28 @@ describe("Copilot instructions", () => {
     const ctx = { description: "Backend", cv: "", guidance: { instruction: "Senior Kotlin" } };
     expect(questionRequest(ctx, 1).guidance).toEqual(ctx.guidance);
     expect(feedbackRequest(ctx, 1, "Question", "Answer").guidance).toEqual(ctx.guidance);
+  });
+});
+
+describe("Copilot document requirements", () => {
+  it.each(["default", "interview"] as const)("allows %s with no documents", intent => {
+    expect(missingDocument(intent, false, false)).toBeNull();
+  });
+  it.each(["review", "refine"] as const)("allows %s with the CV alone", intent => {
+    expect(missingDocument(intent, false, false)).toBe("cv");
+    expect(missingDocument(intent, false, true)).toBe("cv");
+    expect(missingDocument(intent, true, false)).toBeNull();
+    expect(missingDocument(intent, true, true)).toBeNull();
+  });
+  it.each(["simulate", "match", "cover"] as const)("collects both documents for %s", intent => {
+    expect(missingDocument(intent, false, false)).toBe("cv");
+    expect(missingDocument(intent, false, true)).toBe("cv");
+    expect(missingDocument(intent, true, false)).toBe("job");
+    expect(missingDocument(intent, true, true)).toBeNull();
+  });
+  it("uses general mode on both interview turns without a JD", () => {
+    const ctx = { description: "", cv: "CV only" };
+    expect(questionRequest(ctx, 0)).toMatchObject({ general: true, cv: "CV only" });
+    expect(feedbackRequest(ctx, 0, "Question", "Answer")).toMatchObject({ general: true, cv: "CV only" });
   });
 });

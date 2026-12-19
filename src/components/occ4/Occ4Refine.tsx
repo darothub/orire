@@ -17,7 +17,8 @@ const Spark = () => (
  * accepted or rejected; applying writes the accepted set into the working draft
  * (via onApply). Fact-grounded: changes only rephrase evidence already in the CV.
  */
-export function Occ4Refine({ changes, onApply }: {
+export function Occ4Refine({ changes, onApply, targeted = true }: {
+  targeted?: boolean;
   changes: CvChange[];
   onApply: (rejected: Set<string>) => boolean;
 }) {
@@ -36,9 +37,9 @@ export function Occ4Refine({ changes, onApply }: {
   }
 
   return (
-    <CopilotCard title="Refine — tailored to the JD" icon={<Spark />} tag={`${changes.length} change${changes.length === 1 ? "" : "s"}`}>
+    <CopilotCard title={targeted ? "Refine — tailored to the JD" : "Refine — suggested edits"} icon={<Spark />} tag={`${changes.length} change${changes.length === 1 ? "" : "s"}`}>
       <p className="occ4-advice-summary">
-        A full-CV pass tailored to the role. Review each change, drop any you don&rsquo;t want, then apply the
+        Review each change, drop any you don&rsquo;t want, then apply the
         rest to your working draft.
       </p>
       {changes.map((c) => (

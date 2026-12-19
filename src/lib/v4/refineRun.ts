@@ -32,7 +32,7 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
     const response = await fetch("/api/ai/refine", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider, model, jobDescription, cv: before, runToken: authz.token, facts: [], guidance }),
+      body: JSON.stringify({ provider, model, jobDescription, cv: before, runToken: authz.token, facts: [], guidance, general: jobDescription === "" }),
       cache: "no-store",
     });
     const data = await response.json();
@@ -43,6 +43,7 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
     const outside = scope ? diffCv(before, candidate).filter(change => !scope.has(change.id)) : [];
     const after = scope ? applyReviewed(before, candidate, outside.map(c => c.id)) : candidate;
     const changes = diffCv(before, after);
+    if (!jobDescription && !changes.length) return { kind: "none", message: "No wording changes suggested for this CV." };
     if (scope && !changes.length) return { kind: "none", message: "There were no supported changes within the requested scope. Your CV is unchanged." };
     return changes.length === 0 ? { kind: "none", message: REFINE_NO_CHANGES } : { kind: "changes", before, after, changes };
   } catch {
