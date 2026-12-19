@@ -42,7 +42,7 @@ import { fetchFeedback, fetchQuestion } from "@/lib/v4/interviewApi";
 import { V4CopilotFrame } from "@/components/v4/V4CopilotFrame";
 import { V4CopilotPanel } from "@/components/v4/V4CopilotPanel";
 import { useUsageStore } from "@/lib/store/usageStore";
-import { classify, guidanceFor, type Intent, type LastResult } from "@/lib/v4/copilotTask";
+import { classify, guidanceFor, missingDocument, type AttachmentKind, type Intent, type LastResult } from "@/lib/v4/copilotTask";
 import { INSTRUCTION_MAX, RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGuidance";
 import type { InterviewContext } from "@/lib/v4/interview";
 import { ComposerMenu } from "./ComposerMenu";
@@ -106,7 +106,7 @@ type ConvSnapshot = {
   intPhase: "idle" | "question" | "feedback"; intIndex: number; intQuestion: InterviewQuestion | null;
   lastStructured: string; transcript: SavedOccTurn[]; cvDocId: string | null;
   feedbackRetry: InterviewAttempt | null;
-  pending: PendingTask | null; lastResult?: LastResult; interviewGuidance?: TaskGuidance;
+  historyStart: number; pending: PendingTask | null; lastResult?: LastResult; interviewGuidance?: TaskGuidance;
 };
 
 /** Integrated V4 conversation, hosted by the V4 shell. */
@@ -119,11 +119,12 @@ export function Occ4Workspace() {
   // present, review/match run on it (serialized) rather than the raw paste.
   const [draft, setDraft] = useState<CVData | null>(null);
   const [description, setDescription] = useState("");
-  const [contextOpen, setContextOpen] = useState(false);
+  const [editor, setEditor] = useState<{
+    kind: AttachmentKind; text: string; name: string; parsed?: ParsedCV | null;
+  } | null>(null);
   const [running, setRunning] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const cvField = useRef<HTMLTextAreaElement>(null);
-  const jobField = useRef<HTMLTextAreaElement>(null);
+  const documentField = useRef<HTMLTextAreaElement>(null);
   const navButtonRef = useRef<HTMLButtonElement>(null);
   const [uploading, setUploading] = useState<null | "cv" | "jobDescription">(null);
   const [uploadError, setUploadError] = useState("");
@@ -162,8 +163,8 @@ export function Occ4Workspace() {
   const [historyLoadFailed, setLoadFailed] = useState(false);
   const loadFailed = historyLoadFailed || !!activeChat?.conflict;
   // An action the user asked for that's waiting on missing CV/JD context. Once
-  // both are present it runs automatically (resume effect), so a gated action
-  // never dead-ends.
+  // the required documents are confirmed the resume effect dispatches it.
+  const [historyStart, setHistoryStart] = useState(0);
   const [pending, setPending] = useState<PendingTask | null>(null);
   const [lastResult, setLastResult] = useState<LastResult>();
   const [interviewGuidance, setInterviewGuidance] = useState<TaskGuidance>();
@@ -223,17 +224,18 @@ export function Occ4Workspace() {
   // `handle` is declared later in render; keep a live ref so the resume effect
   // can dispatch without referencing it before declaration.
   const handleRef = useRef<(intent: Intent, text: string) => void>(() => {});
-  // Wait for Done before consuming a partially typed job description.
+  const missing = pending ? missingDocument(pending.intent, cvReady, roleReady) : null;
+  // Only confirmed attachments can resume a submitted action.
   useEffect(() => {
-    if (busy || loadFailed || contextOpen || !pending || !cvReady || !roleReady) return;
+    if (busy || loadFailed || editor || !pending || missing) return;
     const next = pending;
     const id = requestAnimationFrame(() => {
       setPending(null);
-      setContextOpen(false);
+      setEditor(null);
       handleRef.current(next.intent, next.text);
     });
     return () => cancelAnimationFrame(id);
-  }, [pending, contextOpen, cvReady, roleReady, busy, loadFailed]);
+  }, [pending, editor, missing, busy, loadFailed]);
 
   useEffect(() => subscribeConversationDeleted(markDeleted), []);
 
@@ -295,21 +297,21 @@ export function Occ4Workspace() {
   }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, description]);
 
   function captureSnapshot(): ConvSnapshot {
-    return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry, pending, lastResult, interviewGuidance };
+    return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry, historyStart, pending, lastResult, interviewGuidance };
   }
   function resetActiveState() {
     setLoadFailed(false); setInput(""); setLastResult(undefined); setInterviewGuidance(undefined);
     setMessages([]); setAgent(DEFAULT_SPECIALIST); setCv(""); setCvDocId(null); setDraft(null); setDescription("");
     setCvFileName(""); setRoleFileName(""); setCoverage(null); setTemplateId("aurora");
     setIntPhase("idle"); setIntIndex(0); setIntQuestion(null); setFeedbackRetry(null); lastStructuredRef.current = "";
-    setContextOpen(false); setPreviewOpen(false); setEditMode(false); setUploadError(""); setTranscript([]); setPending(null);
+    setEditor(null); setPreviewOpen(false); setEditMode(false); setUploadError(""); setTranscript([]); setHistoryStart(0); setPending(null);
   }
   function applySnapshot(s: ConvSnapshot) {
     setLoadFailed(false); setInput(s.feedbackRetry?.answer ?? "");
     setMessages(s.messages); setAgent(s.agent); setCv(s.cv); setCvDocId(s.cvDocId); setDraft(s.draft); setDescription(s.description);
     setCvFileName(s.cvFileName); setRoleFileName(s.roleFileName); setCoverage(s.coverage); setTemplateId(s.templateId);
     setIntPhase(s.intPhase); setIntIndex(s.intIndex); setIntQuestion(s.intQuestion); setFeedbackRetry(s.feedbackRetry); lastStructuredRef.current = s.lastStructured;
-    setContextOpen(false); setUploadError(""); setTranscript(s.transcript); setEditMode(false); setPending(s.pending);
+    setEditor(null); setUploadError(""); setTranscript(s.transcript); setHistoryStart(s.historyStart); setEditMode(false); setPending(s.pending);
     setLastResult(s.lastResult); setInterviewGuidance(s.interviewGuidance);
   }
   // A conversation counts as empty when it's a local (unsaved) one the user
@@ -318,9 +320,9 @@ export function Occ4Workspace() {
   function isEmptyConversation(id: string): boolean {
     const c = conversations.find((x) => x.id === id);
     if (!c || c.readOnly || c.backendId) return false;
-    if (id === activeId) return transcript.length === 0;
+    if (id === activeId) return transcript.length === 0 && !cv && !description;
     const snap = snapshots.current.get(id);
-    return !snap || snap.transcript.length === 0;
+    return !snap || (!snap.transcript.length && !snap.cv && !snap.description);
   }
   function stashActiveChat() {
     if (historyLoadFailed) return;
@@ -548,29 +550,13 @@ export function Occ4Workspace() {
   const sayUser = (text: string) => { logTurn("you", text); push(<ChatMessage role="user" avatar="You">{text}</ChatMessage>); };
   const sayBot = (text: string) => { logTurn("OCC", text); push(<ChatMessage role="bot">{text}</ChatMessage>); };
 
-  // What each action does, phrased for the "add context first" prompt.
-const INTENT_VERB: Partial<Record<Intent, string>> = {
-    review: "review your CV against it",
-    refine: "refine your whole CV for it",
-    match: "score your keyword coverage",
-    simulate: "simulate the gap",
-    cover: "draft a cover letter tailored to it",
-    interview: "run the interview",
-    template: "fit it to a template",
-  };
-  // Gate an action on the CV + JD context. When something's missing, remember
-  // the action, open the context panel, and say exactly what to add — the action
-  // then runs itself once both are present (see the resume effect below). This is
-  // what keeps "Refine" from dead-ending: it collects the JD and continues,
-  // instead of telling you to add it and leaving you to re-click. Returns true
-  // when the context is already complete.
   function ensureContext(intent: Intent, text: string): boolean {
-    const needCv = !cvReady, needJd = !roleReady;
-    if (!needCv && !needJd) return true;
+    const required = missingDocument(intent, cvReady, roleReady);
+    if (!required) return true;
     setPending({ intent, text });
-    setContextOpen(true);
-    const what = needCv && needJd ? "your CV and the job description" : needCv ? "your CV" : "the job description";
-    sayBot(`Add ${what} and I'll ${INTENT_VERB[intent] ?? "continue"} — paste it below or use the + menu.`);
+    const both = required === "cv" && missingDocument(intent, true, roleReady) === "job";
+    const what = both ? "your CV and the job description" : required === "cv" ? "your CV" : "the job description";
+    sayBot(`Please add ${what} to continue. I’ll keep your instructions.`);
     return false;
   }
   // Refine — a full-CV, JD-tailored rewrite. Reuses the studio's metered,
@@ -586,14 +572,14 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       if (outcome.kind !== "changes") return sayBot(outcome.message);
       const { before, after, changes } = outcome;
       remember("refine", guidance, JSON.stringify(changes.map(c => ({ field: c.label, wording: c.after }))));
-      push(<CardRow><Occ4Refine changes={changes} onApply={(rejected) => applyRefine(before, after, rejected)} /></CardRow>);
+      push(<CardRow><Occ4Refine targeted={roleReady} changes={changes} onApply={(rejected) => applyRefine(before, after, rejected)} /></CardRow>);
     } finally {
       setRunning(false);
     }
   }
   function applyRefine(before: CVData, after: CVData, rejected: Set<string>): boolean {
     const current = liveDraftRef.current;
-    if (!current || JSON.stringify(current) !== JSON.stringify(before)) return false;
+    if (descriptionRef.current !== description || !current || JSON.stringify(current) !== JSON.stringify(before)) return false;
     const next = applyReviewed(before, after, rejected);
     const text = cvDataToText(next);
     liveDraftRef.current = next;
@@ -607,13 +593,13 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
 
   async function runReview(guidance?: TaskGuidance) {
     setRunning(true);
-    sayBot("Reviewing your CV against the JD…");
+    sayBot(roleReady ? "Reviewing your CV against the job description…" : "Reviewing your CV…");
     try {
       const cvText = draft ? cvDataToText(draft) : cv;
       const response = await fetch("/api/occ/advise", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cv: cvText, description, guidance, saveRun: false, useSavedProfile: false }),
+        body: JSON.stringify({ cv: cvText, description, general: !roleReady, guidance, saveRun: false, useSavedProfile: false }),
         cache: "no-store",
       });
       const data = await response.json();
@@ -664,7 +650,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   // the coverage ring refreshes from the effect above.
   function handleApply(field: CvField, expected: string, replacement: string): boolean {
     const current = liveDraftRef.current;
-    if (!current) return false;
+    if (descriptionRef.current !== description || !current) return false;
     const next = patchCvField(current, field, expected, replacement);
     if (!next) return false;
     // Keep the live reference current for multiple approvals in one click.
@@ -715,19 +701,6 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       return;
     }
     goToStudio(view);
-  }
-
-  // Structure pasted CV text into the working draft in-browser (same heuristic
-  // parser the upload path uses) when the paste box loses focus — so paste users
-  // get the connected flow, not just PDF/DOCX uploaders. Skips re-announcing the
-  // same text.
-  function structurePastedCv() {
-    const text = cv.trim();
-    if (text.length < 50 || !looksLikeCV(text) || text === lastStructuredRef.current) return;
-    const built = cvDataFromParsed(parseCVText(text));
-    lastStructuredRef.current = text;
-    setDraft(built);
-    push(<CardRow>{renderDraftCard(built, "pasted CV")}</CardRow>);
   }
 
   // Templates are an action on the draft, not a specialist: the picker restyles
@@ -855,6 +828,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     }
   }
   function openVersion(doc: SavedDoc, quiet = false) {
+    if (!quiet) { resetDocumentResults(); setEditMode(false); }
     setCvDocId(doc.id);
     const text = cvDataToText(doc.data);
     setDraft(doc.data);
@@ -862,8 +836,8 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     setCv(text);
     lastStructuredRef.current = text;
     setCvFileName(doc.title);
-    setPreviewOpen(true);
-    if (!quiet) sayBot(`Loaded “${doc.title}” as your working draft. Add a job description and I'll review or simulate against it.`);
+    if (!quiet && !pending) setPreviewOpen(true);
+    if (!quiet) sayBot(`Loaded “${doc.title}” as your working draft.`);
   }
 
   async function runSave() {
@@ -1035,7 +1009,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
         body: JSON.stringify({
           message: text,
           // send() queues the new user turn; this render still holds only prior turns.
-          history: transcript,
+          history: transcript.slice(historyStart),
           ...(cvReady ? { cv } : {}),
           ...(roleReady ? { description } : {}),
         }),
@@ -1064,17 +1038,8 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       return void submitAnswer(value, feedbackRetry);
     }
     if (!intent && pending) {
-      if (!roleReady && looksLikeJobDescription(value)) {
-        setDescription(value); setRoleFileName("");
-        return sayBot("Got the job description — using it for this conversation.");
-      }
-      if (!cvReady && looksLikeCV(value)) {
-        setCv(value); setCvDocId(null);
-        const built = cvDataFromParsed(parseCVText(value));
-        lastStructuredRef.current = value;
-        setDraft(built);
-        return push(<CardRow>{renderDraftCard(built, "pasted CV")}</CardRow>);
-      }
+      if (!cvReady && value.length <= 30000 && looksLikeCV(value)) return attach("cv", value, "");
+      if (!roleReady && value.length <= 15000 && !looksLikeCV(value) && looksLikeJobDescription(value)) return attach("job", value, "");
     }
     sayUser(value);
     // Name the conversation from its first message.
@@ -1092,28 +1057,77 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   const answering = agent === "interview" && intPhase !== "idle";
   const canSubmit = !!input.trim() || (agent !== "auto" && !answering);
   const tooLong = !answering && input.trim().length > INSTRUCTION_MAX
-    && !(pending && ((!cvReady && looksLikeCV(input)) || (!roleReady && looksLikeJobDescription(input))));
+    && !(pending && ((!cvReady && input.trim().length <= 30000 && looksLikeCV(input))
+      || (!roleReady && input.trim().length <= 15000 && !looksLikeCV(input) && looksLikeJobDescription(input))));
   function submitMessage() {
     const text = input.trim() || (agent !== "auto" && !answering ? CHAT_ACTION_LABEL[agent] : "");
-    if (!text || busy || loadFailed || tooLong) return;
-    setContextOpen(false);
-    if (!(pending && cvReady && roleReady && !input.trim())) send(text);
+    if (!text || busy || loadFailed || tooLong || editor) return;
+    send(text);
     setInput("");
   }
 
+  function openDocument(kind: AttachmentKind) {
+    setUploadError("");
+    setEditor(kind === "cv" ? { kind, text: cv, name: cvFileName } : { kind, text: description, name: roleFileName });
+    requestAnimationFrame(() => documentField.current?.focus());
+  }
+  function closeDocument() {
+    setEditor(null);
+    setUploadError("");
+    inputRef.current?.focus();
+  }
   function chooseTool(tool: typeof TOOLS[number]) {
-    if (tool.id === "cv" || tool.id === "job") {
-      setContextOpen(true);
-      const field = tool.id === "cv" ? cvField : jobField;
-      requestAnimationFrame(() => field.current?.focus());
-      return;
-    }
-    setContextOpen(false);
+    if (tool.id === "cv" || tool.id === "job") return openDocument(tool.id);
     send(tool.label, tool.id);
   }
 
-  // Upload an existing CV / JD (PDF, DOCX, TXT) and extract its text via the same
-  // /api/parse route occ2 uses — for users who don't have their CV as plain text.
+  function resetDocumentResults() {
+    // Keep visible messages, but do not replay old document context to Auto.
+    setHistoryStart(transcript.length);
+    setCoverage(null);
+    setLastResult(undefined);
+    setFeedbackRetry(null);
+    setIntPhase("idle");
+    setIntQuestion(null);
+    setInterviewGuidance(undefined);
+  }
+  function removeDocument(kind: AttachmentKind) {
+    resetDocumentResults();
+    if (kind === "cv") {
+      setCv(""); setCvDocId(null); setCvFileName(""); setDraft(null);
+      setPreviewOpen(false); setEditMode(false); lastStructuredRef.current = "";
+    } else {
+      setDescription(""); setRoleFileName("");
+    }
+    inputRef.current?.focus();
+  }
+  function attach(kind: AttachmentKind, text: string, name: string, parsed?: ParsedCV | null) {
+    if (kind === "cv") {
+      const built = cvDataFromParsed(parsed ?? parseCVText(text));
+      resetDocumentResults();
+      setCv(text); setCvDocId(null); setCvFileName(name); setDraft(built);
+      lastStructuredRef.current = text;
+      setEditMode(false);
+      push(<CardRow>{renderDraftCard(built, name || "pasted CV")}</CardRow>);
+    } else {
+      resetDocumentResults();
+      setDescription(text); setRoleFileName(name);
+    }
+  }
+  function confirmDocument() {
+    if (!editor || busy || loadFailed) return;
+    const { kind, name, parsed } = editor;
+    const text = editor.text.trim();
+    const isCv = kind === "cv";
+    if (text !== (isCv ? cv : description) || name !== (isCv ? cvFileName : roleFileName)) {
+      if (text.length > (isCv ? 30000 : 15000)) return setUploadError("Please shorten the document before attaching it.");
+      if (isCv && !looksLikeCV(text)) return setUploadError("Include your work experience, skills or education so I can read your CV.");
+      if (!isCv && !looksLikeJobDescription(text)) return setUploadError("Include the role and its requirements or responsibilities (at least 30 characters).");
+      attach(kind, text, name, parsed);
+    }
+    closeDocument();
+  }
+
   async function uploadDocument(kind: "cv" | "jobDescription", event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
@@ -1154,19 +1168,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       if (text.length > limit) throw new Error(`Document text exceeds the ${limit.toLocaleString()} character limit. Please shorten it.`);
       if (kind === "cv" && !looksLikeCV(text)) throw new Error("This document does not look like a CV. Upload a résumé showing work experience, skills or education.");
       if (kind === "jobDescription" && !looksLikeJobDescription(text)) throw new Error("This does not look like a job description. Upload a role with responsibilities or requirements.");
-      if (kind === "cv") {
-        setCv(text); setCvDocId(null);
-        setCvFileName(file.name);
-        // PDF/DOCX carry a parsed structure from /api/parse; a TXT upload is
-        // structured in-browser with the same heuristic parser.
-        const built = cvDataFromParsed(structured ?? parseCVText(text));
-        lastStructuredRef.current = text;
-        setDraft(built);
-        push(<CardRow>{renderDraftCard(built, file.name)}</CardRow>);
-      } else {
-        setDescription(text);
-        setRoleFileName(file.name);
-      }
+      setEditor({ kind: kind === "cv" ? "cv" : "job", text, name: file.name, parsed: structured });
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "Could not read that document.");
     } finally {
@@ -1213,7 +1215,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
 
         <div className="occ4-thread" ref={threadRef} aria-busy={busy}>
           <ChatMessage role="bot">
-            What would you like to work on? Ask a question or use + to add your CV and a job description.
+            What would you like to work on? Ask a question or use + to attach a CV or job description.
           </ChatMessage>
           {messages.map((m) => (
             <div key={m.id}>{m.node}</div>
@@ -1228,69 +1230,47 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
         </div>
 
         <div className="occ4-composer">
-          {contextOpen && (
-            <div className="occ4-context">
+          {pending && missing && !editor && (
+            <div className="occ4-chiprow">
+              <button type="button" className="occ4-chip" disabled={busy || loadFailed} onClick={() => openDocument(missing)}>
+                {missing === "cv" ? "Add CV" : "Add job description"}
+              </button>
+              <button type="button" className="occ4-chip" disabled={busy} onClick={() => setPending(null)}>Cancel request</button>
+            </div>
+          )}
+          {editor && (
+            <div className="occ4-context" role="group" aria-label={editor.kind === "cv" ? "CV attachment" : "Job attachment"}
+              onKeyDown={e => { if (e.key === "Escape" && !busy) closeDocument(); }}>
               <div className="occ4-field">
                 <div className="occ4-field-head">
-                  <span>Your CV</span>
-                  <label className={`occ4-upload${uploading || running ? " disabled" : ""}`}>
+                  <span>{editor.kind === "cv" ? "Your CV" : "Job description"}</span>
+                  <label className={`occ4-upload${busy ? " disabled" : ""}`}>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
                       <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
                     </svg>
-                    {uploading === "cv" ? "Reading…" : "Upload PDF / DOCX / TXT"}
-                    <input
-                      type="file" aria-label="Upload CV"
-                      accept=".pdf,.docx,.txt"
-                      disabled={busy || loadFailed}
-                      onChange={(e) => void uploadDocument("cv", e)}
-                    />
+                    {uploading ? "Reading…" : "Upload PDF / DOCX / TXT"}
+                    <input type="file" aria-label={editor.kind === "cv" ? "Upload CV" : "Upload job description"}
+                      accept=".pdf,.docx,.txt" disabled={busy || loadFailed}
+                      onChange={e => void uploadDocument(editor.kind === "cv" ? "cv" : "jobDescription", e)} />
                   </label>
                 </div>
-                <textarea
-                  disabled={busy || loadFailed}
-                  ref={cvField} aria-label="CV text"
-                  value={cv}
-                  onChange={(e) => { setCv(e.target.value); setCvDocId(null); }}
-                  onBlur={structurePastedCv}
-                  placeholder="…or paste your CV text"
-                  rows={4}
-                />
-                {cvFileName && <p className="occ4-file">✓ {cvFileName}</p>}
+                <textarea disabled={busy || loadFailed} ref={documentField} aria-label={editor.kind === "cv" ? "CV text" : "Job description"}
+                  value={editor.text} onChange={e => {
+                    setUploadError("");
+                    setEditor({ kind: editor.kind, text: e.target.value, name: "" });
+                  }}
+                  placeholder={editor.kind === "cv" ? "…or paste your CV text" : "…or paste the role's job description"} rows={5} />
+                {editor.name && <p className="occ4-file">{editor.name}</p>}
               </div>
-              <div className="occ4-field">
-                <div className="occ4-field-head">
-                  <span>Job description</span>
-                  <label className={`occ4-upload${uploading || running ? " disabled" : ""}`}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-                      <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
-                    </svg>
-                    {uploading === "jobDescription" ? "Reading…" : "Upload PDF / DOCX / TXT"}
-                    <input
-                      type="file" aria-label="Upload job description"
-                      accept=".pdf,.docx,.txt"
-                      disabled={busy || loadFailed}
-                      onChange={(e) => void uploadDocument("jobDescription", e)}
-                    />
-                  </label>
-                </div>
-                <textarea
-                  disabled={busy || loadFailed}
-                  ref={jobField} aria-label="Job description"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="…or paste the role's job description"
-                  rows={4}
-                />
-                {roleFileName && <p className="occ4-file">✓ {roleFileName}</p>}
-              </div>
-              {uploadError && (
-                <p className="occ4-upload-error" role="alert">
-                  {uploadError}
-                </p>
-              )}
+              {uploadError && <p className="occ4-upload-error" role="alert">{uploadError}</p>}
               <div className="occ4-context-actions">
-                <span className="occ4-context-hint">Upload a PDF, DOCX or TXT file, or paste text above.</span>
-                <Button variant="ghost" size="sm" onClick={() => { setContextOpen(false); inputRef.current?.focus(); }}>Done</Button>
+                {editor.kind === "cv" && (
+                  <Button variant="ghost" size="sm" disabled={busy || loadFailed} onClick={() => { closeDocument(); void runLibrary(); }}>
+                    Choose from library
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" disabled={busy} onClick={closeDocument}>Cancel</Button>
+                <Button variant="primary" size="sm" disabled={busy || loadFailed || !editor.text.trim()} onClick={confirmDocument}>Done</Button>
               </div>
             </div>
           )}
@@ -1302,6 +1282,24 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
           )}
           {tooLong && <p role="alert">Use up to {INSTRUCTION_MAX} characters for instructions. Use + for documents.</p>}
           <div className="occ4-box">
+            {(cvReady || roleReady) && (
+              <div className="occ4-documents">
+                {(["cv", "job"] as const).map(kind => {
+                  const isCv = kind === "cv";
+                  if (isCv ? !cvReady : !roleReady) return null;
+                  const label = isCv ? "CV" : "job description";
+                  const name = isCv ? cvFileName || "CV" : roleFileName || "Job description";
+                  return (
+                    <div className="occ4-document" key={kind}>
+                      <button type="button" disabled={busy || loadFailed || !!editor} title={name}
+                        aria-label={`Preview ${label}`} onClick={() => openDocument(kind)}>{name}</button>
+                      <button type="button" disabled={busy || loadFailed || !!editor}
+                        aria-label={`Remove ${label}`} onClick={() => removeDocument(kind)}>×</button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             <input
               ref={inputRef}
               value={input}
@@ -1319,11 +1317,11 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
               aria-label="Message the Career Copilot"
               disabled={busy || loadFailed}
             />
-            <ComposerMenu label="Tools and attachments" items={TOOLS} disabled={busy || loadFailed} onChoose={chooseTool}>
+            <ComposerMenu label="Tools and attachments" items={TOOLS} disabled={busy || loadFailed || !!editor} onChoose={chooseTool}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M5 12h14M12 5v14" /></svg>
             </ComposerMenu>
             <ComposerMenu label={`Agent: ${agentLabel}`}
-              items={COPILOT_AGENTS} selected={agent} disabled={busy || loadFailed}
+              items={COPILOT_AGENTS} selected={agent} disabled={busy || loadFailed || !!editor}
               onChoose={item => {
                 if (item.id !== agent) setPending(null);
                 setAgent(item.id);
@@ -1339,7 +1337,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
               type="button"
               className="occ4-send"
               aria-label="Send"
-              disabled={!canSubmit || tooLong || busy || loadFailed}
+              disabled={!!editor || !canSubmit || tooLong || busy || loadFailed}
               onClick={submitMessage}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -1521,8 +1519,7 @@ function renderDraftCard(cv: CVData, source: string): ReactNode {
       <p className="occ4-advice-summary">
         I read <b>{source}</b> into an editable working draft — {name}
         {title ? `, ${title}` : ""}. {roles} role{roles === 1 ? "" : "s"}, {bullets} bullet
-        {bullets === 1 ? "" : "s"}, {skills} skill{skills === 1 ? "" : "s"}. Add a job description and I&rsquo;ll
-        tailor everything to it.
+        {bullets === 1 ? "" : "s"}, {skills} skill{skills === 1 ? "" : "s"}.
       </p>
       <p className="occ4-disclaimer">
         Structured with the same importer the editor uses — nothing invented. This is your working draft:
@@ -1556,11 +1553,11 @@ function renderCover(letter: CoverLetter): ReactNode {
 /** The line shown when a saved chat is reopened, by what could be brought back. */
 function restoredNote(cv: boolean, job: boolean, cvDeleted: boolean, title?: string): string {
   if (cv && job) return `Here's your saved conversation. I've brought back “${title}” and the job description, so you can carry on.`;
-  if (cv) return `Here's your saved conversation, with “${title}” as your working CV. Add the job description to continue.`;
-  if (job) return "Here's your saved conversation, with its job description. Add your CV to continue working.";
+  if (cv) return `Here's your saved conversation, with “${title}” as your working CV.`;
+  if (job) return "Here's your saved conversation, with its job description.";
   return cvDeleted
     ? "Here's your saved conversation. The CV version it used has been deleted from your library, so add your CV again to continue."
-    : "Here's your saved conversation. Add your CV and the job description to continue working.";
+    : "Here's your saved conversation.";
 }
 
 function renderActionLock(label: string, needs: ActionLock): ReactNode {

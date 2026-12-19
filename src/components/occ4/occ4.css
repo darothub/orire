@@ -216,10 +216,9 @@
   padding: 14px;
   margin-bottom: 11px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
-@media (max-width: 620px) { .occ4-context { grid-template-columns: 1fr; } }
 .occ4-field { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .occ4-field-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--or-ink-soft); }
 .occ4-upload {
@@ -445,3 +444,19 @@
   outline: 2px solid var(--or-violet);
   outline-offset: 2px;
 }
+
+.occ4-context-actions { justify-content: flex-end; gap: 6px; }
+.occ4-context-actions > :nth-last-child(3) { margin-right: auto; }
+.occ4-file { overflow-wrap: anywhere; }
+.occ4-documents { grid-column: 1 / -1; display: flex; gap: 6px; padding: 3px; min-width: 0; }
+.occ4-document {
+  display: flex; min-width: 0; max-width: 100%; background: var(--or-violet-ghost);
+  color: var(--or-violet); border-radius: 12px; align-items: center;
+}
+.occ4-document button {
+  background: transparent; color: inherit; border: 0; font: inherit; font-size: 13px;
+  min-height: 34px; padding: 0 4px 0 12px; border-radius: 10px; cursor: pointer;
+}
+.occ4-document button:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.occ4-document button:last-child { flex: 0 0 32px; padding: 0; font-size: 18px; }
+.occ4-document button:hover { background: var(--or-line); }

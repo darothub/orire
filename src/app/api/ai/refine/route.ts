@@ -30,6 +30,7 @@ interface Body {
   provider?: ProviderId;
   model?: string;
   jobDescription?: string;
+  general?: boolean;
   cv?: CVData;
   runToken?: string;
   facts?: unknown;
@@ -69,7 +70,8 @@ export async function POST(req: Request) {
   if (!body.cv) {
     return NextResponse.json(fail(provider, "Missing CV data."), { status: 400 });
   }
-  if (!(body.jobDescription ?? "").trim()) {
+  const general = body.general === true && body.jobDescription === "";
+  if (!general && (typeof body.jobDescription !== "string" || !body.jobDescription.trim())) {
     return NextResponse.json(fail(provider, "Paste a job description to refine against."), { status: 400 });
   }
 
@@ -117,7 +119,8 @@ export async function POST(req: Request) {
   }
 
   const user = buildPatchPrompt(body.cv, body.jobDescription!, sanitizePromptFacts(body.facts)) + guidancePrompt(body.guidance);
-  const system = body.guidance ? PATCH_SYSTEM + "\n" + GUIDANCE_POLICY + " Limit the patch to the requested sections and entries. Omit unchanged fields." : PATCH_SYSTEM;
+  const system = (body.guidance ? PATCH_SYSTEM + "\n" + GUIDANCE_POLICY + " Limit the patch to the requested sections and entries. Omit unchanged fields." : PATCH_SYSTEM)
+    + (general ? " No job description is supplied. Improve clarity, concision and impact using the CV alone. Ignore role matching and never invent a target role or new facts." : "");
 
   // One provider attempt on orire's managed key (or the dev mock). The prompt
   // is provider-agnostic and deterministic, so a failover produces a comparable,

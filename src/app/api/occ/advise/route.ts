@@ -32,8 +32,9 @@ export async function POST(req: Request) {
   try { body = await req.json(); } catch { return response({ error: "Invalid JSON" }, 400); }
   if (!body || typeof body !== "object" || Array.isArray(body)) return response({ error: "Invalid request" }, 400);
   const { guidance, perspective, cv, description, goal, saveRun, useSavedProfile } = body as Record<string, unknown>;
+  const general = (body as Record<string, unknown>).general === true && description === "" && perspective === undefined;
   if (!validGuidance(guidance) || (perspective !== undefined && perspective !== "simulation") || typeof cv !== "string" || typeof description !== "string" ||
-      cv.trim().length < 30 || description.trim().length < 30 ||
+      cv.trim().length < 30 || (!general && description.trim().length < 30) ||
       cv.length > 30000 || description.length > 15000 ||
       (goal !== undefined && (typeof goal !== "string" || goal.length > 300)) ||
       (saveRun !== undefined && typeof saveRun !== "boolean") ||
@@ -42,13 +43,13 @@ export async function POST(req: Request) {
   }
   // Tool step 1: deterministic, auditable comparison; tool output becomes
   // context for the reasoning model, not a claim of candidate qualifications.
-  const comparison = analyzeEvidence(cv, description);
+  const comparison = general ? null : analyzeEvidence(cv, description);
   const profile = useSavedProfile === true
     ? await prisma.occCareerProfile.findUnique({ where: { userId: access.userId } })
     : null;
   const careerContext = buildCareerContext(useSavedProfile === true, profile, typeof goal === "string" ? goal : "");
   const user = JSON.stringify({
-    task: "Analyze the role against the supplied CV only; propose verification questions and edits, no automatic changes",
+    task: general ? "Review the CV for structure, clarity and evidence of impact." : "Analyze the role against the supplied CV only; propose verification questions and edits, no automatic changes",
     ...careerContext,
     guidance,
     cv,
@@ -65,7 +66,8 @@ export async function POST(req: Request) {
     // Tool step 2: reuse Orire's existing managed provider and failover.
     // Non-deterministic sampling is avoided and provider choice is server-owned.
     const served = await runRoutedWithFailover("agent-analyze", {
-      system: SYSTEM + (guidance ? "\n" + GUIDANCE_POLICY : "")
+      system: (general ? SYSTEM.replace("specific requirement from target role", "CV quality criterion")
+        + " No target role is supplied. Evaluate general CV quality. Never invent job requirements or claim a job match." : SYSTEM) + (guidance ? "\n" + GUIDANCE_POLICY : "")
         + (perspective === "simulation" ? " In the summary answer the requested perspective using evidenceTool and quoted CV evidence. Explain strengths and gaps without predictions or invented scores." : ""),
       user,
       opts: { ...DETERMINISTIC, maxTokens: 1800 },

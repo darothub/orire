@@ -30,13 +30,14 @@ export async function POST(req: Request) {
   try { payload = await req.json(); } catch { return respond({ error: "Invalid JSON" }, 400); }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return respond({ error: "Invalid request" }, 400);
   const { guidance, mode, cv, description, question, answer, turnIndex } = payload as Record<string, unknown>;
+  const general = (payload as Record<string, unknown>).general === true && description === "";
   if (!validGuidance(guidance) || (mode !== "question" && mode !== "feedback") ||
-      typeof description !== "string" || description.trim().length < 30 || description.length > 15000 ||
+      typeof description !== "string" || (!general && description.trim().length < 30) || description.length > 15000 ||
       (cv !== undefined && (typeof cv !== "string" || cv.length > 30000)) ||
       !Number.isInteger(turnIndex) || typeof turnIndex !== "number" || turnIndex < 0 || turnIndex >= MAX_INTERVIEW_TURNS ||
       (mode === "feedback" && (typeof question !== "string" || question.trim().length < 15 || question.length > 400 ||
         typeof answer !== "string" || answer.trim().length < 20 || answer.length > 4000))) {
-    return respond({ error: "Provide a target role and a valid interview question or answer." }, 400);
+    return respond({ error: "Check the interview details and any attached job description." }, 400);
   }
   const { provider } = routeTask("agent-analyze");
   const limited = await aiRateLimit(req, provider, access.userId);
@@ -64,7 +65,8 @@ export async function POST(req: Request) {
       ...(mode === "feedback" ? { question, candidateAnswer: answer } : {}),
     });
     const served = await runRoutedWithFailover("agent-analyze", {
-      system: guidance ? SYSTEM + "\n" + GUIDANCE_POLICY + " Tailor the interview topic and difficulty to the requested role, seniority and subject. Assess only the actual answer." : SYSTEM,
+      system: (guidance ? SYSTEM + "\n" + GUIDANCE_POLICY + " Tailor the interview topic and difficulty to the requested role, seniority and subject. Assess only the actual answer." : SYSTEM)
+        + (general ? " No job description is supplied. Use the requested subject or supplied CV if available. Otherwise practise transferable interview skills without assuming a role, employer or experience." : ""),
       user,
       opts: { ...DETERMINISTIC, maxTokens: 900 },
     });

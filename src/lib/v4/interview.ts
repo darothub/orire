@@ -16,11 +16,11 @@ export const answerReady = (answer: string) => answer.trim().length >= ANSWER_MI
 export interface InterviewContext { description: string; cv: string; guidance?: TaskGuidance }
 
 export function questionRequest(ctx: InterviewContext, turnIndex: number) {
-  return { mode: "question" as const, description: ctx.description, ...(ctx.guidance ? { guidance: ctx.guidance } : {}), ...(ctx.cv ? { cv: ctx.cv } : {}), turnIndex };
+  return { mode: "question" as const, description: ctx.description, ...(ctx.description === "" ? { general: true } : {}), ...(ctx.guidance ? { guidance: ctx.guidance } : {}), ...(ctx.cv ? { cv: ctx.cv } : {}), turnIndex };
 }
 
 export function feedbackRequest(ctx: InterviewContext, turnIndex: number, question: string, answer: string) {
-  return { mode: "feedback" as const, description: ctx.description, ...(ctx.guidance ? { guidance: ctx.guidance } : {}), ...(ctx.cv ? { cv: ctx.cv } : {}), question, answer, turnIndex };
+  return { mode: "feedback" as const, description: ctx.description, ...(ctx.description === "" ? { general: true } : {}), ...(ctx.guidance ? { guidance: ctx.guidance } : {}), ...(ctx.cv ? { cv: ctx.cv } : {}), question, answer, turnIndex };
 }
 
 /** "Question 2 of 5" and the topic it covers. */

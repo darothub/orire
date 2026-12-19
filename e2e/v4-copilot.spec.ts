@@ -23,6 +23,11 @@ async function openContext(page: Page) {
   await page.getByRole("menuitem", { name: "Upload CV" }).click();
 }
 
+async function openJob(page: Page) {
+  await page.getByRole("button", { name: "Tools and attachments" }).click();
+  await page.getByRole("menuitem", { name: "Add job description" }).click();
+}
+
 test.describe("v4 Copilot", () => {
   test.skip(process.env.ORIRE_OCC_ENABLED !== "true" || process.env.ORIRE_V4_ROLLOUT_MODE !== "public", "Run with ORIRE_OCC_ENABLED=true");
 
@@ -81,6 +86,8 @@ test.describe("v4 Copilot", () => {
     async function context(cv: string, jd: string) {
       await openContext(page);
       await page.getByPlaceholder("…or paste your CV text").fill(cv);
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      await openJob(page);
       await page.getByPlaceholder("…or paste the role's job description").fill(jd);
       await page.getByRole("button", { name: "Done", exact: true }).click();
     }
@@ -113,6 +120,90 @@ test.describe("v4 Copilot", () => {
       { role: "OCC", text: "Response 2" },
     ] });
     await testInfo.attach("multi-turn-context-isolation", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
+  test("independent attachment previews, cancellation and removal preserve the other document and input", async ({ page }, testInfo) => {
+    await openCopilot(page);
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const cv = "Jane Example\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL";
+    const job = "We are hiring a backend engineer. Responsibilities include Java services and database development.";
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const field = page.getByRole("textbox", { name: "CV text" });
+    const role = page.getByRole("textbox", { name: "Job description" });
+    await input.fill("Keep this draft");
+    await openJob(page);
+    await expect(field).toHaveCount(0);
+    await role.fill(job);
+    await button("Done").click();
+    await expect(button("Preview CV")).toHaveCount(0);
+    await openContext(page);
+    await expect(role).toHaveCount(0);
+    await page.getByLabel("Upload CV", { exact: true }).setInputFiles({ name: "Jane-CV.txt", mimeType: "text/plain", buffer: Buffer.from(cv) });
+    await expect(field).toHaveValue(cv);
+    await testInfo.attach("desktop-cv-only-editor", { body: await page.screenshot(), contentType: "image/png" });
+    await button("Done").click();
+    await button("Preview CV").click();
+    await field.fill("discard me");
+    await field.press("Escape");
+    await button("Preview CV").click();
+    await expect(field).toHaveValue(cv);
+    await button("Done").click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(button("Remove CV")).toBeInViewport();
+    await expect(button("Remove job description")).toBeInViewport();
+    await testInfo.attach("mobile-attachments", { body: await page.screenshot(), contentType: "image/png" });
+    await button("Remove CV").click();
+    await expect(button("Preview CV")).toHaveCount(0);
+    await button("Preview job description").click();
+    await expect(role).toHaveValue(job);
+    await testInfo.attach("mobile-job-only-editor", { body: await page.screenshot(), contentType: "image/png" });
+    await button("Done").click();
+    await button("Remove job description").click();
+    await expect(page.locator(".occ4-document")).toHaveCount(0);
+    await expect(input).toHaveValue("Keep this draft");
+  });
+
+  test("CV-only review and refinement run without role matching", async ({ page }) => {
+    let calls = 0;
+    let matches = 0;
+    await page.route("**/api/occ/match", async route => { matches++; await route.fulfill({ json: {} }); });
+    await page.route("**/api/occ/advise", async route => {
+      calls++;
+      expect(route.request().postDataJSON()).toMatchObject({ description: "", general: true });
+      await route.fulfill({ json: { advice: { summary: "General quality feedback", recommendations: [], nextSteps: [] } } });
+    });
+    await page.route("**/api/ai/refine", async route => {
+      expect(route.request().postDataJSON()).toMatchObject({ jobDescription: "", general: true });
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: "Developed payment services using Java for clients." }) } });
+    });
+    await openCopilot(page);
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await input.fill("Review my CV");
+    await input.press("Enter");
+    await page.getByRole("button", { name: "Add CV", exact: true }).click();
+    await page.getByRole("textbox", { name: "CV text" }).fill("Jane Example\nSoftware Engineer\nSummary\nDeveloped Java payment services for clients.\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    expect(calls).toBe(0);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.getByText("General quality feedback")).toBeVisible();
+    await input.fill("Refine my CV");
+    await input.press("Enter");
+    await expect(page.getByText("Refine — suggested edits")).toBeVisible();
+    expect(calls).toBe(1);
+    expect(matches).toBe(0);
+  });
+
+  test("interview practice can start with neither document", async ({ page }) => {
+    await page.route("**/api/occ/interview", async route => {
+      const body = route.request().postDataJSON();
+      expect(body).toMatchObject({ mode: "question", description: "", general: true });
+      expect(body.cv).toBeUndefined();
+      await route.fulfill({ json: { question: { question: "How do you prioritise competing tasks?", focus: "Organisation", answerStarters: ["Give an example.", "Describe your approach."] } } });
+    });
+    await openCopilot(page);
+    await page.getByRole("button", { name: "Agent: Auto" }).click();
+    await page.getByRole("menuitemradio", { name: /Interview Coach/ }).click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByText("How do you prioritise competing tasks?")).toBeVisible();
   });
 
   test("invalid uploads preserve context and delayed parsing locks conversation switching", async ({ page }, testInfo) => {
@@ -247,7 +338,10 @@ test.describe("v4 Copilot", () => {
     await page.getByRole("menuitemradio", { name: /^Cover Letter/ }).click();
     await input.fill(brief);
     await send.click();
+    await page.getByRole("button", { name: "Add CV", exact: true }).click();
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: "Add job description", exact: true }).click();
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
     expect(requests).toHaveLength(0);
     await page.getByRole("button", { name: "Done", exact: true }).click();
@@ -273,6 +367,8 @@ test.describe("v4 Copilot", () => {
     await openCopilot(page);
     await openContext(page);
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await openJob(page);
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await page.getByRole("button", { name: "Agent: Auto" }).click();
@@ -303,6 +399,8 @@ test.describe("v4 Copilot", () => {
     await openCopilot(page);
     await openContext(page);
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nWork Experience\nTeacher at Example School\nSkills: Mathematics and teaching");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await openJob(page);
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a teacher. Responsibilities include mathematics lessons and curriculum planning.");
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await page.locator(".occ4-mode-btn").click();
@@ -345,6 +443,8 @@ test.describe("v4 Copilot", () => {
     await openCopilot(page);
     await openContext(page);
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await openJob(page);
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
     await page.getByRole("button", { name: "Done", exact: true }).click();
     const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
@@ -387,6 +487,8 @@ test.describe("v4 Copilot", () => {
     await openCopilot(page);
     await openContext(page);
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await openJob(page);
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await page.getByRole("button", { name: "Agent: Auto" }).click();

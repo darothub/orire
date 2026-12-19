@@ -4,6 +4,15 @@ import type { CVData } from "@/lib/cv/schema";
 import { CHAT_ACTION_LABEL } from "./copilot";
 
 export type Intent = ChatIntent | "template" | "save" | "library" | "export" | "applications" | "default";
+export type AttachmentKind = "cv" | "job";
+
+/** Resolve in collection order. A general interview needs neither document. */
+export function missingDocument(intent: Intent, cvReady: boolean, roleReady: boolean): AttachmentKind | null {
+  const targeted = intent === "simulate" || intent === "match" || intent === "cover";
+  if (!cvReady && (targeted || intent === "review" || intent === "refine")) return "cv";
+  return targeted && !roleReady ? "job" : null;
+}
+
 export type LastResult = { intent: ChatIntent; instruction: string; result: string; cv: string; description: string };
 
 export function guidanceFor(intent: ChatIntent, text: string, last?: LastResult): TaskGuidance | undefined {

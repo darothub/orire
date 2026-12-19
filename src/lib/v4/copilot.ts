@@ -3,7 +3,7 @@ import type { ChatIntent } from "@/lib/occ/chat";
 
 export const COPILOT_AGENTS = [
   { id: "auto", label: "Auto", hint: "Choose the best action for each message" },
-  { id: "review", label: "CV Review", hint: "Get feedback on your CV for a role" },
+  { id: "review", label: "CV Review", hint: "Get general or role-specific CV feedback" },
   { id: "simulate", label: "Simulate", hint: "Compare your CV with the job requirements" },
   { id: "refine", label: "Refine", hint: "Review suggested edits to your CV" },
   { id: "interview", label: "Interview Coach", hint: "Practise questions and get feedback" },

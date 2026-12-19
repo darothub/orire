@@ -99,7 +99,7 @@ export function buildStructurePrompt(rawText: string): string {
  * and the same factGround pass runs over it unchanged.
  * ------------------------------------------------------------------ */
 
-export const PATCH_SYSTEM = `You are a meticulous CV editor. You tailor an existing CV to a target job description.
+export const PATCH_SYSTEM = `You are a meticulous CV editor. Improve an existing CV and tailor it to the target job description when supplied.
 
 You will receive the SOURCE CV with each experience and project pre-numbered like [#0], [#1].
 Return ONLY a compact JSON "patch" of the content you want to CHANGE — never the whole CV.
@@ -181,12 +181,9 @@ export function buildPatchPrompt(
     indexedSource(cv),
     "",
     ...confirmed,
-    "TARGET JOB DESCRIPTION:",
-    "```",
-    jobDescription.trim(),
-    "```",
+    ...(jobDescription.trim() ? ["TARGET JOB DESCRIPTION:", "```", jobDescription.trim(), "```"] : ["GENERAL CV EDIT (no target job)"]),
     "",
-    "Produce a wording-only tailoring patch. Do not add, remove, reorder or reassign CV entries; obey every fact-grounding rule.",
+    "Produce a wording-only patch. Do not add, remove, reorder or reassign CV entries; obey every fact-grounding rule.",
     PATCH_SCHEMA_HINT,
   ].join("\n");
 }
