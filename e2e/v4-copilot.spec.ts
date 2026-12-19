@@ -140,7 +140,7 @@ test.describe("v4 Copilot", () => {
     await expect(role).toHaveCount(0);
     await page.getByLabel("Upload CV", { exact: true }).setInputFiles({ name: "Jane-CV.txt", mimeType: "text/plain", buffer: Buffer.from(cv) });
     await expect(field).toHaveValue(cv);
-    await testInfo.attach("desktop-cv-only-editor", { body: await page.screenshot(), contentType: "image/png" });
+    await testInfo.attach("desktop-cv-only-editor", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await button("Done").click();
     await button("Preview CV").click();
     await field.fill("discard me");
@@ -151,12 +151,13 @@ test.describe("v4 Copilot", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(button("Remove CV")).toBeInViewport();
     await expect(button("Remove job description")).toBeInViewport();
-    await testInfo.attach("mobile-attachments", { body: await page.screenshot(), contentType: "image/png" });
+    await testInfo.attach("mobile-attachments", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await expect(page.locator(".occ4-composer")).toBeInViewport({ ratio: 1 });
     await button("Remove CV").click();
     await expect(button("Preview CV")).toHaveCount(0);
     await button("Preview job description").click();
     await expect(role).toHaveValue(job);
-    await testInfo.attach("mobile-job-only-editor", { body: await page.screenshot(), contentType: "image/png" });
+    await testInfo.attach("mobile-job-only-editor", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await button("Done").click();
     await button("Remove job description").click();
     await expect(page.locator(".occ4-document")).toHaveCount(0);

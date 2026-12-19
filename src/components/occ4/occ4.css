@@ -451,12 +451,12 @@
 .occ4-documents { grid-column: 1 / -1; display: flex; gap: 6px; padding: 3px; min-width: 0; }
 .occ4-document {
   display: flex; min-width: 0; max-width: 100%; background: var(--or-violet-ghost);
-  color: var(--or-violet); border-radius: 12px; align-items: center;
+  color: var(--or-ink); border-radius: 12px; align-items: center;
 }
 .occ4-document button {
   background: transparent; color: inherit; border: 0; font: inherit; font-size: 13px;
   min-height: 34px; padding: 0 4px 0 12px; border-radius: 10px; cursor: pointer;
 }
 .occ4-document button:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.occ4-document button:last-child { flex: 0 0 32px; padding: 0; font-size: 18px; }
+.occ4-document button:last-child { color: var(--or-violet-soft); flex: 0 0 34px; padding: 0; font-size: 18px; }
 .occ4-document button:hover { background: var(--or-line); }
