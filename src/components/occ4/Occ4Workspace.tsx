@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
 import { persistView } from "@/lib/store/viewStore";
+import { restoreResume } from "@/lib/v4/copilotResume";
 import { detectPaste } from "@/lib/v4/copilotPaste";
 import { looksLikeCV, looksLikeJobDescription } from "@/lib/occ/document-validation";
 import { MAX_INTERVIEW_TURNS, type InterviewQuestion, type InterviewFeedback } from "@/lib/occ/interview";
@@ -92,8 +93,8 @@ const Spark = () => (
 
 // A conversation is scoped to one CV + JD. occ4 keeps several in memory and
 // swaps the full working state when you switch — so you can tailor for a few
-// jobs in parallel. (Cross-reload/device persistence of the transcript is a
-// follow-up that reuses /api/occ/conversations.)
+// jobs in parallel. Only the transcript, saved references and safe composer
+// settings survive a reload. Pending actions never run on restore.
 type ConvMeta = { id: string; title: string; backendId?: string; readOnly?: boolean; saveError?: boolean; conflict?: string };
 type ChatWriter = {
   backendId?: string;
@@ -111,6 +112,7 @@ type ConvSnapshot = {
   lastStructured: string; transcript: SavedOccTurn[]; cvDocId: string | null;
   feedbackRetry: InterviewAttempt | null;
   revision: symbol;
+  temporaryJob: boolean; missingDraft: boolean;
   historyStart: number; pending: PendingTask | null; lastResult?: LastResult; interviewGuidance?: TaskGuidance;
 };
 
@@ -131,9 +133,16 @@ export function Occ4Workspace() {
   const reviewSources = useRef(new WeakMap<CVData, Proposals>());
   const [description, setDescription] = useState("");
   const [editor, setEditor] = useState<{
-    instruction?: string; kind: AttachmentKind; text: string; name: string; parsed?: ParsedCV | null;
+    temporary?: boolean; instruction?: string; kind: AttachmentKind; text: string; name: string; parsed?: ParsedCV | null;
   } | null>(null);
-  const [running, setRunning] = useState(false);
+  const [running, setRunningState] = useState(false);
+  // State disables controls on the next render. Lock immediately as well so
+  // repeated submit events in the same frame cannot spend a second credit.
+  const requestLock = useRef(false);
+  function setRunning(value: boolean) {
+    requestLock.current = value;
+    setRunningState(value);
+  }
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const documentField = useRef<HTMLTextAreaElement>(null);
   const navButtonRef = useRef<HTMLButtonElement>(null);
@@ -181,6 +190,8 @@ export function Occ4Workspace() {
   // stashed. Reattaching identical text must never resurrect old approvals.
   const [revision, setRevision] = useState(() => Symbol());
   const liveRevision = useRef(revision);
+  const [temporaryJob, setTemporaryJob] = useState(false);
+  const [missingDraft, setMissingDraft] = useState(false);
   const [historyStart, setHistoryStart] = useState(0);
   const [pending, setPending] = useState<PendingTask | null>(null);
   const [lastResult, setLastResult] = useState<LastResult>();
@@ -203,7 +214,10 @@ export function Occ4Workspace() {
     deletedBackendIds.current.add(id);
     setDeletedIds(new Set(deletedBackendIds.current));
   }
-  const saveSig = () => JSON.stringify([transcript, cvDocId, roleReady ? description : ""]);
+  const draftMissing = missingDraft || (!!draft && !cvDocId);
+  const resume = { composerMode: agent, historyStart, draftMissing, temporaryJob };
+  const savedJob = !temporaryJob && description.trim().length >= 30 ? description : "";
+  const saveSig = () => JSON.stringify([transcript, cvDocId, savedJob, resume]);
 
   // Every plan can chat with its own reply allowance. Some actions need a higher plan.
   const plan = useUsageStore((st) => st.summary?.plan);
@@ -216,6 +230,7 @@ export function Occ4Workspace() {
   // conversations is locked so a resolving run can't write into another thread.
   const busy = running || !!uploading || historyBusy;
   const startDraft = useCallback((source: CVData | null) => {
+    setMissingDraft(false);
     setOriginal(source);
     setPast([]);
     setProposals(null);
@@ -223,6 +238,7 @@ export function Occ4Workspace() {
   }, []);
   const resetActiveState = useCallback(() => {
     startDraft(null);
+    setTemporaryJob(false);
     setRevision(Symbol());
     setLoadFailed(false); setInput(""); setLastResult(undefined); setInterviewGuidance(undefined);
     setMessages([]); setAgent(DEFAULT_SPECIALIST); setCv(""); setCvDocId(null); setDraft(null); setDescription("");
@@ -329,13 +345,14 @@ export function Occ4Workspace() {
     return () => clearTimeout(t);
     // saveActive reads the latest state through its own closure on each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, description]);
+  }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, savedJob, agent, historyStart, draftMissing, temporaryJob]);
 
   function captureSnapshot(): ConvSnapshot {
-    return { original, past, proposals, messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry, revision, historyStart, pending, lastResult, interviewGuidance };
+    return { temporaryJob, missingDraft, original, past, proposals, messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry, revision, historyStart, pending, lastResult, interviewGuidance };
   }
 
   function applySnapshot(s: ConvSnapshot) {
+    setTemporaryJob(s.temporaryJob); setMissingDraft(s.missingDraft);
     setOriginal(s.original); setPast(s.past); setProposals(s.proposals); setConfirmation(null);
     setRevision(s.revision);
     setLoadFailed(false); setInput(s.feedbackRetry?.answer ?? "");
@@ -453,6 +470,7 @@ export function Occ4Workspace() {
     }
   }
   async function loadSavedTranscript(backendId: string) {
+    if (historyLock.current) return;
     historyLock.current = true;
     setHistoryBusy(true);
     try {
@@ -468,12 +486,20 @@ export function Occ4Workspace() {
       // Bring back what the chat was about: the saved CV version and the job description.
       const ctx = data.context as { jobDescription?: string | null; cvDocumentId?: string | null; cv?: SavedDoc | null } | undefined;
       const job = typeof ctx?.jobDescription === "string" && ctx.jobDescription.trim().length >= 30 ? ctx.jobDescription : "";
-      const doc = ctx?.cv ?? null;
+      const deleted = !!ctx?.cvDocumentId && !ctx.cv;
+      const restored = restoreResume(data.conversation, msgs.length, deleted);
+      setHistoryError("");
+      setLoadFailed(false);
+      setHistoryStart(restored.historyStart);
+      setAgent(restored.composerMode);
+      setTemporaryJob(restored.temporaryJob);
+      setMissingDraft(restored.draftMissing || deleted);
+      const doc = restored.draftMissing ? null : ctx?.cv ?? null;
       if (job) { setDescription(job); setRoleFileName(""); }
       if (doc) openVersion(doc, true);
       // Restoration notice is presentation only; never insert it into saved history.
-      savedSig.current.set(backendId, JSON.stringify([msgs.map(m => ({ role: m.sender === "you" ? "you" : "OCC", text: m.text })), doc?.id ?? null, job]));
-      push(<ChatMessage role="bot">{restoredNote(!!doc, !!job, !!ctx?.cvDocumentId && !doc, doc?.title)}</ChatMessage>);
+      savedSig.current.set(backendId, JSON.stringify([msgs.map(m => ({ role: m.sender === "you" ? "you" : "OCC", text: m.text })), doc?.id ?? null, job, { ...restored, draftMissing: restored.draftMissing || deleted }]));
+
       for (const m of msgs) {
         push(
           <ChatMessage role={m.sender === "you" ? "user" : "bot"} avatar={m.sender === "you" ? "You" : undefined}>
@@ -481,9 +507,15 @@ export function Occ4Workspace() {
           </ChatMessage>,
         );
       }
+      push(<ChatMessage role="bot">
+        {restoredNote(!!doc, !!job, deleted, doc?.title)}
+        {restored.draftMissing && " Your unsaved CV was temporary. Attach it again or choose a saved version."}
+        {restored.temporaryJob && " The job description was temporary. Add it again for a targeted response."}
+        {" No AI request was repeated."}
+      </ChatMessage>);
     } catch {
       setLoadFailed(true);
-      setHistoryError("Could not load this conversation. Reload before continuing.");
+      setHistoryError("Could not load this conversation.");
     } finally {
       historyLock.current = false;
       setHistoryBusy(false);
@@ -515,7 +547,7 @@ export function Occ4Workspace() {
       const payload = {
         id, expectedUpdatedAt: id ? savedVersions.current.get(id) : undefined,
         title, primaryAgent: "review", usedAgents: ["review"], turns: transcript,
-        context: { cvDocumentId: cvDocId, jobDescription: roleReady ? description : null },
+        resume, context: { cvDocumentId: cvDocId, jobDescription: savedJob || null },
       };
       let sig = latest;
       let body = JSON.stringify(payload);
@@ -620,7 +652,8 @@ export function Occ4Workspace() {
     if (actionBlocked.current || liveRevision.current !== revision || liveDraftRef.current !== before) return false;
     const checkpoint = { ...sourceRef.current, draft: before };
     setPast(items => [...items.slice(-19), checkpoint]);
-    replaceDraft(next, cvDataToText(next), checkpoint.docId);
+    // An edited draft no longer matches the saved version. Undo restores its reference.
+    replaceDraft(next, cvDataToText(next), null);
     if (!inline) { setEditMode(false); setPreviewOpen(true); }
     return true;
   }
@@ -938,6 +971,7 @@ export function Occ4Workspace() {
   }
 
   async function runSave() {
+    if (requestLock.current) return;
     if (!draft) return sayBot("There's no working draft to save yet — import a CV first.");
     setPreviewOpen(false);
     setRunning(true);
@@ -1073,7 +1107,7 @@ export function Occ4Workspace() {
   }
 
   function handle(intent: Intent, text: string) {
-    if (busy || loadFailed || historyLock.current) return;
+    if (busy || loadFailed || historyLock.current || requestLock.current) return;
     // The v4 Copilot follows the CV Studio's plan rules, however the action was asked for.
     const lock = intent in CHAT_ACTION_LABEL ? actionLock(plan, intent as ChatIntent) : null;
     if (lock) return push(<CardRow>{renderActionLock(CHAT_ACTION_LABEL[intent as ChatIntent], lock)}</CardRow>);
@@ -1138,7 +1172,7 @@ export function Occ4Workspace() {
 
   function send(text: string, intent?: Intent) {
     const value = text.trim();
-    if (!value || busy || loadFailed || historyLock.current || interviewLock.current) return;
+    if (!value || requestLock.current || busy || loadFailed || historyLock.current || interviewLock.current) return;
     if (!intent && agent === "interview" && feedbackRetry && value === feedbackRetry.answer) {
       return void submitAnswer(value, feedbackRetry);
     }
@@ -1166,7 +1200,7 @@ export function Occ4Workspace() {
   const tooLong = !answering && !candidate && !editor && input.trim().length > INSTRUCTION_MAX;
   function submitMessage() {
     const text = input.trim() || (agent !== "auto" && !answering ? CHAT_ACTION_LABEL[agent] : "");
-    if (!text || busy || loadFailed || tooLong || editor) return;
+    if (!text || busy || loadFailed || tooLong || editor || requestLock.current) return;
     if (candidate) {
       setUploadError("");
       setEditor({ ...candidate, name: "" });
@@ -1218,7 +1252,7 @@ export function Occ4Workspace() {
       setCv(""); setCvDocId(null); setCvFileName(""); setDraft(null);
       setPreviewOpen(false); setEditMode(false); lastStructuredRef.current = "";
     } else {
-      setDescription(""); setRoleFileName("");
+      setTemporaryJob(false); setDescription(""); setRoleFileName("");
     }
     inputRef.current?.focus();
   }
@@ -1249,6 +1283,7 @@ export function Occ4Workspace() {
       if (!isCv && !looksLikeJobDescription(text)) return setUploadError("Include the role and its requirements or responsibilities (at least 30 characters).");
       attach(kind, text, name, parsed);
     }
+    if (!isCv) setTemporaryJob(editor.temporary ?? temporaryJob);
     if (instruction !== undefined) {
       setInput("");
       if (task) {
@@ -1301,7 +1336,7 @@ export function Occ4Workspace() {
       if (text.length > limit) throw new Error(`Document text exceeds the ${limit.toLocaleString()} character limit. Please shorten it.`);
       if (kind === "cv" && !looksLikeCV(text)) throw new Error("This document does not look like a CV. Upload a résumé showing work experience, skills or education.");
       if (kind === "jobDescription" && !looksLikeJobDescription(text)) throw new Error("This does not look like a job description. Upload a role with responsibilities or requirements.");
-      setEditor({ kind: kind === "cv" ? "cv" : "job", text, name: file.name, parsed: structured });
+      setEditor({ kind: kind === "cv" ? "cv" : "job", text, name: file.name, parsed: structured, temporary: editor?.temporary });
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "Could not read that document.");
     } finally {
@@ -1330,6 +1365,10 @@ export function Occ4Workspace() {
   const mainEl = (
       <main className="occ4-main">
         {(historyError || activeChat?.conflict) && <p role="alert">{historyError || activeChat?.conflict}</p>}
+        {historyLoadFailed && activeBackendId && (
+          <button type="button" className="occ4-chip" disabled={busy}
+            onClick={() => void loadSavedTranscript(activeBackendId)}>Retry loading chat</button>
+        )}
         <header className="occ4-head">
           <button type="button" className="occ4-navtoggle" aria-label="Conversations" ref={navButtonRef} aria-expanded={navOpen} onClick={() => setNavOpen(true)}>☰</button>
           <strong className="occ4-chat-title">{activeChat?.title}</strong>
@@ -1417,7 +1456,7 @@ export function Occ4Workspace() {
                 <textarea disabled={busy || loadFailed} ref={documentField} aria-label={editor.kind === "cv" ? "CV text" : "Job description"}
                   value={editor.text} onChange={e => {
                     setUploadError("");
-                    setEditor({ kind: editor.kind, text: e.target.value, name: "", instruction: editor.instruction });
+                    setEditor({ ...editor, text: e.target.value, name: "", parsed: null });
                   }}
                   placeholder={editor.kind === "cv" ? "…or paste your CV text" : "…or paste the role's job description"} rows={5} />
                 {editor.instruction !== undefined && (
@@ -1429,6 +1468,15 @@ export function Occ4Workspace() {
                 )}
                 {editor.name && <p className="occ4-file">{editor.name}</p>}
               </div>
+              {autoSave && (editor.kind === "job" ? (
+                <label className="occ4-retention">
+                  <input type="checkbox" checked={!(editor.temporary ?? temporaryJob)} disabled={busy}
+                    onChange={e => setEditor({ ...editor, temporary: !e.target.checked })} />
+                  Save this job description with the chat
+                </label>
+              ) : (
+                <p className="occ4-context-note">Save your CV to the library to reopen it later. Chat history stores only a link to a saved version.</p>
+              ))}
               {uploadError && <p className="occ4-upload-error" role="alert">{uploadError}</p>}
               <div className="occ4-context-actions">
                 {editor.instruction !== undefined && input.trim().length <= INSTRUCTION_MAX && (
@@ -1478,6 +1526,7 @@ export function Occ4Workspace() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
+                if (e.key === "Enter" && e.repeat && !e.shiftKey) { e.preventDefault(); return; }
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   submitMessage();
@@ -1737,12 +1786,13 @@ function renderCover(letter: CoverLetter): ReactNode {
 
 /** The line shown when a saved chat is reopened, by what could be brought back. */
 function restoredNote(cv: boolean, job: boolean, cvDeleted: boolean, title?: string): string {
+  if (cvDeleted) return job
+    ? "I restored the job description. The saved CV was deleted. Choose a different CV to continue."
+    : "The saved CV was deleted. Choose a different CV to continue.";
   if (cv && job) return `Here's your saved conversation. I've brought back “${title}” and the job description, so you can carry on.`;
   if (cv) return `Here's your saved conversation, with “${title}” as your working CV.`;
   if (job) return "Here's your saved conversation, with its job description.";
-  return cvDeleted
-    ? "Here's your saved conversation. The CV version it used has been deleted from your library, so add your CV again to continue."
-    : "Here's your saved conversation.";
+  return "Here's your saved conversation.";
 }
 
 function renderActionLock(label: string, needs: ActionLock): ReactNode {

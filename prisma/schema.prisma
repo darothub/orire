@@ -338,6 +338,11 @@ model OccConversation {
   // never deletes the chat); the job description is stored as written.
   cvDocumentId   String?
   jobDescription String? @db.Text
+  // Safe composer state only. Never persist draft text or replay instructions.
+  composerMode String?
+  historyStart Int?
+  draftMissing Boolean @default(false)
+  temporaryJob Boolean @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
