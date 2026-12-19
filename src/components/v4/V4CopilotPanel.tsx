@@ -10,6 +10,9 @@ export interface PanelChat { id: string; title: string; saved: boolean }
 interface Props {
   chats: PanelChat[];
   activeId: string;
+  listStatus: "loading" | "failed" | "ready";
+  hasOlder: boolean;
+  onLoadPage: () => void;
   /** A run is in flight: switching, starting or deleting chats is locked. */
   busy: boolean;
   onNew: () => void;
@@ -36,7 +39,7 @@ const I = {
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d={d} /></svg>;
 
 /** The Copilot's left panel: new chat, search, chats and the Copilot-reply meter. */
-export function V4CopilotPanel({ chats, activeId, busy, onNew, onOpen, onDelete, autoSave, onSave, saveLabel, canSave, retrySave, onChoose }: Props) {
+export function V4CopilotPanel({ chats, activeId, listStatus, hasOlder, onLoadPage, busy, onNew, onOpen, onDelete, autoSave, onSave, saveLabel, canSave, retrySave, onChoose }: Props) {
   const [collapsed, toggleCollapsed] = useCollapsed("copilot-panel");
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -68,7 +71,7 @@ export function V4CopilotPanel({ chats, activeId, busy, onNew, onOpen, onDelete,
           </button>
         ) : (
           <ul className="v4-cop-list">
-            {!results.length && <li><span className="v4-hint" role="status">No matching chats</span></li>}
+            {!results.length && listStatus === "ready" && <li><span className="v4-hint" role="status">{hasOlder ? "No matches in loaded chats" : "No matching chats"}</span></li>}
             {results.map((c) => (
               <li key={c.id} className={c.id === activeId ? "on" : ""}>
                 <button type="button" className="v4-cop-chat" title={c.title} aria-describedby={`chat-status-${c.id}`} aria-current={c.id === activeId} disabled={busy} onClick={() => { setConfirmDel(null); onOpen(c.id); onChoose(); }}>
@@ -86,6 +89,11 @@ export function V4CopilotPanel({ chats, activeId, busy, onNew, onOpen, onDelete,
               </li>
             ))}
           </ul>
+        )}
+        {!collapsed && (listStatus === "failed" || hasOlder) && (
+          <button type="button" className="v4-cop-more" disabled={listStatus === "loading"} onClick={onLoadPage}>
+            {listStatus === "failed" ? "Retry loading chats" : listStatus === "loading" ? "Loading…" : "Load older chats"}
+          </button>
         )}
         {!collapsed && autoSave !== undefined && (autoSave ? (
           retrySave && <>

@@ -8,9 +8,9 @@ describe("v4 copilot panel", () => {
     expect(COPILOT_AGENTS.every((a) => a.label.length > 0 && a.hint.length > 0)).toBe(true);
   });
 
-  it("says whether a chat is saved, and that saved chats keep text only", () => {
+  it("describes save status without assuming both attachments were retained", () => {
     expect(chatMeta(false)).toBe("Not saved");
-    expect(chatMeta(true)).toBe("Saved with its CV and job");
+    expect(chatMeta(true)).toBe("Saved chat");
   });
 });
 

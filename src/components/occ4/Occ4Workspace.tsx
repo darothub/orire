@@ -104,7 +104,12 @@ type ChatWriter = {
 };
 type InterviewAttempt = { context: InterviewContext; index: number; question: string; answer: string };
 type Checkpoint = { draft: CVData; cv: string; docId: string | null };
+type DocumentEditor = {
+  temporary?: boolean; instruction?: string; kind: AttachmentKind;
+  text: string; name: string; parsed?: ParsedCV | null;
+};
 type ConvSnapshot = {
+  input: string; editor: DocumentEditor | null; uploadError: string;
   original: CVData | null; past: Checkpoint[]; proposals: Proposals | null;
   messages: Msg[]; agent: CopilotAgent; cv: string; draft: CVData | null; description: string;
   cvFileName: string; roleFileName: string; coverage: number | null; templateId: string;
@@ -132,9 +137,7 @@ export function Occ4Workspace() {
   // Only edits belonging to the very same review can be approved in sequence.
   const reviewSources = useRef(new WeakMap<CVData, Proposals>());
   const [description, setDescription] = useState("");
-  const [editor, setEditor] = useState<{
-    temporary?: boolean; instruction?: string; kind: AttachmentKind; text: string; name: string; parsed?: ParsedCV | null;
-  } | null>(null);
+  const [editor, setEditor] = useState<DocumentEditor | null>(null);
   const [running, setRunningState] = useState(false);
   // State disables controls on the next render. Lock immediately as well so
   // repeated submit events in the same frame cannot spend a second credit.
@@ -290,24 +293,43 @@ export function Occ4Workspace() {
 
   useEffect(() => subscribeConversationDeleted(markDeleted), []);
 
-  // On mount, list the user's saved conversations in the sidebar (metadata only).
-  // Opening one fetches its transcript on demand.
+  // Fetch only titles and metadata. Searches stay local, including when
+  // loading another page. A failed page can be retried without losing rows.
+  const [pageRequest, setPageRequest] = useState<{ cursor: string | null }>({ cursor: null });
+  const [listStatus, setListStatus] = useState<"loading" | "failed" | "ready">("loading");
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const cursor = pageRequest.cursor;
     void (async () => {
       try {
-        const r = await fetch("/api/occ/conversations", { cache: "no-store" });
-        if (!r.ok) return;
+        const url = "/api/occ/conversations" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "");
+        const r = await fetch(url, { cache: "no-store", signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (r.status === 403) {
+          setNextCursor(null);
+          setListStatus("ready");
+          return;
+        }
+        if (!r.ok) throw new Error("Chat list unavailable");
         const data = await r.json();
-        const saved: { id: string; title: string }[] = Array.isArray(data.conversations) ? data.conversations : [];
-        if (cancelled || !saved.length) return;
-        setConversations((cs) => [...cs, ...saved.filter(s => !deletedBackendIds.current.has(s.id) && !cs.some(c => c.backendId === s.id)).map((s) => ({ id: "saved-" + s.id, title: s.title, backendId: s.id, readOnly: true }))]);
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data.conversations)) throw new Error("Invalid chat list");
+        const saved: { id: string; title: string }[] = data.conversations;
+        const deleted = deletedBackendIds.current;
+        setConversations(cs => {
+          const known = new Set(cs.map(c => c.backendId));
+          const older = saved.filter(c => !deleted.has(c.id) && !known.has(c.id));
+          return [...cs, ...older.map(c => ({ id: "saved-" + c.id, title: c.title, backendId: c.id, readOnly: true }))];
+        });
+        setNextCursor(data.nextCursor ?? null);
+        setListStatus("ready");
       } catch {
-        // Offline or not available — just the in-session conversation.
+        if (!controller.signal.aborted) setListStatus("failed");
       }
     })();
-    return () => { cancelled = true; };
-  }, []);
+    return () => controller.abort();
+  }, [pageRequest]);
 
   // Career chats save themselves a moment after each turn (text only). The
   // manual Save chat button is gone for them. Stops on an error until the next turn.
@@ -348,18 +370,18 @@ export function Occ4Workspace() {
   }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, savedJob, agent, historyStart, draftMissing, temporaryJob]);
 
   function captureSnapshot(): ConvSnapshot {
-    return { temporaryJob, missingDraft, original, past, proposals, messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry, revision, historyStart, pending, lastResult, interviewGuidance };
+    return { input, editor, uploadError, temporaryJob, missingDraft, original, past, proposals, messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry, revision, historyStart, pending, lastResult, interviewGuidance };
   }
 
   function applySnapshot(s: ConvSnapshot) {
     setTemporaryJob(s.temporaryJob); setMissingDraft(s.missingDraft);
     setOriginal(s.original); setPast(s.past); setProposals(s.proposals); setConfirmation(null);
     setRevision(s.revision);
-    setLoadFailed(false); setInput(s.feedbackRetry?.answer ?? "");
+    setLoadFailed(false); setInput(s.input);
     setMessages(s.messages); setAgent(s.agent); setCv(s.cv); setCvDocId(s.cvDocId); setDraft(s.draft); setDescription(s.description);
     setCvFileName(s.cvFileName); setRoleFileName(s.roleFileName); setCoverage(s.coverage); setTemplateId(s.templateId);
     setIntPhase(s.intPhase); setIntIndex(s.intIndex); setIntQuestion(s.intQuestion); setFeedbackRetry(s.feedbackRetry); lastStructuredRef.current = s.lastStructured;
-    setEditor(null); setUploadError(""); setTranscript(s.transcript); setHistoryStart(s.historyStart); setEditMode(false); setPending(s.pending);
+    setEditor(s.editor); setUploadError(s.uploadError); setTranscript(s.transcript); setHistoryStart(s.historyStart); setEditMode(false); setPending(s.pending);
     setLastResult(s.lastResult); setInterviewGuidance(s.interviewGuidance);
   }
   // A conversation counts as empty when it's a local (unsaved) one the user
@@ -368,13 +390,18 @@ export function Occ4Workspace() {
   function isEmptyConversation(id: string): boolean {
     const c = conversations.find((x) => x.id === id);
     if (!c || c.readOnly || c.backendId) return false;
-    if (id === activeId) return transcript.length === 0 && !cv && !description;
+    if (id === activeId) return transcript.length === 0 && !cv && !description && !input && !editor;
     const snap = snapshots.current.get(id);
-    return !snap || (!snap.transcript.length && !snap.cv && !snap.description);
+    return !snap || (!snap.transcript.length && !snap.cv && !snap.description && !snap.input && !snap.editor);
   }
   function stashActiveChat() {
     if (historyLoadFailed) return;
     snapshots.current.set(activeId, captureSnapshot());
+    // Give unsent work a neutral name without exposing private draft text.
+    if (!activeChat?.backendId && !transcript.length) {
+      const draftTitle = input || editor || cv || description ? "Draft " + activeId.slice(1) : "New conversation";
+      setConversations(cs => cs.map(c => c.id === activeId ? { ...c, title: draftTitle } : c));
+    }
     // Switching cancels the debounce timer. Flush the outgoing chat without waiting.
     if (!activeChat?.saveError) saveActive();
   }
@@ -1166,7 +1193,7 @@ export function Occ4Workspace() {
 
   function recordRequest(value: string) {
     sayUser(value);
-    setConversations(cs => cs.map(c => c.id === activeId && c.title === "New conversation"
+    setConversations(cs => cs.map(c => c.id === activeId && !c.backendId && (c.title === "New conversation" || c.title === "Draft " + activeId.slice(1))
       ? { ...c, title: value.length > 40 ? value.slice(0, 40) + "…" : value } : c));
   }
 
@@ -1354,6 +1381,12 @@ export function Occ4Workspace() {
       onNew={newConversation}
       onOpen={switchConversation}
       onDelete={(id) => void deleteConversation(id)}
+      listStatus={listStatus}
+      hasOlder={!!nextCursor}
+      onLoadPage={() => {
+        setListStatus("loading");
+        setPageRequest({ cursor: listStatus === "failed" ? pageRequest.cursor : nextCursor });
+      }}
       autoSave={plan === undefined ? undefined : autoSave}
       onSave={() => void saveActive()}
       saveLabel="Saved chats are on Career"

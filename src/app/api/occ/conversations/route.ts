@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { requireV4Career } from "@/lib/v4/access";
 import { isConversationCreateKey, validateOccConversationSave } from "@/lib/occ/conversationSave";
+import { HISTORY_PAGE_SIZE, historyBoundary, historyCursor } from "@/lib/v4/copilotHistory";
 import { Prisma } from "@prisma/client";
 
 export const runtime = "nodejs";
@@ -10,15 +11,20 @@ const send = (body: unknown, status = 200) => NextResponse.json(body, {
 });
 
 /** Only user-owned transcript metadata; never return other users' conversations. */
-export async function GET() {
+export async function GET(request: Request) {
   const access = await requireV4Career();
   if (!access) return send({ error: "Not available" }, 403);
-  const conversations = await prisma.occConversation.findMany({
-    where: { userId: access.userId },
-    orderBy: { updatedAt: "desc" }, take: 50,
+  const cursor = new URL(request.url).searchParams.get("cursor");
+  const boundary = cursor === null ? {} : historyBoundary(cursor);
+  if (!boundary) return send({ error: "Invalid history cursor" }, 400);
+  const rows = await prisma.occConversation.findMany({
+    where: { userId: access.userId, ...boundary },
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }], take: HISTORY_PAGE_SIZE + 1,
     select: { id: true, title: true, primaryAgent: true, usedAgents: true, updatedAt: true, createdAt: true },
   });
-  return send({ conversations });
+  const conversations = rows.slice(0, HISTORY_PAGE_SIZE);
+  const nextCursor = rows.length > HISTORY_PAGE_SIZE ? historyCursor(conversations[HISTORY_PAGE_SIZE - 1]) : null;
+  return send({ conversations, nextCursor });
 }
 
 /** The transcript, plus (v4) a reference to the CV version and the job description the chat used. CV text is never stored here. */
