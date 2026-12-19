@@ -470,3 +470,6 @@
 }
 .occ4-context:has(.occ4-detect) { max-height: 46dvh; }
 .occ4-box[hidden] { display: none; }
+@media (max-width: 480px) {
+  .occ4-context:has(.occ4-detect) .occ4-context-actions > :last-child { flex: 1 0 100%; }
+}

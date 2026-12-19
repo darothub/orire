@@ -148,6 +148,7 @@ test.describe("v4 Copilot", () => {
     await button("Attach & continue").click();
     await expect(page.getByText("Review number 1")).toBeVisible();
     expect(requests[0]).toMatchObject({ description: job, guidance: { instruction } });
+    expect(requests[0].cv).toContain("SQL and Java");
     await page.setViewportSize({ width: 390, height: 844 });
     await input.fill(second + "\n\n" + instruction);
     await input.press("Enter");

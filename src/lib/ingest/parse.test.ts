@@ -192,3 +192,17 @@ Sept., 2022 – Jan., 2025
     expect(experience[1].highlights).toEqual(["Shipped Android features"]);
   });
 });
+
+describe("compact skills headings", () => {
+  it("preserves inline skills after work experience", () => {
+    const parsed = parseCVText("Jane Example\nWork Experience\nEngineer at Example Ltd\nSkills: SQL and Java");
+    expect(parsed.skills.flatMap(group => group.items)).toEqual(["SQL and Java"]);
+    expect(JSON.stringify(parsed.experience)).not.toContain("SQL and Java");
+  });
+
+  it("keeps a skills list out of the title and preserves compound names", () => {
+    const parsed = parseCVText("Jane Example\nTechnical Skills: Java, Research and Development\nEducation\nExample University");
+    expect(parsed.basics.title).toBeFalsy();
+    expect(parsed.skills.flatMap(group => group.items)).toEqual(["Java", "Research and Development"]);
+  });
+});
