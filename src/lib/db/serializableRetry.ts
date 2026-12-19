@@ -10,8 +10,11 @@ export async function retrySerializable<T>(operation: () => Promise<T>): Promise
     try {
       return await operation();
     } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError) ||
-          error.code !== "P2034" || attempt >= maxAttempts) throw error;
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || attempt >= maxAttempts) throw error;
+      // PostgreSQL reports a serialization abort during a raw locking read as
+      // SQLSTATE 40001 inside Prisma's raw-query error, rather than P2034.
+      const serializationAbort = error.code === "P2010" && error.meta?.code === "40001";
+      if (error.code !== "P2034" && !serializationAbort) throw error;
       await new Promise<void>(resolve => setTimeout(resolve, 20 * attempt + Math.floor(Math.random() * 20)));
     }
   }
