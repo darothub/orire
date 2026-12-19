@@ -572,6 +572,18 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByRole("navigation", { name: "Copilot", exact: true })).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Message the Career Copilot" })).toBeFocused();
     await testInfo.attach("desktop-history-keyboard-restored", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.route("**/api/occ/chat", route => route.fulfill({ json: { intent: null, reply: "Focus on one clear example." } }));
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await input.fill("What should I focus on?");
+    await input.press("Enter");
+    await expect(log).toContainText("Focus on one clear example.");
+    await page.getByRole("button", { name: "Agent: Auto" }).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    const desktopAudit = await new AxeBuilder({ page }).include(".v4-cop-body")
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    await testInfo.attach("desktop-copilot-wcag.json", { body: JSON.stringify(desktopAudit, null, 2), contentType: "application/json" });
+    expect(desktopAudit.violations, JSON.stringify(desktopAudit.violations, null, 2)).toEqual([]);
+    await testInfo.attach("desktop-copilot-contrast", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
   test("custom instructions survive document collection and follow-ups", async ({ page }, testInfo) => {
