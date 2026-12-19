@@ -1,3 +1,4 @@
+import type { TaskGuidance } from "@/lib/ai/taskGuidance";
 import { INTERVIEW_TOPICS, MAX_INTERVIEW_TURNS } from "@/lib/occ/interview";
 
 /** The interview API rejects answers shorter than this, so the page does too. */
@@ -12,14 +13,14 @@ export const TURNS = MAX_INTERVIEW_TURNS;
 export const hasRole = (jd: string) => jd.trim().length >= JD_MIN;
 export const answerReady = (answer: string) => answer.trim().length >= ANSWER_MIN && answer.length <= ANSWER_MAX;
 
-interface Context { description: string; cv: string }
+export interface InterviewContext { description: string; cv: string; guidance?: TaskGuidance }
 
-export function questionRequest(ctx: Context, turnIndex: number) {
-  return { mode: "question" as const, description: ctx.description, ...(ctx.cv ? { cv: ctx.cv } : {}), turnIndex };
+export function questionRequest(ctx: InterviewContext, turnIndex: number) {
+  return { mode: "question" as const, description: ctx.description, ...(ctx.guidance ? { guidance: ctx.guidance } : {}), ...(ctx.cv ? { cv: ctx.cv } : {}), turnIndex };
 }
 
-export function feedbackRequest(ctx: Context, turnIndex: number, question: string, answer: string) {
-  return { mode: "feedback" as const, description: ctx.description, ...(ctx.cv ? { cv: ctx.cv } : {}), question, answer, turnIndex };
+export function feedbackRequest(ctx: InterviewContext, turnIndex: number, question: string, answer: string) {
+  return { mode: "feedback" as const, description: ctx.description, ...(ctx.guidance ? { guidance: ctx.guidance } : {}), ...(ctx.cv ? { cv: ctx.cv } : {}), question, answer, turnIndex };
 }
 
 /** "Question 2 of 5" and the topic it covers. */

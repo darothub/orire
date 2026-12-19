@@ -42,6 +42,9 @@ import { fetchFeedback, fetchQuestion } from "@/lib/v4/interviewApi";
 import { V4CopilotFrame } from "@/components/v4/V4CopilotFrame";
 import { V4CopilotPanel } from "@/components/v4/V4CopilotPanel";
 import { useUsageStore } from "@/lib/store/usageStore";
+import { classify, guidanceFor, type Intent, type LastResult } from "@/lib/v4/copilotTask";
+import { INSTRUCTION_MAX, RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGuidance";
+import type { InterviewContext } from "@/lib/v4/interview";
 import { ComposerMenu } from "./ComposerMenu";
 import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
 import type { ChatIntent, ChatReply } from "@/lib/occ/chat";
@@ -65,7 +68,7 @@ import { V4_SIMULATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
 
 
 type Msg = { id: number; node: ReactNode };
-type Intent = "review" | "refine" | "match" | "simulate" | "template" | "interview" | "cover" | "save" | "library" | "export" | "applications" | "default";
+type PendingTask = { intent: Intent; text: string };
 type MatchResult = { coverage: number; matched: number; matchedTerms: string[]; unverifiedTerms: string[]; checked: number; disclaimer: string };
 
 const DEFAULT_SPECIALIST: CopilotAgent = "auto";
@@ -96,13 +99,14 @@ type ChatWriter = {
   blocked?: boolean;
   next?: () => Promise<void>;
 };
-type InterviewAttempt = { context: { description: string; cv: string }; index: number; question: string; answer: string };
+type InterviewAttempt = { context: InterviewContext; index: number; question: string; answer: string };
 type ConvSnapshot = {
   messages: Msg[]; agent: CopilotAgent; cv: string; draft: CVData | null; description: string;
   cvFileName: string; roleFileName: string; coverage: number | null; templateId: string;
   intPhase: "idle" | "question" | "feedback"; intIndex: number; intQuestion: InterviewQuestion | null;
   lastStructured: string; transcript: SavedOccTurn[]; cvDocId: string | null;
   feedbackRetry: InterviewAttempt | null;
+  pending: PendingTask | null; lastResult?: LastResult; interviewGuidance?: TaskGuidance;
 };
 
 /** Integrated V4 conversation, hosted by the V4 shell. */
@@ -160,7 +164,14 @@ export function Occ4Workspace() {
   // An action the user asked for that's waiting on missing CV/JD context. Once
   // both are present it runs automatically (resume effect), so a gated action
   // never dead-ends.
-  const [pending, setPending] = useState<Intent | null>(null);
+  const [pending, setPending] = useState<PendingTask | null>(null);
+  const [lastResult, setLastResult] = useState<LastResult>();
+  const [interviewGuidance, setInterviewGuidance] = useState<TaskGuidance>();
+  const previous = lastResult?.cv === cv && lastResult.description === description ? lastResult : undefined;
+  function remember(intent: ChatIntent, guidance: TaskGuidance | undefined, result: string) {
+    const instruction = [guidance?.previousInstruction, guidance?.instruction].filter(Boolean).join(". ").slice(-INSTRUCTION_MAX);
+    setLastResult({ intent, instruction, result: result.slice(0, RESULT_MAX), cv, description });
+  }
   const router = useRouter();
   const snapshots = useRef<Map<string, ConvSnapshot>>(new Map());
   const convSeq = useRef(1);
@@ -212,20 +223,17 @@ export function Occ4Workspace() {
   // `handle` is declared later in render; keep a live ref so the resume effect
   // can dispatch without referencing it before declaration.
   const handleRef = useRef<(intent: Intent, text: string) => void>(() => {});
-  // Resume a gated action the moment its context is complete. Set by
-  // ensureContext when an action was asked for before the CV/JD existed; here we
-  // run it and clear the flag (inside rAF, off the effect body), so the user
-  // never has to re-issue the command.
+  // Wait for Done before consuming a partially typed job description.
   useEffect(() => {
-    if (busy || loadFailed || !pending || !cvReady || !roleReady) return;
+    if (busy || loadFailed || contextOpen || !pending || !cvReady || !roleReady) return;
     const next = pending;
     const id = requestAnimationFrame(() => {
       setPending(null);
       setContextOpen(false);
-      handleRef.current(next, "");
+      handleRef.current(next.intent, next.text);
     });
     return () => cancelAnimationFrame(id);
-  }, [pending, cvReady, roleReady, busy, loadFailed]);
+  }, [pending, contextOpen, cvReady, roleReady, busy, loadFailed]);
 
   useEffect(() => subscribeConversationDeleted(markDeleted), []);
 
@@ -287,10 +295,10 @@ export function Occ4Workspace() {
   }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, description]);
 
   function captureSnapshot(): ConvSnapshot {
-    return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry };
+    return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry, pending, lastResult, interviewGuidance };
   }
   function resetActiveState() {
-    setLoadFailed(false); setInput("");
+    setLoadFailed(false); setInput(""); setLastResult(undefined); setInterviewGuidance(undefined);
     setMessages([]); setAgent(DEFAULT_SPECIALIST); setCv(""); setCvDocId(null); setDraft(null); setDescription("");
     setCvFileName(""); setRoleFileName(""); setCoverage(null); setTemplateId("aurora");
     setIntPhase("idle"); setIntIndex(0); setIntQuestion(null); setFeedbackRetry(null); lastStructuredRef.current = "";
@@ -301,7 +309,8 @@ export function Occ4Workspace() {
     setMessages(s.messages); setAgent(s.agent); setCv(s.cv); setCvDocId(s.cvDocId); setDraft(s.draft); setDescription(s.description);
     setCvFileName(s.cvFileName); setRoleFileName(s.roleFileName); setCoverage(s.coverage); setTemplateId(s.templateId);
     setIntPhase(s.intPhase); setIntIndex(s.intIndex); setIntQuestion(s.intQuestion); setFeedbackRetry(s.feedbackRetry); lastStructuredRef.current = s.lastStructured;
-    setContextOpen(false); setUploadError(""); setTranscript(s.transcript); setEditMode(false); setPending(null);
+    setContextOpen(false); setUploadError(""); setTranscript(s.transcript); setEditMode(false); setPending(s.pending);
+    setLastResult(s.lastResult); setInterviewGuidance(s.interviewGuidance);
   }
   // A conversation counts as empty when it's a local (unsaved) one the user
   // hasn't interacted with yet — no transcript turns. Saved conversations
@@ -555,10 +564,10 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   // what keeps "Refine" from dead-ending: it collects the JD and continues,
   // instead of telling you to add it and leaving you to re-click. Returns true
   // when the context is already complete.
-  function ensureContext(intent: Intent): boolean {
+  function ensureContext(intent: Intent, text: string): boolean {
     const needCv = !cvReady, needJd = !roleReady;
     if (!needCv && !needJd) return true;
-    setPending(intent);
+    setPending({ intent, text });
     setContextOpen(true);
     const what = needCv && needJd ? "your CV and the job description" : needCv ? "your CV" : "the job description";
     sayBot(`Add ${what} and I'll ${INTENT_VERB[intent] ?? "continue"} — paste it below or use the + menu.`);
@@ -568,15 +577,15 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   // plan-gated flow: authorizeRefineRun consumes one monthly refine and mints a
   // run token that /api/ai/refine requires. The refined CV is grounded, diffed
   // against the draft, and the user accepts/rejects each change before applying.
-  async function runRefine() {
-    if (!ensureContext("refine")) return;
+  async function runRefine(guidance?: TaskGuidance) {
     if (!draft) return sayBot("One moment — re-open or re-upload your CV so I can structure it first.");
     setRunning(true);
-    sayBot("Refining your whole CV against the JD… this uses one of your monthly refines.");
+    sayBot("Preparing suggested edits for your review. This uses one monthly refine.");
     try {
-      const outcome = await refineCv(draft, description);
+      const outcome = await refineCv(draft, description, guidance);
       if (outcome.kind !== "changes") return sayBot(outcome.message);
       const { before, after, changes } = outcome;
+      remember("refine", guidance, JSON.stringify(changes.map(c => ({ field: c.label, wording: c.after }))));
       push(<CardRow><Occ4Refine changes={changes} onApply={(rejected) => applyRefine(before, after, rejected)} /></CardRow>);
     } finally {
       setRunning(false);
@@ -596,8 +605,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     return true;
   }
 
-  async function runReview(goal: string) {
-    if (!ensureContext("review")) return;
+  async function runReview(guidance?: TaskGuidance) {
     setRunning(true);
     sayBot("Reviewing your CV against the JD…");
     try {
@@ -605,13 +613,14 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       const response = await fetch("/api/occ/advise", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cv: cvText, description, goal: goal.slice(0, 300), saveRun: false, useSavedProfile: false }),
+        body: JSON.stringify({ cv: cvText, description, guidance, saveRun: false, useSavedProfile: false }),
         cache: "no-store",
       });
       const data = await response.json();
       if (!response.ok) {
         throw new Error(typeof data.error === "string" ? data.error : data.error?.message ?? "OCC could not analyse your CV.");
       }
+      remember("review", guidance, JSON.stringify(data.advice));
       push(<CardRow>
         <Occ4Review advice={data.advice as OccAdvice} draft={draft} onApply={handleApply} />
         <div className="occ4-chiprow">
@@ -629,7 +638,6 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
   }
 
   async function runMatch() {
-    if (!ensureContext("match")) return;
     setRunning(true);
     sayBot("Comparing the role's keywords against your CV…");
     try {
@@ -737,14 +745,10 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     setPreviewOpen(true);
   }
 
-  // Cover letter — reuses the server-keyed, plan-gated /api/ai/cover-letter with
-  // the working draft as the grounding CV, so the letter can only restate facts
-  // already in the draft.
   // Simulate the gap — reuses the deterministic keyword match and reframes it as
   // a gap view (covered vs missing terms + a coverage reading). Honest by design:
   // it's keyword overlap with the role, never an AI hiring prediction.
-  async function runSimulate() {
-    if (!ensureContext("simulate")) return;
+  async function runSimulate(guidance?: TaskGuidance) {
     setRunning(true);
     sayBot("Modelling the gap between your CV and the role…");
     try {
@@ -758,6 +762,21 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       const result = data as MatchResult;
       setCoverage(result.coverage);
       push(<CardRow>{renderSimulate(result, () => openInStudio("target"))}</CardRow>);
+      remember("simulate", guidance, JSON.stringify(result));
+      if (guidance) {
+        try {
+          const analysis = await fetch("/api/occ/advise", {
+            method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+            body: JSON.stringify({ cv: cvText, description, guidance, perspective: "simulation", saveRun: false, useSavedProfile: false }),
+          });
+          const answer = await analysis.json();
+          if (!analysis.ok || !answer?.advice?.summary) throw new Error("Missing perspective");
+          sayBot(answer.advice.summary);
+          remember("simulate", guidance, answer.advice.summary);
+        } catch {
+          sayBot("Keyword coverage is ready. I couldn’t generate the requested interpretation. Please try again later.");
+        }
+      }
     } catch {
       sayBot("Couldn't reach the simulation service. Try again in a moment.");
     } finally {
@@ -765,21 +784,21 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     }
   }
 
-  async function runCover() {
-    if (!ensureContext("cover")) return;
+  async function runCover(guidance?: TaskGuidance) {
     if (!draft) return sayBot("One moment — re-open or re-upload your CV so I can ground the cover letter in it.");
     setRunning(true);
     sayBot("Drafting a cover letter grounded in your CV…");
     try {
       const response = await fetch("/api/ai/cover-letter", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cv: draft, jobDescription: description }), cache: "no-store",
+        body: JSON.stringify({ cv: draft, jobDescription: description, guidance }), cache: "no-store",
       });
       const data = await response.json();
       if (!data?.ok) {
         return sayBot(typeof data?.error?.message === "string" ? data.error.message : "Couldn't draft the cover letter — try again in a moment.");
       }
       const letter = coerceCoverLetter(typeof data.raw === "string" ? data.raw : "");
+      remember("cover", guidance, [letter.opening, ...letter.body, letter.closing, letter.signoff].join("\n"));
       push(<CardRow>{renderCover(letter)}</CardRow>);
       sayBot("Grounded in your draft. When you're happy with the CV, save it to your library.");
     } catch {
@@ -867,17 +886,18 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     }
   }
 
-  const interviewCtx = { description, cv: cvReady ? cv : "" };
+  const interviewCtx = { description, cv: cvReady ? cv : "", guidance: interviewGuidance };
 
-  async function askQuestion(index: number) {
-    if (busy || interviewLock.current || !ensureContext("interview")) return;
+  async function askQuestion(index: number, guidance?: TaskGuidance) {
+    if (busy || interviewLock.current || !ensureContext("interview", guidance?.instruction ?? "")) return;
     interviewLock.current = true;
     setFeedbackRetry(null);
     setAgent("interview");
     setRunning(true);
     sayBot(index === 0 ? "Let's practise — here's your first question." : "Next question coming up.");
     try {
-      const q = await fetchQuestion(interviewCtx, index);
+      const q = await fetchQuestion({ ...interviewCtx, guidance }, index);
+      setInterviewGuidance(guidance);
       setIntQuestion(q);
       setIntIndex(index);
       setIntPhase("question");
@@ -918,7 +938,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       sayBot("That's all five topics — nice work. Switch to CV Review when you're ready to tailor your CV.");
       return;
     }
-    void askQuestion(intIndex + 1);
+    void askQuestion(intIndex + 1, interviewGuidance);
   }
 
   function questionCard(q: InterviewQuestion, index: number): ReactNode {
@@ -984,16 +1004,18 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     // The v4 Copilot follows the CV Studio's plan rules, however the action was asked for.
     const lock = intent in CHAT_ACTION_LABEL ? actionLock(plan, intent as ChatIntent) : null;
     if (lock) return push(<CardRow>{renderActionLock(CHAT_ACTION_LABEL[intent as ChatIntent], lock)}</CardRow>);
-    if (intent === "simulate") {
-      if (plan === "career") return void runSimulate();
-      return push(<CardRow>{renderSimulateHandoff()}</CardRow>);
+    if (intent === "simulate" && plan !== "career") return push(<CardRow>{renderSimulateHandoff()}</CardRow>);
+    if (intent in CHAT_ACTION_LABEL) {
+      if (!ensureContext(intent, text)) return;
+      setPending(null);
     }
-    if (intent === "review") return void runReview(text);
-    if (intent === "refine") return void runRefine();
+    if (intent === "simulate") return void runSimulate(guidanceFor(intent, text, previous));
+    if (intent === "review") return void runReview(guidanceFor(intent, text, previous));
+    if (intent === "refine") return void runRefine(guidanceFor(intent, text, previous));
     if (intent === "match") return void runMatch();
     if (intent === "template") return runTemplates();
-    if (intent === "interview") return void askQuestion(0);
-    if (intent === "cover") return void runCover();
+    if (intent === "interview") return void askQuestion(0, guidanceFor(intent, text, previous));
+    if (intent === "cover") return void runCover(guidanceFor(intent, text, previous));
     if (intent === "save") return void runSave();
     if (intent === "library") return void runLibrary();
     if (intent === "export") return runExport();
@@ -1026,7 +1048,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
       }
       const { reply, intent } = data as ChatReply;
       sayBot(reply);
-      if (intent) push(<CardRow>{renderChatSuggestion(intent, (i) => handleRef.current(i, CHAT_ACTION_LABEL[i]))}</CardRow>);
+      if (intent) push(<CardRow>{renderChatSuggestion(intent, (i) => handleRef.current(i, text))}</CardRow>);
       void useUsageStore.getState().refresh();
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "The Copilot is unavailable right now. Try again in a moment.");
@@ -1041,15 +1063,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
     if (!intent && agent === "interview" && feedbackRetry && value === feedbackRetry.answer) {
       return void submitAnswer(value, feedbackRetry);
     }
-    sayUser(value);
-    // Name the conversation from its first message.
-    setConversations((cs) => cs.map((c) => (c.id === activeId && c.title === "New conversation" ? { ...c, title: value.length > 40 ? value.slice(0, 40) + "…" : value } : c)));
-    // A tool applies once. The selected agent only routes composer submissions.
-    if (intent) return handle(intent, value);
-    // Waiting on context (a gated action set `pending`)? Treat a pasted JD or CV
-    // as the missing input instead of a command, then the resume effect fires the
-    // action the user originally asked for.
-    if (pending) {
+    if (!intent && pending) {
       if (!roleReady && looksLikeJobDescription(value)) {
         setDescription(value); setRoleFileName("");
         return sayBot("Got the job description — using it for this conversation.");
@@ -1062,19 +1076,28 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
         return push(<CardRow>{renderDraftCard(built, "pasted CV")}</CardRow>);
       }
     }
+    sayUser(value);
+    // Name the conversation from its first message.
+    setConversations((cs) => cs.map((c) => (c.id === activeId && c.title === "New conversation" ? { ...c, title: value.length > 40 ? value.slice(0, 40) + "…" : value } : c)));
+    // A tool applies once. The selected agent only routes composer submissions.
+    if (intent) return handle(intent, value);
     if (agent === "interview") {
       if (intPhase === "question") return void submitAnswer(value);
       if (intPhase === "feedback") return sayBot("Tap “Next question” to continue, or switch to Auto.");
     }
-    handle(agent === "auto" ? classify(value) : agent, value);
+    setPending(null);
+    handle(agent === "auto" ? classify(value, previous?.intent) : agent, value);
   }
 
+  const answering = agent === "interview" && intPhase !== "idle";
+  const canSubmit = !!input.trim() || (agent !== "auto" && !answering);
+  const tooLong = !answering && input.trim().length > INSTRUCTION_MAX
+    && !(pending && ((!cvReady && looksLikeCV(input)) || (!roleReady && looksLikeJobDescription(input))));
   function submitMessage() {
-    const answering = agent === "interview" && intPhase !== "idle";
     const text = input.trim() || (agent !== "auto" && !answering ? CHAT_ACTION_LABEL[agent] : "");
-    if (!text || busy || loadFailed) return;
+    if (!text || busy || loadFailed || tooLong) return;
     setContextOpen(false);
-    send(text);
+    if (!(pending && cvReady && roleReady && !input.trim())) send(text);
     setInput("");
   }
 
@@ -1277,6 +1300,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
               <Button variant="primary" size="sm" disabled={busy || loadFailed} onClick={() => void submitAnswer(feedbackRetry.answer, feedbackRetry)}>Retry feedback</Button>
             </div>
           )}
+          {tooLong && <p role="alert">Use up to {INSTRUCTION_MAX} characters for instructions. Use + for documents.</p>}
           <div className="occ4-box">
             <input
               ref={inputRef}
@@ -1315,7 +1339,7 @@ const INTENT_VERB: Partial<Record<Intent, string>> = {
               type="button"
               className="occ4-send"
               aria-label="Send"
-              disabled={busy || loadFailed}
+              disabled={!canSubmit || tooLong || busy || loadFailed}
               onClick={submitMessage}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -1592,20 +1616,4 @@ function renderSaved(title: string): ReactNode {
       <div className="occ4-rec-apply"><Link className="occ4-pv-toggle" href="/">Open Orire</Link></div>
     </CopilotCard>
   );
-}
-
-function classify(text: string): Intent {
-  const t = text.toLowerCase();
-  if (/review|tailor|improve|rewrite|better|advi[cs]e|recommend/.test(t)) return "review";
-  if (/\brefine\b|full[- ]?cv|whole cv|tailor everything|rewrite the whole/.test(t)) return "refine";
-  if (/simulate|gap|ideal candidate|how do i stack/.test(t)) return "simulate";
-  if (/match|keyword|compare|overlap|coverage/.test(t)) return "match";
-  if (/template|layout|design|theme|style|look/.test(t)) return "template";
-  if (/cover|letter/.test(t)) return "cover";
-  if (/application|applied|track|pipeline|kanban/.test(t)) return "applications";
-  if (/export|download|pdf|docx|word file|copy as text/.test(t)) return "export";
-  if (/my library|saved cv|open a cv|load a cv|my cvs|my versions|browse/.test(t)) return "library";
-  if (/\bsave\b|keep this|store it|new version/.test(t)) return "save";
-  if (/interview|practi[cs]e|question/.test(t)) return "interview";
-  return "default";
 }

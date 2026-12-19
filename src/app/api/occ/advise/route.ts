@@ -1,3 +1,4 @@
+import { GUIDANCE_POLICY, validGuidance } from "@/lib/ai/taskGuidance";
 import { NextResponse } from "next/server";
 import { requireV4Career } from "@/lib/v4/access";
 import { analyzeEvidence } from "@/lib/occ/match";
@@ -30,8 +31,8 @@ export async function POST(req: Request) {
   let body: unknown;
   try { body = await req.json(); } catch { return response({ error: "Invalid JSON" }, 400); }
   if (!body || typeof body !== "object" || Array.isArray(body)) return response({ error: "Invalid request" }, 400);
-  const { cv, description, goal, saveRun, useSavedProfile } = body as Record<string, unknown>;
-  if (typeof cv !== "string" || typeof description !== "string" ||
+  const { guidance, perspective, cv, description, goal, saveRun, useSavedProfile } = body as Record<string, unknown>;
+  if (!validGuidance(guidance) || (perspective !== undefined && perspective !== "simulation") || typeof cv !== "string" || typeof description !== "string" ||
       cv.trim().length < 30 || description.trim().length < 30 ||
       cv.length > 30000 || description.length > 15000 ||
       (goal !== undefined && (typeof goal !== "string" || goal.length > 300)) ||
@@ -49,6 +50,7 @@ export async function POST(req: Request) {
   const user = JSON.stringify({
     task: "Analyze the role against the supplied CV only; propose verification questions and edits, no automatic changes",
     ...careerContext,
+    guidance,
     cv,
     jobDescription: description,
     evidenceTool: comparison,
@@ -63,7 +65,8 @@ export async function POST(req: Request) {
     // Tool step 2: reuse Orire's existing managed provider and failover.
     // Non-deterministic sampling is avoided and provider choice is server-owned.
     const served = await runRoutedWithFailover("agent-analyze", {
-      system: SYSTEM,
+      system: SYSTEM + (guidance ? "\n" + GUIDANCE_POLICY : "")
+        + (perspective === "simulation" ? " In the summary answer the requested perspective using evidenceTool and quoted CV evidence. Explain strengths and gaps without predictions or invented scores." : ""),
       user,
       opts: { ...DETERMINISTIC, maxTokens: 1800 },
     });

@@ -1,3 +1,4 @@
+import { GUIDANCE_POLICY, validGuidance } from "@/lib/ai/taskGuidance";
 import { NextResponse } from "next/server";
 import { requireV4User, v4AiEnabled } from "@/lib/v4/access";
 import { getPlanId } from "@/lib/entitlement/entitlement";
@@ -28,8 +29,8 @@ export async function POST(req: Request) {
   let payload: unknown;
   try { payload = await req.json(); } catch { return respond({ error: "Invalid JSON" }, 400); }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return respond({ error: "Invalid request" }, 400);
-  const { mode, cv, description, question, answer, turnIndex } = payload as Record<string, unknown>;
-  if ((mode !== "question" && mode !== "feedback") ||
+  const { guidance, mode, cv, description, question, answer, turnIndex } = payload as Record<string, unknown>;
+  if (!validGuidance(guidance) || (mode !== "question" && mode !== "feedback") ||
       typeof description !== "string" || description.trim().length < 30 || description.length > 15000 ||
       (cv !== undefined && (typeof cv !== "string" || cv.length > 30000)) ||
       !Number.isInteger(turnIndex) || typeof turnIndex !== "number" || turnIndex < 0 || turnIndex >= MAX_INTERVIEW_TURNS ||
@@ -58,12 +59,12 @@ export async function POST(req: Request) {
   if (!budgetPeriod) { await planUndo?.(); return respond({ error: "Daily OCC AI allowance reached. Try again tomorrow." }, 429); }
   try {
     const user = JSON.stringify({
-      mode, topic: INTERVIEW_TOPICS[turnIndex], interviewQuestionNumber: turnIndex + 1,
+      guidance, mode, topic: INTERVIEW_TOPICS[turnIndex], interviewQuestionNumber: turnIndex + 1,
       jobDescription: description, candidateCV: typeof cv === "string" ? cv : "",
       ...(mode === "feedback" ? { question, candidateAnswer: answer } : {}),
     });
     const served = await runRoutedWithFailover("agent-analyze", {
-      system: SYSTEM,
+      system: guidance ? SYSTEM + "\n" + GUIDANCE_POLICY + " Tailor the interview topic and difficulty to the requested role, seniority and subject. Assess only the actual answer." : SYSTEM,
       user,
       opts: { ...DETERMINISTIC, maxTokens: 900 },
     });

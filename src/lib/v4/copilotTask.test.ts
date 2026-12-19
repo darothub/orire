@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { guidancePrompt, validGuidance, wordCeiling } from "@/lib/ai/taskGuidance";
+import type { CVData } from "@/lib/cv/schema";
+import { classify, guidanceFor, refineScope } from "./copilotTask";
+import { feedbackRequest, questionRequest } from "./interview";
+
+const cv = { experience: [{ company: "Mastercard" }, { company: "Acme Ltd" }], projects: [{ name: "Orire" }] } as unknown as CVData;
+
+describe("Copilot instructions", () => {
+  it.each([
+    ["Rewrite my whole CV", "refine"],
+    ["Review my CV, don't rewrite it", "review"],
+    ["How can I rewrite my summary?", "default"],
+    ["Conduct a senior Kotlin backend interview", "interview"],
+    ["Write a cover letter", "cover"],
+    ["Simulate my fit", "simulate"],
+    ["Help me prepare for my next application", "default"],
+  ])("routes %s", (text, intent) => expect(classify(text)).toBe(intent));
+
+  it.each([
+    ["Only improve my professional summary. Do not modify my work experience.", ["summary"]],
+    ["Only my Mastercard experience", ["exp:0"]],
+    ["Only my Acme experience", ["exp:1"]],
+    ["Only my UnknownCorp experience", []],
+    ["Only education", []],
+    ["Only my Orire project", ["prj:0"]],
+  ] as const)("limits proposals for %s", (instruction, ids) => {
+    expect(refineScope(cv, { instruction })).toEqual(new Set(ids));
+  });
+
+  it("supports exclusions and keeps the previous scope for a revision", () => {
+    expect(refineScope(cv, { instruction: "Rewrite my whole CV" })).toBeUndefined();
+    expect(refineScope(cv, { instruction: "Don't edit experience" })).toEqual(new Set(["summary", "title", "skills", "prj:0"]));
+    expect(refineScope(cv, { instruction: "Make it shorter", previousInstruction: "Summary only" })).toEqual(new Set(["summary"]));
+  });
+
+  it("uses previous output only for the same task and supports starting over", () => {
+    const last = { intent: "cover" as const, instruction: "Keep it formal", result: "First draft", cv: "", description: "" };
+    expect(classify("Make it shorter", last.intent)).toBe("cover");
+    expect(guidanceFor("cover", "Make it shorter", last)?.previousResult).toBe(last.result);
+    expect(guidanceFor("review", "Find gaps", last)).toEqual({ instruction: "Find gaps" });
+    expect(guidanceFor("cover", "Start over", last)).toEqual({ instruction: "Start over" });
+  });
+
+  it("validates preferences and distinguishes strict and inclusive word limits", () => {
+    expect(validGuidance({ instruction: "x".repeat(1001) })).toBe(false);
+    expect(validGuidance({ instruction: "brief", facts: [] })).toBe(false);
+    expect(guidancePrompt()).toBe("");
+    expect(wordCeiling("Under 150 words")).toBe(149);
+    expect(wordCeiling("At most 150 words")).toBe(150);
+  });
+
+  it("retains the interview brief for feedback", () => {
+    const ctx = { description: "Backend", cv: "", guidance: { instruction: "Senior Kotlin" } };
+    expect(questionRequest(ctx, 1).guidance).toEqual(ctx.guidance);
+    expect(feedbackRequest(ctx, 1, "Question", "Answer").guidance).toEqual(ctx.guidance);
+  });
+});
