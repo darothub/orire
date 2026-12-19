@@ -621,3 +621,18 @@ html[data-theme="light"] :is(.v4-cop-delete-confirm, .v4-cop-del:hover) { color:
 }
 .v4-cop-more:hover { background: var(--or-surface-2); }
 .v4-cop-more:disabled { cursor: default; opacity: .7; }
+
+/* The mobile history drawer has an explicit, focusable dismissal control. */
+.v4-cop-drawer-close {
+  align-self: flex-end; width: 44px; height: 44px; flex: none;
+  border: 1px solid var(--or-line); border-radius: var(--or-radius-md);
+  background: var(--or-surface-2); color: var(--or-ink); font-size: 22px; cursor: pointer;
+}
+
+/* Filled Copilot controls and user bubbles need normal-text contrast while
+   retaining the brighter violet for outlines and decorative accents. */
+.v4-cop-body { --copilot-action: #6B59D4; }
+html[data-theme="light"] .v4-cop-body { --copilot-action: var(--or-violet); }
+.v4-cop-body :is(.v4-cop-new, .v4-cop-count, .occ4-send, .or-btn--primary, .or-msg--user .or-msg__bubble) {
+  background: var(--copilot-action);
+}
