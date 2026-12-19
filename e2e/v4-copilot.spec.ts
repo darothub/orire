@@ -542,7 +542,7 @@ test.describe("v4 Copilot", () => {
     await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\n- Built SQL reports for customers.\nSkills: Java and SQL");
     await button("Done").click();
     await send("Save as a new version");
-    const saved = page.getByText("Saved to your library", { exact: true });
+    const saved = page.locator(".or-rcard__head").filter({ hasText: "Saved to your library" });
     await expect(saved).toHaveCount(1);
     await send("Review my CV");
     await expect(page.locator(".occ4-number")).toHaveCount(3);
