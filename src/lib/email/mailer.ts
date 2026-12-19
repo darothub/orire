@@ -58,7 +58,10 @@ export async function sendMail(msg: MailMessage): Promise<void> {
   }
 
   // Dev/local: SMTP to Mailpit (or any SMTP sink). No auth by default.
-  const nodemailer = (await import("nodemailer")).default;
+  // Auth.js declares an optional peer for its unused Nodemailer provider.
+  // Keep the app's own SMTP transport on the patched version without forcing
+  // an incompatible peer into Auth.js or installing the vulnerable version.
+  const nodemailer = (await import("orire-smtp")).default;
   const host = process.env.MAIL_SMTP_HOST || "localhost";
   const port = Number(process.env.MAIL_SMTP_PORT || 1025);
   const user = process.env.MAIL_SMTP_USER;
@@ -68,6 +71,8 @@ export async function sendMail(msg: MailMessage): Promise<void> {
     host,
     port,
     secure: false,
+    disableFileAccess: true,
+    disableUrlAccess: true,
     auth: user && pass ? { user, pass } : undefined,
   });
 
