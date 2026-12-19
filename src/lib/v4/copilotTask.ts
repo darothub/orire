@@ -1,0 +1,85 @@
+import { RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGuidance";
+import type { ChatIntent } from "@/lib/occ/chat";
+import type { CVData } from "@/lib/cv/schema";
+import { CHAT_ACTION_LABEL } from "./copilot";
+
+export type Intent = ChatIntent | "template" | "save" | "library" | "export" | "applications" | "default";
+export type LastResult = { intent: ChatIntent; instruction: string; result: string; cv: string; description: string };
+
+export function guidanceFor(intent: ChatIntent, text: string, last?: LastResult): TaskGuidance | undefined {
+  const instruction = text.trim();
+  if (!instruction || instruction === CHAT_ACTION_LABEL[intent]) return undefined;
+  if (intent === "simulate" && /^(?:please )?simulate(?: my| the)?(?: fit)?[.!?]?$/i.test(instruction)) return undefined;
+  if (last?.intent !== intent || /\b(start over|from scratch|new request)\b/i.test(instruction)) return { instruction };
+  return { instruction, previousInstruction: last.instruction, previousResult: last.result.slice(0, RESULT_MAX) };
+}
+
+// General questions and ambiguous requests go to conversational chat.
+export function classify(text: string, previous?: ChatIntent): Intent {
+  const t = text.trim().toLowerCase().replaceAll("’", "'");
+  if (/^(?:why|how (?:do|can|should) i|what (?:is|are)|explain|should i)\b/.test(t)) return "default";
+  if (/\b(?:do not|don't|never) (?:rewrite|refine|save|export)\b/.test(t)) return /\breview\b/.test(t) ? "review" : "default";
+  if (/\bcover[ -]letter\b/.test(t)) return "cover";
+  if (/\b(?:mock interview|interview (?:me|practice|coach)|practi[cs]e .*interview|conduct .*interview|start .*interview)\b/.test(t) || t === "interview") return "interview";
+  if (/\b(simulate|simulation|gap analysis|how do i stack up)\b/.test(t)) return "simulate";
+  if (/\b(keyword coverage|check keywords|match my cv|compare my cv)\b/.test(t)) return "match";
+  if (/\b(review|critique|assess)\b/.test(t) && !/\b(rewrite|refine)\b/.test(t)) return "review";
+  if (/\b(refine|rewrite|tailor|rephrase|revise)\b/.test(t) || /\b(improve|edit|update)\b.*\b(summary|headline|experience|bullets?|skills|projects?)\b/.test(t)) return "refine";
+  if (/\b(templates?|change layout)\b/.test(t)) return "template";
+  if (/\b(track applications|my applications|application tracker|kanban)\b/.test(t)) return "applications";
+  if (/\b(export|download|copy as text)\b/.test(t)) return "export";
+  if (/\b(my library|saved cv|open a cv|load a cv|my cvs|my versions)\b/.test(t)) return "library";
+  if (/^(?:please )?save\b/.test(t)) return "save";
+  if (previous && /^(?:please )?(make (it|that|this)|try again|now focus|focus on|shorten|expand|use a|keep it|more|less)\b/.test(t)) return previous;
+  return "default";
+}
+
+function targets(cv: CVData, clause: string) {
+  const ids = new Set<string>();
+  if (/\b(summary|profile|professional statement)\b/.test(clause)) ids.add("summary");
+  if (/\b(headline|title)\b/.test(clause)) ids.add("title");
+  if (/\bskills?\b/.test(clause)) ids.add("skills");
+  const normalize = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const words = " " + normalize(clause) + " ";
+  const named = (value: string) => {
+    const name = normalize(value).replace(/\s+(inc|ltd|llc|limited|plc|gmbh)$/, "");
+    return name.length >= 2 && words.includes(" " + name + " ");
+  };
+  const jobs = cv.experience.map(e => named(e.company));
+  const projects = cv.projects.map(p => named(p.name));
+  const specificJob = /\bexperience (?:at|with|for) |\b(?:my|the|only|just) (?!my |the |work |professional |employment |job |relevant |career )\S+ experience\b/.test(clause);
+  jobs.forEach((match, i) => {
+    if (match || (!specificJob && !jobs.includes(true) && /\b(experience|employment|work history)\b/.test(clause))) ids.add("exp:" + i);
+  });
+  projects.forEach((match, i) => {
+    if (match || (!projects.includes(true) && /\bprojects?\b/.test(clause))) ids.add("prj:" + i);
+  });
+  return ids;
+}
+
+/** Resolve supported section and employer restrictions before spending a run. */
+export function refineScope(cv: CVData, guidance?: TaskGuidance): Set<string> | undefined {
+  if (!guidance) return undefined;
+  const text = guidance.instruction.toLowerCase().replaceAll("’", "'");
+  const clauses = text.split(/[.;\n]|,?\s+(?=(?:but |and )?(?:do not|don't|without|except|leave |keep |avoid ))/);
+  const allow = new Set<string>(), deny = new Set<string>();
+  const exclusive = /\b(only|just|solely|exclusively)\b/.test(text);
+  for (const clause of clauses) {
+    const excluded = /\b(do not|don't|without|except|avoid|exclude|unchanged|untouched|as is|leave alone)\b/.test(clause);
+    // A named employer or skill in a focus phrase is context, not another edit target.
+    const [scope] = clause.split(/\s+(?:focusing on|emphasizing|highlighting|to highlight|to emphasize|to include|with a focus on)\b/);
+    const ids = targets(cv, scope);
+    if (exclusive && /\b(education|certifications?|references|contact details)\b/.test(clause) && !excluded) return new Set();
+    for (const id of ids) (excluded ? deny : allow).add(id);
+  }
+  if (!allow.size && !deny.size && guidance.previousInstruction && /\b(it|that|again|shorter|longer|more concise)\b/.test(text)) {
+    return refineScope(cv, { instruction: guidance.previousInstruction });
+  }
+  if (!allow.size && exclusive) return allow;
+  if (!allow.size && !deny.size) return undefined;
+  if (!allow.size && deny.size) {
+    for (const id of ["summary", "title", "skills", ...cv.experience.map((_, i) => "exp:" + i), ...cv.projects.map((_, i) => "prj:" + i)]) allow.add(id);
+  }
+  for (const id of deny) allow.delete(id);
+  return allow;
+}

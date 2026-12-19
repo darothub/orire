@@ -6,6 +6,7 @@
  * Provider errors are returned VERBATIM (req 12).
  */
 
+import { GUIDANCE_POLICY, guidancePrompt, validGuidance, type TaskGuidance } from "@/lib/ai/taskGuidance";
 import { NextResponse } from "next/server";
 import type { CVData } from "@/lib/cv/schema";
 import { sanitizePromptFacts } from "@/lib/tailor/facts";
@@ -25,6 +26,7 @@ import { recordRefineSuccess } from "@/lib/entitlement/entitlement";
 export const runtime = "nodejs";
 
 interface Body {
+  guidance?: TaskGuidance;
   provider?: ProviderId;
   model?: string;
   jobDescription?: string;
@@ -55,6 +57,7 @@ export async function POST(req: Request) {
   }
   const model = (body.model ?? "").trim();
 
+  if (!body || !validGuidance(body.guidance)) return NextResponse.json(fail(provider, "Invalid task preferences."), { status: 400 });
   const oversize = bodyTooLarge(req) ?? validateInputSize(body);
   if (oversize) return NextResponse.json(fail(provider, oversize, 413), { status: 413 });
   // Managed key: orire holds the provider key server-side. In dev mock mode
@@ -113,7 +116,8 @@ export async function POST(req: Request) {
     );
   }
 
-  const user = buildPatchPrompt(body.cv, body.jobDescription!, sanitizePromptFacts(body.facts));
+  const user = buildPatchPrompt(body.cv, body.jobDescription!, sanitizePromptFacts(body.facts)) + guidancePrompt(body.guidance);
+  const system = body.guidance ? PATCH_SYSTEM + "\n" + GUIDANCE_POLICY + " Limit the patch to the requested sections and entries. Omit unchanged fields." : PATCH_SYSTEM;
 
   // One provider attempt on orire's managed key (or the dev mock). The prompt
   // is provider-agnostic and deterministic, so a failover produces a comparable,
@@ -122,7 +126,7 @@ export async function POST(req: Request) {
     if (fakeAiFor(p)) return { ok: true, content: fakeRefinePatch(body.cv!, body.jobDescription!) };
     const key = serverKeyFor(p);
     if (!key) return { ok: false, status: 503, body: notConfiguredMessage(p) };
-    return runProvider({ provider: p, apiKey: key, model: m, system: PATCH_SYSTEM, user, opts: DETERMINISTIC });
+    return runProvider({ provider: p, apiKey: key, model: m, system, user, opts: DETERMINISTIC });
   };
 
   try {
