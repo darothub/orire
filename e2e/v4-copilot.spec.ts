@@ -1003,6 +1003,84 @@ test.describe("v4 Copilot", () => {
     expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
   });
 
+  test("unsent messages and unconfirmed attachments stay with their chat in memory", async ({ page, db, e2eUser }, testInfo) => {
+    let calls = 0;
+    await page.route("**/api/occ/chat", async route => {
+      calls++;
+      await route.fulfill({ json: { intent: null, reply: "Reply to the sent message" } });
+    });
+    await openCopilot(page);
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const first = "Private thought about my next role";
+    const second = "What should I ask the hiring manager?";
+    const job = "We are hiring a software engineer for a private project.";
+    await input.fill(first);
+    await openJob(page);
+    const editor = page.getByPlaceholder("…or paste the role's job description");
+    await editor.fill(job);
+    await button("New chat").click();
+    await expect(input).toHaveValue("");
+    await expect(editor).toHaveCount(0);
+    await expect(button("Draft 1")).toHaveText("Draft 1");
+    await input.fill(second);
+    await button("Draft 1").click();
+    await expect(input).toHaveValue(first);
+    await expect(editor).toHaveValue(job);
+    await expect(page.locator(".occ4-document")).toHaveCount(0);
+    await testInfo.attach("chat-draft", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await button("Cancel").click();
+    await button("Draft 2").click();
+    await expect(input).toHaveValue(second);
+    expect(calls).toBe(0);
+    expect(await db.occConversation.count({ where: { userId: e2eUser.id } })).toBe(0);
+    const saved = nextSave(page);
+    await input.press("Enter");
+    await expect(button(second)).toBeVisible();
+    const payload = (await saved).request().postDataJSON();
+    expect(payload.title).toBe(second);
+    expect(JSON.stringify(payload)).not.toContain(first);
+    expect(JSON.stringify(payload)).not.toContain(job);
+    expect(calls).toBe(1);
+    await page.reload();
+    await expect(button(second)).toBeVisible();
+    await expect(button("Draft 1")).toHaveCount(0);
+    await expect(input).toHaveValue("");
+  });
+
+  test("older chats remain searchable across tied timestamps, a deleted page boundary and a retry", async ({ page, db, e2eUser }, testInfo) => {
+    const updatedAt = new Date("2026-01-10T10:00:00.000Z");
+    const prefix = e2eUser.id;
+    await db.occConversation.createMany({ data: Array.from({ length: 52 }, (_, i) => ({
+      userId: e2eUser.id, id: prefix + String(i).padStart(3, "0"), updatedAt,
+      title: i < 2 ? "Archived interview " + i : "Career plan " + i,
+    })) });
+    const bad = await page.request.get("/api/occ/conversations?cursor=invalid");
+    expect(bad.status()).toBe(400);
+    await openCopilot(page);
+    const titles = page.getByRole("button", { name: /^Career plan / });
+    await expect(titles).toHaveCount(50);
+    const search = page.getByRole("searchbox", { name: "Search chats" });
+    await search.fill("archived");
+    await expect(page.getByText("No matches in loaded chats")).toBeVisible();
+    await db.occConversation.delete({ where: { id: prefix + "002" } });
+    await page.route("**/api/occ/conversations?cursor=*", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    const more = page.getByRole("button", { name: "Load older chats" });
+    await more.click();
+    await page.getByRole("button", { name: "Retry loading chats" }).click();
+    await expect(page.getByRole("button", { name: /^Archived interview / })).toHaveCount(2);
+    await expect(search).toHaveValue("archived");
+    await expect(more).toHaveCount(0);
+    await testInfo.attach("chat-history-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Conversations", exact: true }).click();
+    const older = page.getByRole("button", { name: "Archived interview 0", exact: true });
+    await expect(older).toBeInViewport();
+    await testInfo.attach("chat-history-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await older.click();
+    await expect(page.getByText(/No AI request was repeated/)).toBeVisible();
+  });
+
   test("a Career chat autosaves, reopens after reload and can be deleted", async ({ page, db, e2eUser }) => {
     await page.route("**/api/occ/chat", (route) => route.fulfill({ json: { intent: null, reply: "Here is a short answer." } }));
     await openCopilot(page);

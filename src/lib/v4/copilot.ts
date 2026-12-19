@@ -12,7 +12,7 @@ export const COPILOT_AGENTS = [
 
 export type CopilotAgent = typeof COPILOT_AGENTS[number]["id"];
 
-export const chatMeta = (saved: boolean) => (saved ? "Saved with its CV and job" : "Not saved");
+export const chatMeta = (saved: boolean) => (saved ? "Saved chat" : "Not saved");
 
 /** What a reply suggests the user can tap, by action. */
 export const CHAT_ACTION_LABEL: Record<ChatIntent, string> = {

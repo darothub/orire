@@ -613,3 +613,11 @@ html[data-theme="light"] :is(.v4-cop-delete-confirm, .v4-cop-del:hover) { color:
   .v4-current-cv-paper { padding: 10px; }
   .v4-sim-head-actions { min-width: 90px; }
 }
+
+.v4-cop-more {
+  flex: none; padding: 9px 10px; text-align: left; background: transparent;
+  color: var(--or-ink-soft); font: inherit; font-size: 13px;
+  cursor: pointer; border: 0; border-radius: 10px;
+}
+.v4-cop-more:hover { background: var(--or-surface-2); }
+.v4-cop-more:disabled { cursor: default; opacity: .7; }
