@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { validateOccConversationSave, type SavedOccTurn } from "@/lib/occ/conversationSave";
-import { encodeChatSave } from "./copilotSave";
+import { chatRetryDelay, encodeChatSave } from "./copilotSave";
 
 const snapshot = {
   title: "Conversation", context: { cvDocumentId: null, jobDescription: "界".repeat(15000) },
@@ -42,4 +42,11 @@ it("appends only new messages when older history was not fetched", () => {
     appendFrom: 100, turns: turns.slice(40), resume: { historyStart: 99 },
   });
   expect(() => encodeChatSave({ ...snapshot, ...existing }, turns, 59, 60)).toThrow("Invalid chat position");
+});
+
+it("retains opaque append keys and stops automatic retries after two attempts", () => {
+  const appendKey = "b41bcb82-bd82-43d4-87c2-603a6c4f2d31";
+  const { body } = encodeChatSave({ ...snapshot, ...existing, appendKey }, [{ role: "you", text: "Next" }], 1);
+  expect(validateOccConversationSave(JSON.parse(body))?.appendKey).toBe(appendKey);
+  expect([1, 2, 3, 4].map(chatRetryDelay)).toEqual([4000, 8000, null, null]);
 });

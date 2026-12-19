@@ -796,6 +796,77 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("first-save-recovery", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  test("lost append acknowledgement recovers on reconnect and flushes queued work without repeating AI", async ({ page, db, e2eUser }, testInfo) => {
+    const chat = await db.occConversation.create({ data: {
+      userId: e2eUser.id, title: "Reconnect recovery chat", composerMode: "auto", historyStart: 0,
+      messages: { create: [{ sequence: 0, sender: "you", text: "Original question" }, { sequence: 1, sender: "OCC", text: "Original reply" }] },
+    } });
+    let calls = 0;
+    await page.route("**/api/occ/chat", route => route.fulfill({ json: { intent: null, reply: "Recovery reply " + (++calls) } }));
+    const attempts: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/occ/conversations", async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      attempts.push(route.request().postData()!);
+      if (attempts.length === 1) {
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        return route.fulfill({ status: 503, json: { error: "Acknowledgement lost" } });
+      }
+      if (attempts.length === 2) await gate;
+      await route.continue();
+    });
+    try {
+      await openCopilot(page);
+      await page.getByRole("button", { name: "Reconnect recovery chat", exact: true }).click();
+      await expect(page.getByText("Original reply", { exact: true })).toBeVisible();
+      const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
+      await box.fill("First follow-up");
+      await box.press("Enter");
+      await expect(page.getByText("Recovery reply 1", { exact: true })).toBeVisible();
+      const retry = page.getByRole("button", { name: "Retry save", exact: true });
+      await expect(retry).toBeVisible({ timeout: 10000 });
+      await page.context().setOffline(true);
+      expect(await db.occMessage.count({ where: { conversationId: chat.id } })).toBe(4);
+      await box.fill("Second follow-up");
+      for (const [device, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]] as const) {
+        await page.setViewportSize({ width, height });
+        await expect(retry).toBeInViewport();
+        await expect(box).toBeInViewport();
+        await expect(box).toHaveValue("Second follow-up");
+        await testInfo.attach(device + "-append-recovery", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.context().setOffline(false);
+      await expect.poll(() => attempts.length).toBe(2);
+      expect(attempts[1]).toBe(attempts[0]);
+      await box.press("Enter");
+      await expect(page.getByText("Recovery reply 2", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "New chat", exact: true }).click();
+      await box.fill("Draft in another chat");
+      release();
+      await expect.poll(() => db.occMessage.findMany({
+        where: { conversationId: chat.id }, orderBy: { sequence: "asc" }, select: { text: true },
+      }), { timeout: 10000 }).toEqual([
+        { text: "Original question" }, { text: "Original reply" },
+        { text: "First follow-up" }, { text: "Recovery reply 1" },
+        { text: "Second follow-up" }, { text: "Recovery reply 2" },
+      ]);
+      expect(attempts).toHaveLength(3);
+      expect(calls).toBe(2);
+      expect(JSON.parse(attempts[2]).appendFrom).toBe(4);
+      expect(JSON.parse(attempts[2]).appendKey).not.toBe(JSON.parse(attempts[0]).appendKey);
+      await expect(box).toHaveValue("Draft in another chat");
+      await expect(page.getByText("Recovery reply 2", { exact: true })).toHaveCount(0);
+      expect(await db.occConversationAppendReceipt.count({ where: { conversationId: chat.id } })).toBe(2);
+      // A receipt cannot advance a stale writer past a later successful append.
+      expect((await page.request.post("/api/occ/conversations", { data: JSON.parse(attempts[0]) })).status()).toBe(409);
+      expect((await page.request.delete("/api/occ/conversations/" + chat.id)).status()).toBe(200);
+      expect(await db.occConversationAppendReceipt.count({ where: { conversationId: chat.id } })).toBe(0);
+    } finally { release(); await page.context().setOffline(false); }
+  });
+
   test("privacy deletion in another tab hides cached history and blocks an in-flight save", async ({ page, db, e2eUser }, testInfo) => {
     const chat = await db.occConversation.create({ data: { userId: e2eUser.id, title: "Cross-tab privacy fixture", messages: { create: { sequence: 0, sender: "OCC", text: "Private cross-tab history" } } } });
     const other = await page.context().newPage();
@@ -875,9 +946,14 @@ test.describe("v4 Copilot", () => {
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     const expectedUpdatedAt = (await response.json()).updatedAt;
-    expect((await page.request.post(url, { data: payload })).status()).toBe(409);
+    // Exact keyed replay is acknowledged without inserting any new messages.
+    const replay = await page.request.post(url, { data: payload });
+    expect(replay.status()).toBe(200);
+    expect(await replay.json()).toMatchObject({ id: chat.id, updatedAt: expectedUpdatedAt, saved: true });
+    expect((await page.request.post(url, { data: { ...payload, title: "Tampered replay" } })).status()).toBe(409);
+    expect((await page.request.post(url, { data: { ...payload, appendKey: undefined } })).status()).toBe(409);
     expect((await page.request.post(url, { data: { ...payload, expectedUpdatedAt } })).status()).toBe(409);
-    expect((await page.request.post(url, { data: { ...payload, expectedUpdatedAt, appendFrom: undefined } })).status()).toBe(409);
+    expect((await page.request.post(url, { data: { ...payload, expectedUpdatedAt, appendFrom: undefined, appendKey: undefined } })).status()).toBe(409);
     expect(await db.occMessage.count({ where: { conversationId: chat.id } })).toBe(102);
     const historyUrl = url + "/" + chat.id;
     const stale = await page.request.get(historyUrl, { params: { before: "60", version: chat.updatedAt.toISOString() } });

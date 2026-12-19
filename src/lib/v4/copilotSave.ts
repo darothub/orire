@@ -5,6 +5,7 @@ type Snapshot = {
   id?: string;
   expectedUpdatedAt?: string;
   createKey?: string;
+  appendKey?: string;
   title: string;
   resume: CopilotResume;
   context: { cvDocumentId: string | null; jobDescription: string | null };
@@ -32,4 +33,9 @@ export function encodeChatSave(snapshot: Snapshot, turns: SavedOccTurn[], start:
     if (count < 2) throw new Error("Chat context exceeds save limit");
     count = Math.floor(count / 2);
   }
+}
+
+// Two bounded background retries, then wait for reconnection or manual retry.
+export function chatRetryDelay(failures: number) {
+  return failures === 1 ? 4000 : failures === 2 ? 8000 : null;
 }
