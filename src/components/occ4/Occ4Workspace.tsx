@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
 import { persistView } from "@/lib/store/viewStore";
+import { detectPaste } from "@/lib/v4/copilotPaste";
 import { looksLikeCV, looksLikeJobDescription } from "@/lib/occ/document-validation";
 import { MAX_INTERVIEW_TURNS, type InterviewQuestion, type InterviewFeedback } from "@/lib/occ/interview";
 import type { OccAdvice } from "@/lib/occ/recommendations";
@@ -68,7 +69,7 @@ import { V4_SIMULATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
 
 
 type Msg = { id: number; node: ReactNode };
-type PendingTask = { intent: Intent; text: string };
+type PendingTask = { intent: Intent; text: string; dispatch?: boolean };
 type MatchResult = { coverage: number; matched: number; matchedTerms: string[]; unverifiedTerms: string[]; checked: number; disclaimer: string };
 
 const DEFAULT_SPECIALIST: CopilotAgent = "auto";
@@ -106,6 +107,7 @@ type ConvSnapshot = {
   intPhase: "idle" | "question" | "feedback"; intIndex: number; intQuestion: InterviewQuestion | null;
   lastStructured: string; transcript: SavedOccTurn[]; cvDocId: string | null;
   feedbackRetry: InterviewAttempt | null;
+  revision: symbol;
   historyStart: number; pending: PendingTask | null; lastResult?: LastResult; interviewGuidance?: TaskGuidance;
 };
 
@@ -120,10 +122,10 @@ export function Occ4Workspace() {
   const [draft, setDraft] = useState<CVData | null>(null);
   const [description, setDescription] = useState("");
   const [editor, setEditor] = useState<{
-    kind: AttachmentKind; text: string; name: string; parsed?: ParsedCV | null;
+    instruction?: string; kind: AttachmentKind; text: string; name: string; parsed?: ParsedCV | null;
   } | null>(null);
   const [running, setRunning] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const documentField = useRef<HTMLTextAreaElement>(null);
   const navButtonRef = useRef<HTMLButtonElement>(null);
   const [uploading, setUploading] = useState<null | "cv" | "jobDescription">(null);
@@ -164,6 +166,10 @@ export function Occ4Workspace() {
   const loadFailed = historyLoadFailed || !!activeChat?.conflict;
   // An action the user asked for that's waiting on missing CV/JD context. Once
   // the required documents are confirmed the resume effect dispatches it.
+  // Result cards retain their render-time revision, including when a chat is
+  // stashed. Reattaching identical text must never resurrect old approvals.
+  const [revision, setRevision] = useState(() => Symbol());
+  const liveRevision = useRef(revision);
   const [historyStart, setHistoryStart] = useState(0);
   const [pending, setPending] = useState<PendingTask | null>(null);
   const [lastResult, setLastResult] = useState<LastResult>();
@@ -198,7 +204,10 @@ export function Occ4Workspace() {
   // In-flight work on the active conversation. While busy, navigation between
   // conversations is locked so a resolving run can't write into another thread.
   const busy = running || !!uploading || historyBusy;
+  const actionBlocked = useRef(false);
+  useEffect(() => { actionBlocked.current = busy || loadFailed || !!editor; }, [busy, loadFailed, editor]);
 
+  useEffect(() => { liveRevision.current = revision; }, [revision]);
   useEffect(() => { descriptionRef.current = description; }, [description]);
   useEffect(() => { liveDraftRef.current = draft; }, [draft]);
   // Keep the preview's coverage ring in step with the working draft — recomputes
@@ -224,7 +233,7 @@ export function Occ4Workspace() {
   // `handle` is declared later in render; keep a live ref so the resume effect
   // can dispatch without referencing it before declaration.
   const handleRef = useRef<(intent: Intent, text: string) => void>(() => {});
-  const missing = pending ? missingDocument(pending.intent, cvReady, roleReady) : null;
+  const missing = pending && !pending.dispatch ? missingDocument(pending.intent, cvReady, roleReady) : null;
   // Only confirmed attachments can resume a submitted action.
   useEffect(() => {
     if (busy || loadFailed || editor || !pending || missing) return;
@@ -297,9 +306,10 @@ export function Occ4Workspace() {
   }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, description]);
 
   function captureSnapshot(): ConvSnapshot {
-    return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry, historyStart, pending, lastResult, interviewGuidance };
+    return { messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, cvDocId, feedbackRetry, revision, historyStart, pending, lastResult, interviewGuidance };
   }
   function resetActiveState() {
+    setRevision(Symbol());
     setLoadFailed(false); setInput(""); setLastResult(undefined); setInterviewGuidance(undefined);
     setMessages([]); setAgent(DEFAULT_SPECIALIST); setCv(""); setCvDocId(null); setDraft(null); setDescription("");
     setCvFileName(""); setRoleFileName(""); setCoverage(null); setTemplateId("aurora");
@@ -307,6 +317,7 @@ export function Occ4Workspace() {
     setEditor(null); setPreviewOpen(false); setEditMode(false); setUploadError(""); setTranscript([]); setHistoryStart(0); setPending(null);
   }
   function applySnapshot(s: ConvSnapshot) {
+    setRevision(s.revision);
     setLoadFailed(false); setInput(s.feedbackRetry?.answer ?? "");
     setMessages(s.messages); setAgent(s.agent); setCv(s.cv); setCvDocId(s.cvDocId); setDraft(s.draft); setDescription(s.description);
     setCvFileName(s.cvFileName); setRoleFileName(s.roleFileName); setCoverage(s.coverage); setTemplateId(s.templateId);
@@ -579,7 +590,7 @@ export function Occ4Workspace() {
   }
   function applyRefine(before: CVData, after: CVData, rejected: Set<string>): boolean {
     const current = liveDraftRef.current;
-    if (descriptionRef.current !== description || !current || JSON.stringify(current) !== JSON.stringify(before)) return false;
+    if (actionBlocked.current || liveRevision.current !== revision || descriptionRef.current !== description || !current || JSON.stringify(current) !== JSON.stringify(before)) return false;
     const next = applyReviewed(before, after, rejected);
     const text = cvDataToText(next);
     liveDraftRef.current = next;
@@ -612,7 +623,7 @@ export function Occ4Workspace() {
         <div className="occ4-chiprow">
           {(["refine", "simulate", "interview"] as const).map(intent =>
             <button type="button" className="occ4-chip" key={intent}
-              onClick={() => handleRef.current(intent, CHAT_ACTION_LABEL[intent])}>{CHAT_ACTION_LABEL[intent]}</button>
+              onClick={() => { if (!outdated()) handleRef.current(intent, CHAT_ACTION_LABEL[intent]); }}>{CHAT_ACTION_LABEL[intent]}</button>
           )}
         </div>
       </CardRow>);
@@ -650,7 +661,7 @@ export function Occ4Workspace() {
   // the coverage ring refreshes from the effect above.
   function handleApply(field: CvField, expected: string, replacement: string): boolean {
     const current = liveDraftRef.current;
-    if (descriptionRef.current !== description || !current) return false;
+    if (actionBlocked.current || liveRevision.current !== revision || descriptionRef.current !== description || !current) return false;
     const next = patchCvField(current, field, expected, replacement);
     if (!next) return false;
     // Keep the live reference current for multiple approvals in one click.
@@ -681,7 +692,14 @@ export function Occ4Workspace() {
       && a.basics.summary === b.basics.summary
       && a.experience.length === b.experience.length;
   }
+  function outdated() {
+    if (actionBlocked.current) return true;
+    if (liveRevision.current === revision) return false;
+    sayBot("The attached documents have changed. Start a new request to use the current documents.");
+    return true;
+  }
   function goToStudio(view: "target" | "edit") {
+    if (outdated()) return;
     if (!draft) return;
     const store = useCVStore.getState();
     store.loadCV(draft);
@@ -694,6 +712,7 @@ export function Occ4Workspace() {
   // there (the user's choice: converge on one shared CV, but never silently
   // overwrite). A fresh/empty Studio proceeds straight through.
   function openInStudio(view: "target" | "edit") {
+    if (outdated()) return;
     if (!draft) return;
     const studio = useCVStore.getState();
     if (studio.started && !sameCv(studio.cv, draft)) {
@@ -714,6 +733,7 @@ export function Occ4Workspace() {
     push(<CardRow><Occ4Templates current={templateId} onPick={handlePickTemplate} /></CardRow>);
   }
   function handlePickTemplate(id: string) {
+    if (outdated()) return;
     setTemplateId(id);
     setPreviewOpen(true);
   }
@@ -820,7 +840,7 @@ export function Occ4Workspace() {
       const data = await response.json();
       if (!response.ok) return sayBot(typeof data?.error === "string" ? data.error : "Couldn't load your library — try again in a moment.");
       const docs = (Array.isArray(data.documents) ? data.documents : []) as SavedDoc[];
-      push(<CardRow><Occ4Library docs={docs} onOpen={(d) => openVersion(d)} /></CardRow>);
+      push(<CardRow><Occ4Library docs={docs} onOpen={(d) => { if (!actionBlocked.current) openVersion(d); }} /></CardRow>);
     } catch {
       sayBot("Couldn't reach your library. Try again in a moment.");
     } finally {
@@ -907,6 +927,7 @@ export function Occ4Workspace() {
   }
 
   function nextQuestion() {
+    if (outdated()) return;
     if (intIndex + 1 >= MAX_INTERVIEW_TURNS) {
       setIntPhase("idle");
       sayBot("That's all five topics — nice work. Switch to CV Review when you're ready to tailor your CV.");
@@ -1022,7 +1043,7 @@ export function Occ4Workspace() {
       }
       const { reply, intent } = data as ChatReply;
       sayBot(reply);
-      if (intent) push(<CardRow>{renderChatSuggestion(intent, (i) => handleRef.current(i, text))}</CardRow>);
+      if (intent) push(<CardRow>{renderChatSuggestion(intent, (i) => { if (!outdated()) handleRef.current(i, text); })}</CardRow>);
       void useUsageStore.getState().refresh();
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "The Copilot is unavailable right now. Try again in a moment.");
@@ -1031,19 +1052,19 @@ export function Occ4Workspace() {
     }
   }
 
+  function recordRequest(value: string) {
+    sayUser(value);
+    setConversations(cs => cs.map(c => c.id === activeId && c.title === "New conversation"
+      ? { ...c, title: value.length > 40 ? value.slice(0, 40) + "…" : value } : c));
+  }
+
   function send(text: string, intent?: Intent) {
     const value = text.trim();
     if (!value || busy || loadFailed || historyLock.current || interviewLock.current) return;
     if (!intent && agent === "interview" && feedbackRetry && value === feedbackRetry.answer) {
       return void submitAnswer(value, feedbackRetry);
     }
-    if (!intent && pending) {
-      if (!cvReady && value.length <= 30000 && looksLikeCV(value)) return attach("cv", value, "");
-      if (!roleReady && value.length <= 15000 && !looksLikeCV(value) && looksLikeJobDescription(value)) return attach("job", value, "");
-    }
-    sayUser(value);
-    // Name the conversation from its first message.
-    setConversations((cs) => cs.map((c) => (c.id === activeId && c.title === "New conversation" ? { ...c, title: value.length > 40 ? value.slice(0, 40) + "…" : value } : c)));
+    recordRequest(value);
     // A tool applies once. The selected agent only routes composer submissions.
     if (intent) return handle(intent, value);
     if (agent === "interview") {
@@ -1056,13 +1077,25 @@ export function Occ4Workspace() {
 
   const answering = agent === "interview" && intPhase !== "idle";
   const canSubmit = !!input.trim() || (agent !== "auto" && !answering);
-  const tooLong = !answering && input.trim().length > INSTRUCTION_MAX
-    && !(pending && ((!cvReady && input.trim().length <= 30000 && looksLikeCV(input))
-      || (!roleReady && input.trim().length <= 15000 && !looksLikeCV(input) && looksLikeJobDescription(input))));
+  const candidate = answering || editor ? null : detectPaste(input);
+  const tooLong = !answering && !candidate && !editor && input.trim().length > INSTRUCTION_MAX;
   function submitMessage() {
     const text = input.trim() || (agent !== "auto" && !answering ? CHAT_ACTION_LABEL[agent] : "");
     if (!text || busy || loadFailed || tooLong || editor) return;
+    if (candidate) {
+      setUploadError("");
+      setEditor({ ...candidate, name: "" });
+      requestAnimationFrame(() => documentField.current?.focus());
+      return;
+    }
     send(text);
+    setInput("");
+  }
+
+  function asMessage() {
+    if (busy || loadFailed || input.trim().length > INSTRUCTION_MAX) return;
+    closeDocument();
+    send(input);
     setInput("");
   }
 
@@ -1074,7 +1107,7 @@ export function Occ4Workspace() {
   function closeDocument() {
     setEditor(null);
     setUploadError("");
-    inputRef.current?.focus();
+    requestAnimationFrame(() => inputRef.current?.focus());
   }
   function chooseTool(tool: typeof TOOLS[number]) {
     if (tool.id === "cv" || tool.id === "job") return openDocument(tool.id);
@@ -1082,6 +1115,7 @@ export function Occ4Workspace() {
   }
 
   function resetDocumentResults() {
+    setRevision(Symbol());
     // Keep visible messages, but do not replay old document context to Auto.
     setHistoryStart(transcript.length);
     setCoverage(null);
@@ -1116,7 +1150,9 @@ export function Occ4Workspace() {
   }
   function confirmDocument() {
     if (!editor || busy || loadFailed) return;
-    const { kind, name, parsed } = editor;
+    const { kind, name, parsed, instruction } = editor;
+    const task = instruction?.trim();
+    if (task && task.length > INSTRUCTION_MAX) return setUploadError("Shorten the instruction to 1,000 characters or fewer.");
     const text = editor.text.trim();
     const isCv = kind === "cv";
     if (text !== (isCv ? cv : description) || name !== (isCv ? cvFileName : roleFileName)) {
@@ -1124,6 +1160,15 @@ export function Occ4Workspace() {
       if (isCv && !looksLikeCV(text)) return setUploadError("Include your work experience, skills or education so I can read your CV.");
       if (!isCv && !looksLikeJobDescription(text)) return setUploadError("Include the role and its requirements or responsibilities (at least 30 characters).");
       attach(kind, text, name, parsed);
+    }
+    if (instruction !== undefined) {
+      setInput("");
+      if (task) {
+        recordRequest(task);
+        // Dispatch after the attachment commits, so no task sees old documents.
+        const intent = agent === "auto" ? classify(task) : agent;
+        setPending({ intent, text: task, dispatch: true });
+      }
     }
     closeDocument();
   }
@@ -1243,8 +1288,18 @@ export function Occ4Workspace() {
               onKeyDown={e => { if (e.key === "Escape" && !busy) closeDocument(); }}>
               <div className="occ4-field">
                 <div className="occ4-field-head">
-                  <span>{editor.kind === "cv" ? "Your CV" : "Job description"}</span>
-                  <label className={`occ4-upload${busy ? " disabled" : ""}`}>
+                  {editor.instruction !== undefined ? (
+                    <div className="occ4-detect" role="group" aria-label="How should I use this text?">
+                      <span>Use as</span>
+                      {(["cv", "job"] as const).map(kind => (
+                        <button key={kind} type="button" className="occ4-chip" aria-pressed={editor.kind === kind}
+                          onClick={() => { setUploadError(""); setEditor({ ...editor, kind }); }}>
+                          {kind === "cv" ? "CV" : "Job description"}
+                        </button>
+                      ))}
+                    </div>
+                  ) : <span>{editor.kind === "cv" ? "Your CV" : "Job description"}</span>}
+                  {editor.instruction === undefined && <label className={`occ4-upload${busy ? " disabled" : ""}`}>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
                       <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
                     </svg>
@@ -1252,25 +1307,37 @@ export function Occ4Workspace() {
                     <input type="file" aria-label={editor.kind === "cv" ? "Upload CV" : "Upload job description"}
                       accept=".pdf,.docx,.txt" disabled={busy || loadFailed}
                       onChange={e => void uploadDocument(editor.kind === "cv" ? "cv" : "jobDescription", e)} />
-                  </label>
+                  </label>}
                 </div>
                 <textarea disabled={busy || loadFailed} ref={documentField} aria-label={editor.kind === "cv" ? "CV text" : "Job description"}
                   value={editor.text} onChange={e => {
                     setUploadError("");
-                    setEditor({ kind: editor.kind, text: e.target.value, name: "" });
+                    setEditor({ kind: editor.kind, text: e.target.value, name: "", instruction: editor.instruction });
                   }}
                   placeholder={editor.kind === "cv" ? "…or paste your CV text" : "…or paste the role's job description"} rows={5} />
+                {editor.instruction !== undefined && (
+                  <input className="occ4-request" aria-label="Instruction" placeholder="Optional instruction"
+                    value={editor.instruction} onChange={e => setEditor({ ...editor, instruction: e.target.value })} />
+                )}
+                {editor.instruction !== undefined && (editor.kind === "cv" ? cvReady : roleReady) && (
+                  <span className="occ4-context-note">This replaces the current {editor.kind === "cv" ? "CV" : "job description"} in this chat.</span>
+                )}
                 {editor.name && <p className="occ4-file">{editor.name}</p>}
               </div>
               {uploadError && <p className="occ4-upload-error" role="alert">{uploadError}</p>}
               <div className="occ4-context-actions">
-                {editor.kind === "cv" && (
+                {editor.instruction !== undefined && input.trim().length <= INSTRUCTION_MAX && (
+                  <Button variant="ghost" size="sm" disabled={busy || loadFailed} onClick={asMessage}>Send as message</Button>
+                )}
+                {editor.instruction === undefined && editor.kind === "cv" && (
                   <Button variant="ghost" size="sm" disabled={busy || loadFailed} onClick={() => { closeDocument(); void runLibrary(); }}>
                     Choose from library
                   </Button>
                 )}
                 <Button variant="ghost" size="sm" disabled={busy} onClick={closeDocument}>Cancel</Button>
-                <Button variant="primary" size="sm" disabled={busy || loadFailed || !editor.text.trim()} onClick={confirmDocument}>Done</Button>
+                <Button variant="primary" size="sm" disabled={busy || loadFailed || !editor.text.trim()} onClick={confirmDocument}>
+                  {editor.instruction === undefined ? "Done" : editor.instruction.trim() || pending ? "Attach & continue" : "Attach"}
+                </Button>
               </div>
             </div>
           )}
@@ -1281,7 +1348,7 @@ export function Occ4Workspace() {
             </div>
           )}
           {tooLong && <p role="alert">Use up to {INSTRUCTION_MAX} characters for instructions. Use + for documents.</p>}
-          <div className="occ4-box">
+          <div className="occ4-box" hidden={editor?.instruction !== undefined}>
             {(cvReady || roleReady) && (
               <div className="occ4-documents">
                 {(["cv", "job"] as const).map(kind => {
@@ -1300,12 +1367,16 @@ export function Occ4Workspace() {
                 })}
               </div>
             )}
-            <input
+            <textarea rows={1}
               ref={inputRef}
+              hidden={editor?.instruction !== undefined}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) submitMessage();
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submitMessage();
+                }
               }}
               placeholder={
                 running

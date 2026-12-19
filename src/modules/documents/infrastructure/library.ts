@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import type { CVData } from "@/lib/cv/schema";
-import { documentTransaction, resolveActiveDocument } from "./activeDocument";
+import { documentTransaction } from "./activeDocument";
 
 type DocRow = {
   id: string;
@@ -103,19 +103,24 @@ export function deleteLibraryVersion(userId: string, id: string) {
   return documentTransaction(async tx => {
     const deleted = await tx.document.deleteMany({ where: { id, userId } });
     if (!deleted.count) return { ok: false, activeId: null };
-    const { document, pointer } = await resolveActiveDocument(tx, userId);
-    let activeId = pointer;
-    if (activeId === id) {
-      activeId = document?.id ?? null;
-      await tx.user.update({ where: { id: userId }, data: { activeDocumentId: activeId } });
-    }
+    const owner = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { activeDocumentId: true } });
+    if (owner.activeDocumentId !== id) return { ok: true, activeId: owner.activeDocumentId };
+    const fallback = await tx.document.findFirst({
+      where: { userId }, orderBy: [{ updatedAt: "desc" }, { id: "asc" }], select: { id: true },
+    });
+    const activeId = fallback?.id ?? null;
+    await tx.user.update({ where: { id: userId }, data: { activeDocumentId: activeId } });
     return { ok: true, activeId };
   });
 }
 
 export function activateLibraryVersion(userId: string, id: string): Promise<boolean> {
   return documentTransaction(async tx => {
-    const owned = await tx.document.findUnique({ where: { id, userId }, select: { id: true } });
+    // Take the same document-first lock order as deletion. A concurrent delete
+    // must finish before this ownership check or wait for the pointer update.
+    const [owned] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "Document" WHERE "id" = ${id} AND "userId" = ${userId} FOR UPDATE
+    `;
     if (!owned) return false;
     await tx.user.update({ where: { id: userId }, data: { activeDocumentId: id } });
     return true;

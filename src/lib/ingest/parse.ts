@@ -357,7 +357,12 @@ function parseCertifications(lines: string[]): CertificationItem[] {
 export function parseCVText(rawText: string): ParsedCV {
   const notes: string[] = [];
   const text = rawText.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ");
-  const allLines = text.split("\n");
+  // Compact resumes often put the list on the same line as the heading.
+  // Normalise before title detection so the list cannot become a job title.
+  const allLines = text.split("\n").flatMap(line => {
+    const inline = /^\s*((?:(?:technical|core|key)\s+)?skills)\s*:\s*(\S.*)$/i.exec(line);
+    return inline ? [inline[1], inline[2]] : [line];
+  });
 
   const basics: Partial<CVBasics> = {};
 

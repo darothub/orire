@@ -17,6 +17,17 @@ describe("serializable transaction retry", () => {
     await expect(retrySerializable(operation)).resolves.toEqual({ status: 409 });
     expect(operation).toHaveBeenCalledTimes(2);
   });
+  it("retries a confirmed PostgreSQL serialization abort during a locking read only", async () => {
+    const raw = (code: string) => new Prisma.PrismaClientKnownRequestError("Raw query failed", {
+      code: "P2010", clientVersion: "test", meta: { code },
+    });
+    const operation = vi.fn().mockRejectedValueOnce(raw("40001")).mockResolvedValueOnce(false);
+    await expect(retrySerializable(operation)).resolves.toBe(false);
+    expect(operation).toHaveBeenCalledTimes(2);
+    const invalid = vi.fn().mockRejectedValue(raw("42601"));
+    await expect(retrySerializable(invalid)).rejects.toMatchObject({ code: "P2010" });
+    expect(invalid).toHaveBeenCalledTimes(1);
+  });
   it("stops after three attempts and propagates the final conflict", async () => {
     const conflict = error("P2034");
     const operation = vi.fn().mockRejectedValue(conflict);
