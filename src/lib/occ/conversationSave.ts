@@ -1,3 +1,4 @@
+import { parseResume, type CopilotResume } from "@/lib/v4/copilotResume";
 import { DEFAULT_OCC_AGENT, OCC_AGENTS, type OccAgentId } from "./agents";
 
 export type SavedOccTurn = { role: "you" | "OCC"; text: string };
@@ -12,6 +13,7 @@ export type SaveOccConversation = {
   createKey?: string;
   /** Present only when the client sent it; absent leaves the stored context alone. */
   context?: OccChatContext;
+  resume?: CopilotResume;
   title: string;
   primaryAgent: OccAgentId;
   usedAgents: OccAgentId[];
@@ -42,6 +44,10 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
     if (jd !== null && (typeof jd !== "string" || jd.length > CHAT_JD_MAX)) return null;
     context = { cvDocumentId: doc as string | null, jobDescription: typeof jd === "string" && jd.trim() ? jd.trim() : null };
   }
+  const resume = parseResume(x.resume, x.turns.length);
+  if (x.resume !== undefined && (!resume || !context ||
+      (resume.draftMissing && context.cvDocumentId) ||
+      (resume.temporaryJob && context.jobDescription))) return null;
   const turns: SavedOccTurn[] = [];
   let total = 0;
   for (const turn of x.turns) {
@@ -57,6 +63,7 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
     ...(x.expectedUpdatedAt ? { expectedUpdatedAt: x.expectedUpdatedAt as string } : {}),
     ...(typeof x.createKey === "string" ? { createKey: x.createKey } : {}),
     ...(context ? { context } : {}),
+    ...(resume ? { resume } : {}),
     title: x.title.trim(),
     primaryAgent: (x.primaryAgent as OccAgentId) || DEFAULT_OCC_AGENT,
     usedAgents: [...new Set(x.usedAgents as OccAgentId[])],

@@ -16,7 +16,7 @@ interface Props {
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
   /** Career chats only surface a save control on failure. */
-  autoSave: boolean;
+  autoSave: boolean | undefined;
   onSave: () => void;
   saveLabel: string;
   canSave: boolean;
@@ -87,7 +87,7 @@ export function V4CopilotPanel({ chats, activeId, busy, onNew, onOpen, onDelete,
             ))}
           </ul>
         )}
-        {!collapsed && (autoSave ? (
+        {!collapsed && autoSave !== undefined && (autoSave ? (
           retrySave && <>
             <span className="v4-hint" role="alert">Couldn’t save this chat.</span>
             <button type="button" className="or-btn v4-cop-save" disabled={!canSave} onClick={onSave}>Retry save</button>

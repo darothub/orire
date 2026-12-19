@@ -881,6 +881,128 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("background-save-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  test("temporary attachments stay out of autosave and recovery does not repeat a paid action", async ({ page, db, e2eUser }, testInfo) => {
+    const calls: Array<{ history: unknown[]; description?: string; cv?: string }> = [];
+    await page.route("**/api/occ/chat", async route => {
+      calls.push(route.request().postDataJSON());
+      await route.fulfill({ json: { intent: null, reply: "Response " + calls.length } });
+    });
+    const cv = "Jane Example\nWork Experience\nSoftware Engineer at Private Employer\nSkills: Java and SQL";
+    const job = "We are hiring a backend engineer. Responsibilities include private database development.";
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await openCopilot(page);
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill(cv);
+    await button("Done").click();
+    await openJob(page);
+    await page.getByPlaceholder("…or paste the role's job description").fill(job);
+    await page.getByLabel("Save this job description with the chat").uncheck();
+    await testInfo.attach("job-privacy", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await button("Done").click();
+    const question = "What should I focus on this week?";
+    await input.fill(question);
+    await input.dispatchEvent("keydown", { key: "Enter", repeat: true });
+    await expect(input).toHaveValue(question);
+    await input.press("Enter");
+    await expect(page.getByText("Response 1", { exact: true })).toBeVisible();
+    expect(calls[0]).toMatchObject({ cv, description: job });
+    await button("Agent: Auto").click();
+    const save = nextSave(page);
+    await page.getByRole("menuitemradio", { name: /^Refine/ }).click();
+    const payload = (await save).request().postDataJSON();
+    expect(payload.context).toEqual({ cvDocumentId: null, jobDescription: null });
+    expect(JSON.stringify(payload)).not.toContain("Private Employer");
+    expect(JSON.stringify(payload)).not.toContain("private database");
+    await expect.poll(() => db.occConversation.findFirst({ where: { userId: e2eUser.id } })).toMatchObject({
+      composerMode: "refine", draftMissing: true, temporaryJob: true, cvDocumentId: null, jobDescription: null,
+    });
+    await page.reload();
+    await page.getByRole("button", { name: /^What should I focus on this week\?/ }).click();
+    await expect(button("Agent: Refine")).toBeVisible();
+    await expect(button("Save chat")).toHaveCount(0);
+    await expect(page.getByText(/Your unsaved CV was temporary/)).toContainText("job description was temporary");
+    await expect(page.locator(".occ4-document")).toHaveCount(0);
+    expect(calls).toHaveLength(1);
+    for (const [device, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(input).toBeInViewport();
+      await testInfo.attach(device + "-recovery", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    }
+    await button("Agent: Refine").click();
+    await page.getByRole("menuitemradio", { name: /^Auto/ }).click();
+    await input.fill("What should I prioritise now?");
+    await input.press("Enter");
+    await expect(page.getByText("Response 2", { exact: true })).toBeVisible();
+    expect(calls).toHaveLength(2);
+    expect(calls[1].history).toEqual([]);
+    expect(calls[1].cv).toBeUndefined();
+    expect(calls[1].description).toBeUndefined();
+  });
+
+  test("retrying a failed restore reads history once and honours the last document boundary", async ({ page, db, e2eUser }) => {
+    const chat = await db.occConversation.create({ data: {
+      userId: e2eUser.id, title: "Resume fixture", composerMode: "auto", historyStart: 1,
+      messages: { create: [
+        { sequence: 0, sender: "you", text: "Earlier document" },
+        { sequence: 1, sender: "OCC", text: "Current response" },
+      ] },
+    } });
+    await page.route("**/api/occ/conversations/" + chat.id, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    const requests: unknown[] = [];
+    await page.route("**/api/occ/chat", async route => {
+      requests.push(route.request().postDataJSON().history);
+      await route.fulfill({ json: { intent: null, reply: "Fresh reply" } });
+    });
+    await openCopilot(page);
+    await page.getByRole("button", { name: /^Resume fixture/ }).click();
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await expect(input).toBeDisabled();
+    await page.getByRole("button", { name: "Retry loading chat" }).click();
+    await expect(page.getByText("Current response", { exact: true })).toHaveCount(1);
+    await expect(input).toBeEnabled();
+    expect(requests).toHaveLength(0);
+    await input.fill("What should I do next?");
+    await input.press("Enter");
+    await expect(page.getByText("Fresh reply")).toBeVisible();
+    expect(requests).toEqual([[{ role: "OCC", text: "Current response" }]]);
+  });
+
+  test("a saved CV reopens with its job, but a later draft never reopens as the older version", async ({ page, db, e2eUser }) => {
+    await openCopilot(page);
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const job = "We are hiring a backend engineer. Responsibilities include Java services and database development.";
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\nDeveloped Java payment services for clients.\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await button("Done").click();
+    await openJob(page);
+    await page.getByPlaceholder("…or paste the role's job description").fill(job);
+    await button("Done").click();
+    await input.fill("Save as a new version");
+    await input.press("Enter");
+    await expect(page.locator(".or-rcard__head").filter({ hasText: "Saved to your library" })).toBeVisible();
+    const read = () => db.occConversation.findFirst({ where: { userId: e2eUser.id } });
+    await expect.poll(read).toMatchObject({ cvDocumentId: expect.any(String), jobDescription: job, draftMissing: false });
+    const chat = page.getByRole("button", { name: /^Save as a new version/ }).first();
+    await page.reload();
+    await chat.click();
+    await expect(button("Preview CV")).toBeVisible();
+    await expect(button("Preview job description")).toBeVisible();
+    await page.locator(".occ4-head .occ4-pv-toggle").click();
+    await button("Edit").click();
+    const field = page.getByRole("textbox", { name: "Professional summary", exact: true });
+    await field.fill("Developed Java services and Kafka workflows for clients.");
+    await field.blur();
+    await expect.poll(read).toMatchObject({ cvDocumentId: null, draftMissing: true });
+    await page.reload();
+    await chat.click();
+    await expect(page.getByText(/Your unsaved CV was temporary/)).toBeVisible();
+    await expect(button("Preview CV")).toHaveCount(0);
+    await expect(button("Preview job description")).toBeVisible();
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+  });
+
   test("a Career chat autosaves, reopens after reload and can be deleted", async ({ page, db, e2eUser }) => {
     await page.route("**/api/occ/chat", (route) => route.fulfill({ json: { intent: null, reply: "Here is a short answer." } }));
     await openCopilot(page);

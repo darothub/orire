@@ -38,7 +38,12 @@ export async function POST(request: Request) {
     ? await prisma.document.findFirst({ where: { id: data.context.cvDocumentId, userId: access.userId }, select: { id: true } })
     : null;
   const contextData = data.context
-    ? { cvDocumentId: ownedDoc?.id ?? null, jobDescription: data.context.jobDescription }
+    ? {
+        cvDocumentId: ownedDoc?.id ?? null, jobDescription: data.context.jobDescription,
+        composerMode: data.resume?.composerMode ?? null, historyStart: data.resume?.historyStart ?? null,
+        draftMissing: !!data.resume?.draftMissing || !!data.context.cvDocumentId && !ownedDoc,
+        temporaryJob: !!data.resume?.temporaryJob,
+      }
     : {};
   try {
     const conversation = await prisma.$transaction(async tx => {
@@ -81,6 +86,9 @@ export async function POST(request: Request) {
           const same = prior.title === data.title && prior.primaryAgent === data.primaryAgent &&
             JSON.stringify(prior.usedAgents) === JSON.stringify(data.usedAgents) &&
             (!data.context || (prior.cvDocumentId === ownedDoc?.id || (!prior.cvDocumentId && !ownedDoc)) && prior.jobDescription === data.context.jobDescription) &&
+            (!data.resume || prior.composerMode === data.resume.composerMode &&
+              prior.historyStart === data.resume.historyStart && prior.draftMissing === contextData.draftMissing &&
+              prior.temporaryJob === data.resume.temporaryJob) &&
             prior.messages.length === data.turns.length &&
             prior.messages.every((m, i) => m.sequence === i && m.sender === data.turns[i]?.role && m.text === data.turns[i]?.text);
           return same ? { id: prior.id, updatedAt: prior.updatedAt, replayed: true } : "version-conflict" as const;

@@ -488,3 +488,7 @@
 .occ4-version-diff :is(.or-diff__old,.or-diff__new) { white-space: pre-wrap; }
 .occ4-context:has(.occ4-version-diff) { max-height: 48dvh; grid-template-rows: auto minmax(0,1fr) auto; }
 .occ4-context .occ4-version-diff { overflow-y: auto; overscroll-behavior: contain; }
+
+.occ4-retention { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--or-ink-soft); cursor: pointer; }
+.occ4-retention input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--or-violet); }
+.occ4-retention small { display: block; color: var(--or-muted); margin-top: 3px; font-size: 12px; line-height: 1.4; }
