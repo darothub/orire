@@ -1,0 +1,8 @@
+# Copilot transcript window (Batch 7)
+
+- The integrated workspace opts in to the newest 40 saved turns via `X-Orire-Chat-Window: latest`. An exclusive sequence cursor retrieves 40 earlier turns at a time, checking the last acknowledged conversation version. Each query is scoped to the current user; older-page replies contain only message data, not CVs, JDs or coaching snapshots.
+- The legacy detail response remains unchanged for existing callers. No schema migration or feature-flag change is required. Roll back the workspace and API together if necessary.
+- Earlier displayed turns do not enter the writer's tail or the recent AI context. Absolute sequence offsets keep append positions and document boundaries correct even when earlier turns have not been fetched.
+- Earlier history is read on demand and preserved within the active session when switching chats. Failed reads leave the visible transcript unchanged and can be retried. Cross-session version conflicts require a refresh; no stale write is accepted. Existing deletion propagation and create-key replay protections remain in force.
+- The initial message read is bounded and the UI renders fewer message nodes on reopening. Users may still render the complete transcript by loading all pages. No measured latency or memory improvement is claimed; the legacy full-detail contract still returns all messages.
+- Existing asynchronous save and retry behavior is retained. A lost acknowledgement for an append can still surface as a conflict; the unsaved work is retained rather than risking duplicate writes. Exactly-once append receipts are a separate future improvement.

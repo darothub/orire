@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { CHAT_WINDOW_HEADER, MESSAGE_PAGE_SIZE, messageBoundary, messagePage } from "@/lib/v4/copilotHistory";
 import { prisma } from "@/lib/db/prisma";
 import { requireV4Career } from "@/lib/v4/access";
 import { validateOccCoachingSnapshot } from "@/lib/occ/coachingSnapshot";
@@ -9,31 +10,37 @@ const send = (body: unknown, status = 200) => NextResponse.json(body, {
 });
 type Params = { params: Promise<{ id: string }> };
 
-const MESSAGE_PAGE_SIZE = 50;
-
-// Cursor pagination is opt-in to preserve compatibility with existing clients.
-// A sequence cursor is stable when older pages are loaded while new turns arrive.
 export async function GET(request: Request, { params }: Params) {
-  const query = new URL(request.url).searchParams;
-  const paged = query.get("page") === "messages";
-  const rawBefore = query.get("before");
-  if (paged && rawBefore !== null && (!/^(0|[1-9]\\d{0,9})$/.test(rawBefore) || !Number.isSafeInteger(Number(rawBefore))))
-    return send({ error: "Invalid message cursor" }, 400);
-  const before = rawBefore === null ? null : Number(rawBefore);
   const access = await requireV4Career();
   if (!access) return send({ error: "Not available" }, 403);
   const { id } = await params;
   if (id.length > 100) return send({ error: "Not found" }, 404);
-  const conversation = await prisma.occConversation.findFirst({
+  const query = new URL(request.url).searchParams;
+  const latest = request.headers.get(CHAT_WINDOW_HEADER) === "latest";
+  if (query.has("before") || query.has("version")) {
+    const boundary = messageBoundary(query.get("before"), query.get("version"));
+    if (!boundary) return send({ error: "Invalid message cursor" }, 400);
+    const earlier = await prisma.$transaction(tx => tx.occConversation.findFirst({
+      where: { id, userId: access.userId },
+      select: { updatedAt: true, messages: {
+        where: { sequence: { lt: boundary.before } },
+        orderBy: { sequence: "desc" }, take: MESSAGE_PAGE_SIZE + 1,
+        select: { id: true, sender: true, text: true, sequence: true },
+      } },
+    }), { isolationLevel: "RepeatableRead" });
+    if (!earlier) return send({ error: "Not found" }, 404);
+    if (earlier.updatedAt.getTime() !== boundary.updatedAt.getTime()) return send({ error: "Conversation changed in another session" }, 409);
+    const page = messagePage(earlier.messages);
+    return send({ messages: page.messages, nextBefore: page.nextBefore });
+  }
+  const conversation = await prisma.$transaction(tx => tx.occConversation.findFirst({
     where: { id, userId: access.userId },
     select: { id: true, updatedAt: true, title: true, primaryAgent: true, usedAgents: true, cvDocumentId: true, jobDescription: true,
       composerMode: true, historyStart: true, draftMissing: true, temporaryJob: true,
-      messages: paged
-        ? { where: before === null ? undefined : { sequence: { lt: before } }, orderBy: { sequence: "desc" }, take: MESSAGE_PAGE_SIZE + 1, select: { id: true, sender: true, text: true, sequence: true } }
-        : { orderBy: { sequence: "asc" }, select: { id: true, sender: true, text: true, sequence: true } },
+      messages: { orderBy: { sequence: latest ? "desc" : "asc" }, ...(latest ? { take: MESSAGE_PAGE_SIZE + 1 } : {}), select: { id: true, sender: true, text: true, sequence: true } },
       coachingSnapshots: { orderBy: { messageSequence: "asc" }, take: 40, select: { messageSequence: true, schemaVersion: true, kind: true, payload: true, consentedAt: true } },
     },
-  });
+  }), { isolationLevel: "RepeatableRead" });
   if (!conversation) return send({ error: "Not found" }, 404);
   const snapshots = conversation.coachingSnapshots.flatMap(record => {
     if (record.schemaVersion !== 1) return [];
@@ -50,12 +57,10 @@ export async function GET(request: Request, { params }: Params) {
       })
     : null;
   const { cvDocumentId, jobDescription, ...rest } = conversation;
-  const pageMessages = paged ? conversation.messages.slice(0, MESSAGE_PAGE_SIZE).reverse() : conversation.messages;
-  const nextMessageCursor = paged && conversation.messages.length > MESSAGE_PAGE_SIZE
-    ? pageMessages[0]?.sequence ?? null : null;
+  const page = latest ? messagePage(rest.messages) : null;
   return send({
-    conversation: { ...rest, messages: pageMessages, coachingSnapshots: snapshots },
-    ...(paged ? { nextMessageCursor } : {}),
+    conversation: { ...rest, messages: page?.messages ?? rest.messages, coachingSnapshots: snapshots },
+    ...(page ? { window: { start: page.start, total: page.total, nextBefore: page.nextBefore } } : {}),
     context: { jobDescription, cvDocumentId, cv: cv ? { ...cv, updatedAt: cv.updatedAt.toISOString() } : null },
   });
 }
