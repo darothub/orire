@@ -122,6 +122,100 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("multi-turn-context-isolation", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  test("confirm a mixed paste before sending only the instruction, retaining the CV across roles", async ({ page }, testInfo) => {
+    const cv = "Jane Example\nWork Experience\nEngineer at Example Ltd\nSkills: SQL and Java";
+    const job = "We are hiring a backend engineer. Responsibilities include operating Java services.";
+    const second = "We are hiring a data analyst. Responsibilities include preparing SQL reports.";
+    const instruction = "Review my CV for this job";
+    const requests: { description: string; cv: string; guidance: { instruction: string } }[] = [];
+    await page.route("**/api/occ/advise", async route => {
+      requests.push(route.request().postDataJSON());
+      await route.fulfill({ json: { advice: { summary: "Review number " + requests.length, recommendations: [], nextSteps: [] } } });
+    });
+    await openCopilot(page);
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await input.fill(cv);
+    await input.press("Enter");
+    await expect(button("CV")).toHaveAttribute("aria-pressed", "true");
+    await button("Attach").click();
+    await input.fill(instruction + "\n\n" + job);
+    await input.press("Enter");
+    await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue(instruction);
+    await expect(page.getByRole("textbox", { name: "Job description" })).toHaveValue(job);
+    expect(requests).toHaveLength(0);
+    await testInfo.attach("desktop-mixed-paste", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await button("Attach & continue").click();
+    await expect(page.getByText("Review number 1")).toBeVisible();
+    expect(requests[0]).toMatchObject({ description: job, guidance: { instruction } });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await input.fill(second + "\n\n" + instruction);
+    await input.press("Enter");
+    await expect(page.getByText(/This replaces the current job description/)).toBeVisible();
+    await testInfo.attach("mobile-replace-role", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await button("Attach & continue").click();
+    await expect(page.getByText("Review number 2")).toBeVisible();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toEqual(expect.objectContaining({ description: second, cv: requests[0].cv, guidance: { instruction } }));
+    const thread = page.locator(".occ4-thread");
+    await expect(thread).not.toContainText(second);
+    await expect(thread).not.toContainText(job);
+    await expect(thread.getByText("Review number 1")).toHaveCount(1);
+  });
+
+  test("a document suggestion can be corrected, cancelled or sent as ordinary chat", async ({ page }) => {
+    const value = "Responsibilities and requirements for a manager:\nI need advice on describing my engineering responsibilities.";
+    let calls = 0;
+    await page.route("**/api/occ/chat", async route => {
+      calls++;
+      expect(route.request().postDataJSON()).toEqual({ message: value, history: [] });
+      await route.fulfill({ json: { reply: "Use a specific example.", intent: null } });
+    });
+    await openCopilot(page);
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await input.fill(value);
+    await input.press("Enter");
+    await page.getByRole("button", { name: "CV", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "CV text" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(input).toHaveValue(value);
+    expect(calls).toBe(0);
+    await input.press("Enter");
+    await page.getByRole("button", { name: "Send as message" }).click();
+    await expect(page.getByText("Use a specific example.")).toBeVisible();
+    expect(calls).toBe(1);
+    await expect(page.locator(".occ4-document")).toHaveCount(0);
+  });
+
+  test("replacing a CV with the same summary invalidates earlier approvals even after switching back", async ({ page }) => {
+    const summary = "Developed Java payment services for clients.";
+    const cv = "Jane Example\nSoftware Engineer\nSummary\n" + summary + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL";
+    await page.route("**/api/occ/advise", route => route.fulfill({ json: { advice: {
+      summary: "Earlier review", nextSteps: [], recommendations: [{
+        requirement: "Clarity", assessment: "supported", cvEvidence: summary,
+        sampleWording: "Developed payment services using Java for clients.", suggestion: "Rephrase the evidence.", question: null,
+      }],
+    } } }));
+    await openCopilot(page);
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await input.fill("Review my CV");
+    await input.press("Enter");
+    await expect(page.getByRole("button", { name: "Add CV", exact: true })).toBeVisible();
+    await input.fill(cv);
+    await input.press("Enter");
+    await page.getByRole("button", { name: "Attach & continue" }).click();
+    const apply = page.getByRole("button", { name: "Apply to my CV", exact: true });
+    await expect(apply).toBeVisible();
+    for (const text of [cv.replace("Jane", "Joan"), cv]) {
+      await input.fill(text);
+      await input.press("Enter");
+      await page.getByRole("button", { name: "Attach", exact: true }).click();
+    }
+    await apply.click();
+    await expect(page.getByRole("alert").filter({ hasText: "Your draft has changed" })).toBeVisible();
+    await expect(page.locator(".occ4-applied")).toHaveCount(0);
+  });
+
   test("independent attachment previews, cancellation and removal preserve the other document and input", async ({ page }, testInfo) => {
     await openCopilot(page);
     const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
