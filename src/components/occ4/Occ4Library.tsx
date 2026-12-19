@@ -1,17 +1,8 @@
 "use client";
 
-import type { CVData } from "@/lib/cv/schema";
+import { SavedComparison, type SavedDoc } from "./Occ4Versions";
 import { CopilotCard } from "@/components/ui/CopilotCard";
 import { Button } from "@/components/ui/Button";
-
-export type SavedDoc = {
-  id: string;
-  title: string;
-  company: string | null;
-  template: string;
-  data: CVData;
-  updatedAt: string;
-};
 
 const Spark = () => (
   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--or-violet)" strokeWidth="2" aria-hidden>
@@ -27,6 +18,7 @@ const Spark = () => (
 export function Occ4Library({ docs, onOpen }: { docs: SavedDoc[]; onOpen: (doc: SavedDoc) => void }) {
   return (
     <CopilotCard title="Your CV library" icon={<Spark />}>
+      <SavedComparison docs={docs} />
       {docs.length === 0 ? (
         <p className="occ4-advice-summary">
           No saved CVs yet. Build one in the editor, or save a tailored draft from a conversation, and it&rsquo;ll

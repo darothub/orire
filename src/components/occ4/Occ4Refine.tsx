@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import type { CvChange } from "@/lib/ai/cvDiff";
+import { useContext, useState } from "react";
+import { LiveDraft } from "./Occ4Versions";
+import type { CVData } from "@/lib/cv/schema";
+import { diffCv, type CvChange } from "@/lib/ai/cvDiff";
 import { CopilotCard } from "@/components/ui/CopilotCard";
 import { Button } from "@/components/ui/Button";
 import { Diff } from "@/components/ui/Diff";
@@ -17,17 +19,26 @@ const Spark = () => (
  * accepted or rejected; applying writes the accepted set into the working draft
  * (via onApply). Fact-grounded: changes only rephrase evidence already in the CV.
  */
-export function Occ4Refine({ changes, onApply, targeted = true }: {
+export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, targeted = true }: {
+  before: CVData;
   targeted?: boolean;
   changes: CvChange[];
+  exclusions?: Set<number>;
+  onToggle: (n: number, skip: boolean) => void;
   onApply: (rejected: Set<string>) => boolean;
 }) {
-  const [rejected, setRejected] = useState<Set<string>>(new Set());
-  const [applied, setApplied] = useState(false);
+  const [rejected, setRejected] = useState(() => new Set(changes.filter((_, i) => exclusions?.has(i + 1)).map(c => c.id)));
+  const current = useContext(LiveDraft);
+  const edits = current ? diffCv(before, current) : [];
+  const appliedIds = new Set(changes.filter(c => edits.some(e =>
+    e.id === c.id && JSON.stringify(e.after) === JSON.stringify(c.after))).map(c => c.id));
+  const applied = appliedIds.size > 0;
   const [conflict, setConflict] = useState(false);
   const accepted = changes.filter((c) => !rejected.has(c.id)).length;
 
   function toggle(id: string) {
+    const index = changes.findIndex(c => c.id === id) + 1;
+    onToggle(index, !rejected.has(id));
     setRejected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -42,10 +53,10 @@ export function Occ4Refine({ changes, onApply, targeted = true }: {
         Review each change, drop any you don&rsquo;t want, then apply the
         rest to your working draft.
       </p>
-      {changes.map((c) => (
+      {changes.map((c, i) => (
         <div className={`occ4-rec${rejected.has(c.id) ? " occ4-rec--off" : ""}`} key={c.id}>
           <div className="occ4-rec-head">
-            <b>{c.label}</b>
+            <span className="occ4-number">{i + 1}</span><b>{c.label}</b>
             <button
               type="button"
               className={`occ4-refine-toggle${rejected.has(c.id) ? " off" : ""}`}
@@ -53,7 +64,7 @@ export function Occ4Refine({ changes, onApply, targeted = true }: {
               disabled={applied || conflict}
               onClick={() => toggle(c.id)}
             >
-              {rejected.has(c.id) ? "Skipped" : "Accepted"}
+              {applied ? (appliedIds.has(c.id) ? "Applied" : "Skipped") : rejected.has(c.id) ? "Skipped" : "Accepted"}
             </button>
           </div>
           <Diff oldText={c.before.join("\n")} newText={c.after.join("\n")} why="Fact-grounded — rephrases evidence already in your CV." />
@@ -63,7 +74,7 @@ export function Occ4Refine({ changes, onApply, targeted = true }: {
         {applied ? (
           <span className="occ4-applied">✓ Applied to your draft</span>
         ) : (
-          <Button variant="gold" size="sm" disabled={accepted === 0 || conflict} onClick={() => { if (onApply(rejected)) setApplied(true); else setConflict(true); }}>
+          <Button variant="gold" size="sm" disabled={accepted === 0 || conflict} onClick={() => { if (!onApply(rejected)) setConflict(true); }}>
             Apply {accepted} change{accepted === 1 ? "" : "s"}
           </Button>
         )}
