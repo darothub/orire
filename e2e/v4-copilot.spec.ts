@@ -837,7 +837,7 @@ test.describe("v4 Copilot", () => {
       userId: e2eUser.id, title: "Long career chat", composerMode: "auto", historyStart: 0,
       messages: { create: Array.from({ length: 100 }, (_, sequence) => ({
         sequence, sender: sequence % 2 ? "OCC" : "you",
-        text: sequence === 0 ? "Original question" : "Turn " + sequence + " " + "界".repeat(590),
+        text: sequence === 0 ? "Original question" : "Turn " + sequence + " " + "A experiência em pagamentos e a colaboração entre equipas. ".repeat(10),
       })) },
     } });
     const first = await db.occMessage.findFirstOrThrow({ where: { conversationId: chat.id, sequence: 0 } });
@@ -884,8 +884,18 @@ test.describe("v4 Copilot", () => {
     for (const [device, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]] as const) {
       await page.setViewportSize({ width, height });
       await expect(input).toBeInViewport();
+      await expect(page.getByText("Follow-up reply 2", { exact: true })).toBeInViewport();
       await testInfo.attach(device + "-long-chat", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     }
+    const top = page.getByText("Original question", { exact: true });
+    await page.locator(".occ4-thread").evaluate(thread => new Promise<void>(resolve => {
+      thread.addEventListener("scroll", () => resolve(), { once: true });
+      thread.scrollTop = 0;
+    }));
+    await expect(top).toBeInViewport();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(top).toBeInViewport();
+    await expect(page.getByText("Follow-up reply 2", { exact: true })).not.toBeInViewport();
   });
 
   test("slow autosave keeps the composer usable and saves later turns to the original chat", async ({ page, db, e2eUser }, testInfo) => {

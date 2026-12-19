@@ -618,12 +618,41 @@ export function Occ4Workspace() {
     }
   }
 
+  // Reflow can move the last reply far outside the viewport. Follow it only
+  // if the reader was already at the bottom before the thread changed size.
+  useEffect(() => {
+    const thread = threadRef.current;
+    if (!thread) return;
+    let width = thread.clientWidth;
+    let height = thread.clientHeight;
+    let follow = true;
+    function rememberPosition() {
+      // A scroll event caused by layout may precede the resize callback.
+      if (!thread || width !== thread.clientWidth || height !== thread.clientHeight) return;
+      follow = thread.scrollHeight - thread.scrollTop - height <= 24;
+    }
+    const observer = new ResizeObserver(() => {
+      width = thread.clientWidth;
+      height = thread.clientHeight;
+      if (follow) thread.scrollTop = thread.scrollHeight;
+    });
+    thread.addEventListener("scroll", rememberPosition, { passive: true });
+    observer.observe(thread);
+    return () => {
+      observer.disconnect();
+      thread.removeEventListener("scroll", rememberPosition);
+    };
+  }, [activeId, activeDeleted]);
+
+  // One scroll per rendered update, even when restoring hundreds of turns.
+  useEffect(() => {
+    const thread = threadRef.current;
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  }, [messages, activeId]);
+
   function push(node: ReactNode) {
     const id = idRef.current++;
     setMessages((m) => [...m, { id, node }]);
-    requestAnimationFrame(() => {
-      if (threadRef.current) threadRef.current.scrollTop = threadRef.current.scrollHeight;
-    });
   }
   // Keep a text transcript (you/OCC turns) for persistence — alongside the rich
   // card messages. The save writer applies the limits per request.
