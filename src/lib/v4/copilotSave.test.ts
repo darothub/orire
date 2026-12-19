@@ -33,3 +33,13 @@ it("updates attachment settings without sending old transcript text", () => {
   expect(body.includes("private")).toBe(false);
   expect(validateOccConversationSave(JSON.parse(body))?.turns).toEqual([]);
 });
+
+it("appends only new messages when older history was not fetched", () => {
+  const turns: SavedOccTurn[] = Array.from({ length: 42 }, (_, i) => ({ role: "you", text: "Turn " + (i + 60) }));
+  const { body, end } = encodeChatSave({ ...snapshot, ...existing }, turns, 100, 60);
+  expect(end).toBe(102);
+  expect(validateOccConversationSave(JSON.parse(body))).toMatchObject({
+    appendFrom: 100, turns: turns.slice(40), resume: { historyStart: 99 },
+  });
+  expect(() => encodeChatSave({ ...snapshot, ...existing }, turns, 59, 60)).toThrow("Invalid chat position");
+});
