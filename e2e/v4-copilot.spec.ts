@@ -920,6 +920,7 @@ test.describe("v4 Copilot", () => {
     await page.reload();
     await page.getByRole("button", { name: /^What should I focus on this week\?/ }).click();
     await expect(button("Agent: Refine")).toBeVisible();
+    await expect(button("Save chat")).toHaveCount(0);
     await expect(page.getByText(/Your unsaved CV was temporary/)).toContainText("job description was temporary");
     await expect(page.locator(".occ4-document")).toHaveCount(0);
     expect(calls).toHaveLength(1);

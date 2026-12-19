@@ -491,3 +491,4 @@
 
 .occ4-retention { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--or-ink-soft); cursor: pointer; }
 .occ4-retention input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--or-violet); }
+.occ4-retention small { display: block; color: var(--or-muted); margin-top: 3px; font-size: 12px; line-height: 1.4; }

@@ -1354,9 +1354,9 @@ export function Occ4Workspace() {
       onNew={newConversation}
       onOpen={switchConversation}
       onDelete={(id) => void deleteConversation(id)}
-      autoSave={autoSave}
+      autoSave={plan === undefined ? undefined : autoSave}
       onSave={() => void saveActive()}
-      saveLabel={plan ? "Saved chats are on Career" : "Save chat"}
+      saveLabel="Saved chats are on Career"
       canSave={!busy && !activeDeleted && !loadFailed && transcript.length > 0 && plan === "career"}
       retrySave={activeChat?.saveError && !loadFailed && !activeDeleted}
       onChoose={() => setNavOpen(false)}
@@ -1468,11 +1468,11 @@ export function Occ4Workspace() {
                 )}
                 {editor.name && <p className="occ4-file">{editor.name}</p>}
               </div>
-              {autoSave && (editor.kind === "job" ? (
+              {(autoSave || plan === undefined) && (editor.kind === "job" ? (
                 <label className="occ4-retention">
                   <input type="checkbox" checked={!(editor.temporary ?? temporaryJob)} disabled={busy}
                     onChange={e => setEditor({ ...editor, temporary: !e.target.checked })} />
-                  Save this job description with the chat
+                  <span>Save this job description with the chat<small>Turn off to keep the attachment temporary. Chat messages still save on Career.</small></span>
                 </label>
               ) : (
                 <p className="occ4-context-note">Save your CV to the library to reopen it later. Chat history stores only a link to a saved version.</p>
