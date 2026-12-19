@@ -13,6 +13,8 @@ export type SaveOccConversation = {
   /** Existing message count. Present only for versioned, append-only updates. */
   appendFrom?: number;
   createKey?: string;
+  /** Optional idempotency key for versioned appends, including context-only writes. */
+  appendKey?: string;
   /** Present only when the client sent it; absent leaves the stored context alone. */
   context?: OccChatContext;
   resume?: CopilotResume;
@@ -34,6 +36,7 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
   const offset = x.appendFrom;
   if (offset !== undefined && (!x.id || !x.expectedUpdatedAt || typeof offset !== "number" ||
       !Number.isSafeInteger(offset) || offset < 0 || offset > 2147483547)) return null;
+  if (x.appendKey !== undefined && (offset === undefined || !isConversationCreateKey(x.appendKey))) return null;
   if (typeof x.title !== "string" || x.title.trim().length < 1 || x.title.length > 120 ||
       typeof x.primaryAgent !== "string" || !ids.has(x.primaryAgent) ||
       !Array.isArray(x.usedAgents) || x.usedAgents.length > 4 ||
@@ -67,6 +70,7 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
   return { ...(x.id ? { id: x.id as string } : {}),
     ...(offset !== undefined ? { appendFrom: offset } : {}),
     ...(x.expectedUpdatedAt ? { expectedUpdatedAt: x.expectedUpdatedAt as string } : {}),
+    ...(typeof x.appendKey === "string" ? { appendKey: x.appendKey } : {}),
     ...(typeof x.createKey === "string" ? { createKey: x.createKey } : {}),
     ...(context ? { context } : {}),
     ...(resume ? { resume } : {}),

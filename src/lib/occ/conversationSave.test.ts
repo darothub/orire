@@ -20,6 +20,16 @@ describe("OCC private transcript validation", () => {
       expect(validateOccConversationSave({ ...delta, resume: undefined, appendFrom })).toBeNull();
     }
   });
+  it("allows an opaque append key only with a versioned append", () => {
+    const appendKey = "b41bcb82-bd82-43d4-87c2-603a6c4f2d31";
+    const delta = { ...base, id: "c123", expectedUpdatedAt: "2026-12-19T13:00:00.000Z", appendFrom: 2, appendKey };
+    expect(validateOccConversationSave(delta)?.appendKey).toBe(appendKey);
+    expect(validateOccConversationSave({ ...delta, turns: [] })?.appendKey).toBe(appendKey);
+    expect(validateOccConversationSave({ ...delta, appendKey: "bad" })).toBeNull();
+    expect(validateOccConversationSave({ ...delta, appendFrom: undefined })).toBeNull();
+    expect(validateOccConversationSave({ ...base, appendKey })).toBeNull();
+    expect(validateOccConversationSave({ ...delta, createKey: appendKey })).toBeNull();
+  });
   it("retains message and payload limits for incremental saves", () => {
     const delta = { ...base, id: "c123", expectedUpdatedAt: "2026-12-19T13:00:00.000Z", appendFrom: 120 };
     expect(validateOccConversationSave({ ...delta, turns: Array(101).fill(base.turns[0]) })).toBeNull();

@@ -51,7 +51,7 @@ import type { InterviewContext } from "@/lib/v4/interview";
 import { ComposerMenu } from "./ComposerMenu";
 import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
 import { CHAT_WINDOW_HEADER, type SavedMessage } from "@/lib/v4/copilotHistory";
-import { encodeChatSave } from "@/lib/v4/copilotSave";
+import { chatRetryDelay, encodeChatSave } from "@/lib/v4/copilotSave";
 import { CHAT_HISTORY_TURNS, type ChatIntent, type ChatReply } from "@/lib/occ/chat";
 import "./occ4.css";
 import { V4_SIMULATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
@@ -103,7 +103,21 @@ type ChatWriter = {
   writing: boolean;
   blocked?: boolean;
   next?: () => Promise<void>;
+  pending?: { key: string; body: string; sig: string; end: number };
+  failures?: number;
+  retry?: () => Promise<void>;
+  retryTimer?: ReturnType<typeof setTimeout>;
 };
+function cancelWriterRetry(writer: ChatWriter) {
+  clearTimeout(writer.retryTimer);
+  writer.retryTimer = undefined;
+  writer.retry = undefined;
+}
+function discardWriter(writers: Map<string, ChatWriter>, id: string) {
+  const writer = writers.get(id);
+  if (writer) cancelWriterRetry(writer);
+  writers.delete(id);
+}
 type InterviewAttempt = { context: InterviewContext; index: number; question: string; answer: string };
 type Checkpoint = { draft: CVData; cv: string; docId: string | null };
 type DocumentEditor = {
@@ -219,7 +233,6 @@ export function Occ4Workspace() {
   // Last acknowledged transcript and context, keyed by server ID.
   const savedSig = useRef<Map<string, string>>(new Map());
   const savedVersions = useRef<Map<string, { updatedAt: string; count: number }>>(new Map());
-  const pendingCreates = useRef<Map<string, { key: string; body: string; sig: string; end: number }>>(new Map());
   const deletedBackendIds = useRef(new Set<string>());
   const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
   function markDeleted(id: string) {
@@ -302,6 +315,26 @@ export function Occ4Workspace() {
 
   useEffect(() => subscribeConversationDeleted(markDeleted), []);
 
+  // Retain pending bodies only in memory. A reconnect can recover an inactive
+  // chat without switching the UI or repeating an AI request.
+  useEffect(() => {
+    const all = writers.current;
+    const reconnect = () => {
+      for (const writer of all.values()) {
+        const retry = writer.retry;
+        if (!retry || writer.writing || writer.blocked) continue;
+        cancelWriterRetry(writer);
+        writer.failures = 0;
+        void retry();
+      }
+    };
+    window.addEventListener("online", reconnect);
+    return () => {
+      window.removeEventListener("online", reconnect);
+      for (const id of all.keys()) discardWriter(all, id);
+    };
+  }, []);
+
   // Fetch only titles and metadata. Searches stay local, including when
   // loading another page. A failed page can be retried without losing rows.
   const [pageRequest, setPageRequest] = useState<{ cursor: string | null }>({ cursor: null });
@@ -354,8 +387,7 @@ export function Occ4Workspace() {
       const removed = conversations.filter(c => c.backendId && deletedIds.has(c.backendId));
       for (const c of removed) {
         snapshots.current.delete(c.id);
-        writers.current.delete(c.id);
-        pendingCreates.current.delete(c.id);
+        discardWriter(writers.current, c.id);
         if (c.backendId) { savedVersions.current.delete(c.backendId); savedSig.current.delete(c.backendId); }
       }
       const remaining = conversations.filter(c => !c.backendId || !deletedIds.has(c.backendId));
@@ -437,8 +469,9 @@ export function Occ4Workspace() {
     const c = conversations.find((x) => x.id === id);
     if (!c) return;
     setHistoryError("");
-    const pendingCreate = pendingCreates.current.get(id);
-    const backendId = writers.current.get(id)?.backendId ?? c.backendId;
+    const writer = writers.current.get(id);
+    const backendId = writer?.backendId ?? c.backendId;
+    const pendingCreate = !backendId ? writer?.pending : undefined;
     if (backendId || pendingCreate) {
       historyLock.current = true;
       setHistoryBusy(true);
@@ -459,9 +492,8 @@ export function Occ4Workspace() {
         setHistoryBusy(false);
       }
     }
-    writers.current.delete(id);
+    discardWriter(writers.current, id);
     snapshots.current.delete(id);
-    pendingCreates.current.delete(id);
     savedSig.current.delete(backendId ?? id);
     if (backendId) savedVersions.current.delete(backendId);
     const remaining = conversations.filter((x) => x.id !== id && (!x.backendId || !deletedBackendIds.current.has(x.backendId)));
@@ -609,32 +641,42 @@ export function Occ4Workspace() {
       writer.next = () => writeSnapshot(writer);
       return;
     }
+    cancelWriterRetry(writer);
+    writer.failures = 0;
     void writeSnapshot(writer);
   }
 
   async function writeSnapshot(writer: ChatWriter) {
     const current = () => writers.current.get(activeId) === writer;
     const id = writer.backendId;
-    if (!current() || writer.blocked || (id && deletedBackendIds.current.has(id))) return;
+    if (!current() || writer.blocked || writer.writing || (id && deletedBackendIds.current.has(id))) return;
     const latest = saveSig();
-    if (id && savedSig.current.get(id) === latest && !activeChat?.saveError) return;
+    if (id && !writer.pending && savedSig.current.get(id) === latest) return;
+    cancelWriterRetry(writer);
     writer.writing = true;
     const title = activeChat && activeChat.title !== "New conversation" ? activeChat.title : (transcript[0]?.text.slice(0, 60) || "Conversation");
+    let retryable = false;
+    let failed = false;
     try {
       const version = id ? savedVersions.current.get(id) : undefined;
       if (id && !version) throw new Error("Missing chat position");
-      const pending = !id && pendingCreates.current.get(activeId);
-      const key = id || pending ? undefined : crypto.randomUUID();
-      const { body, end } = pending || encodeChatSave({
-        id, expectedUpdatedAt: version?.updatedAt, createKey: key, title,
-        resume, context: { cvDocumentId: cvDocId, jobDescription: savedJob || null },
-      }, transcript, version?.count ?? 0, sequenceOffset);
-      const sig = pending ? pending.sig : latest;
-      if (key) pendingCreates.current.set(activeId, { key, body, end, sig });
+      if (!writer.pending) {
+        const key = crypto.randomUUID();
+        const { body, end } = encodeChatSave({
+          id, expectedUpdatedAt: version?.updatedAt, createKey: id ? undefined : key,
+          appendKey: id ? key : undefined, title,
+          resume, context: { cvDocumentId: cvDocId, jobDescription: savedJob || null },
+        }, transcript, version?.count ?? 0, sequenceOffset);
+        writer.pending = { key, body, end, sig: latest };
+      }
+      // Never rebuild an uncertain request using newer context or a new key.
+      const { body, end, sig } = writer.pending;
+      retryable = true;
       const r = await fetch("/api/occ/conversations", {
         method: "POST", headers: { "Content-Type": "application/json" }, body,
+        signal: AbortSignal.timeout(20000),
       });
-      const data = await r.json();
+      retryable = r.ok || r.status === 408 || r.status === 429 || r.status >= 500;
       if (!current() || (id && deletedBackendIds.current.has(id))) return;
       if (r.status === 404 && id) return markDeleted(id);
       if (r.status === 409 || r.status === 404) {
@@ -645,25 +687,40 @@ export function Occ4Workspace() {
         setConversations(cs => cs.map(c => c.id === activeId ? { ...c, conflict } : c));
         return;
       }
-      if (!r.ok || typeof data?.id !== "string" || typeof data?.updatedAt !== "string") throw new Error("Save failed");
+      const data = await r.json();
+      if (!current() || (id && deletedBackendIds.current.has(id))) return;
+      if (!r.ok || typeof data?.id !== "string" || (id && data.id !== id) || typeof data?.updatedAt !== "string") throw new Error("Save failed");
       const backendId = data.id as string;
       writer.backendId = backendId;
-      pendingCreates.current.delete(activeId);
+      writer.pending = undefined;
+      writer.failures = 0;
       savedVersions.current.set(backendId, { updatedAt: data.updatedAt, count: end });
       if (end === totalCount) savedSig.current.set(backendId, sig);
-      if (!id || activeChat?.saveError) {
-        setConversations(cs => cs.map(c => c.id === activeId ? { ...c, backendId, saveError: false } : c));
-      }
+      setConversations(cs => cs.some(c => c.id === activeId && (c.backendId !== backendId || c.saveError))
+        ? cs.map(c => c.id === activeId ? { ...c, backendId, saveError: false } : c) : cs);
       if (deletedBackendIds.current.has(backendId)) return markDeleted(backendId);
-      // A lost create acknowledgement must replay the original payload first.
+      // The exact receipt must be resolved before writing the newest queued snapshot.
       if (end < totalCount || sig !== latest) writer.next ??= () => writeSnapshot(writer);
     } catch {
-      if (current() && !writer.next) setConversations(cs => cs.map(c => c.id === activeId ? { ...c, saveError: true } : c));
+      failed = true;
     } finally {
       writer.writing = false;
       const next = writer.next;
       writer.next = undefined;
-      if (next) void next();
+      if (current() && !writer.blocked && !(writer.backendId && deletedBackendIds.current.has(writer.backendId))) {
+        if (failed) {
+          setConversations(cs => cs.map(c => c.id === activeId ? { ...c, saveError: true } : c));
+          if (retryable) {
+            writer.failures = (writer.failures ?? 0) + 1;
+            writer.retry = next ?? (() => writeSnapshot(writer));
+            const delay = chatRetryDelay(writer.failures);
+            if (delay !== null && navigator.onLine) writer.retryTimer = setTimeout(() => {
+              const retry = writer.retry;
+              if (navigator.onLine && retry) void retry();
+            }, delay);
+          }
+        } else if (next) void next();
+      }
     }
   }
 
@@ -1464,7 +1521,6 @@ export function Occ4Workspace() {
       onSave={() => void saveActive()}
       saveLabel="Saved chats are on Career"
       canSave={!busy && !activeDeleted && !loadFailed && transcript.length > 0 && plan === "career"}
-      retrySave={activeChat?.saveError && !loadFailed && !activeDeleted}
       onChoose={() => setNavOpen(false)}
     />
   );
@@ -1616,6 +1672,12 @@ export function Occ4Workspace() {
             <div role="alert" className="occ4-rec-apply">
               <span>Your answer is preserved. Retry feedback without submitting another answer.</span>
               <Button variant="primary" size="sm" disabled={busy || loadFailed} onClick={() => void submitAnswer(feedbackRetry.answer, feedbackRetry)}>Retry feedback</Button>
+            </div>
+          )}
+          {activeChat?.saveError && !loadFailed && !activeDeleted && (
+            <div className="occ4-save-retry">
+              <span role="status">Chat not saved yet.</span>
+              <button type="button" className="occ4-chip" disabled={busy} onClick={saveActive}>Retry save</button>
             </div>
           )}
           {tooLong && <p role="alert">Use up to {INSTRUCTION_MAX} characters for instructions. Use + for documents.</p>}
