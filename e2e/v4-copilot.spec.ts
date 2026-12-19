@@ -521,6 +521,68 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
   });
 
+  test("numbered edits require approval and undo leaves both saved versions intact", async ({ page }, testInfo) => {
+    const original = "Developed Java payment services for clients.";
+    const replacement = "Developed payment services using Java for clients.";
+    const bullet = "Built reports for customers using SQL.";
+    const item = (cvEvidence: string, sampleWording: string) => ({
+      requirement: "Clarity", assessment: "supported", cvEvidence, sampleWording, suggestion: "Rephrase the evidence.", question: null,
+    });
+    await page.route("**/api/occ/advise", route => route.fulfill({ json: { advice: {
+      summary: "Review fixture", nextSteps: [], disclaimer: "Verify recommendations.", recommendations: [
+        item(original, replacement), item("Java payment services", "Payment services using Java"),
+        item("Built SQL reports for customers.", bullet),
+      ],
+    } } }));
+    await openCopilot(page);
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const send = async (value: string) => { await input.fill(value); await input.press("Enter"); };
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\n- Built SQL reports for customers.\nSkills: Java and SQL");
+    await button("Done").click();
+    await send("Save as a new version");
+    const saved = page.getByText("Saved to your library", { exact: true });
+    await expect(saved).toHaveCount(1);
+    await send("Review my CV");
+    await expect(page.locator(".occ4-number")).toHaveCount(3);
+    await send("Apply 1 and 2");
+    await expect(page.getByText(/couldn’t apply that selection/)).toBeVisible();
+    await send("Apply the first and third recommendations");
+    const confirmation = page.getByRole("region", { name: "Confirm CV changes" });
+    await expect(confirmation).toContainText(replacement);
+    await expect(confirmation).toContainText(bullet);
+    await expect(page.locator(".occ4-applied")).toHaveCount(0);
+    for (const [device, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(button("Apply to draft")).toBeInViewport();
+      await testInfo.attach(device + "-edit-confirmation", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    }
+    await confirmation.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirmation).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await send("Apply 1 and 3");
+    await button("Apply to draft").click();
+    await expect(page.locator("#cv-paper")).toContainText(replacement);
+    await expect(page.locator(".occ4-applied")).toHaveCount(2);
+    await button("Save as new version").click();
+    await expect(saved).toHaveCount(2);
+    await send("Compare versions");
+    await expect(page.getByText("Original and working draft")).toBeVisible();
+    await send("Undo");
+    await expect(page.locator("#cv-paper")).toContainText(original);
+    await expect(page.locator(".occ4-applied")).toHaveCount(0);
+    await button("Close preview").click();
+    await button("Tools and attachments").click();
+    await page.getByRole("menuitem", { name: "Choose from library" }).click();
+    await page.getByText("Compare saved versions").click();
+    const versions = page.locator(".occ4-versions");
+    await expect(versions.locator(".or-diff__old").first()).toHaveText(original);
+    await expect(versions.locator(".or-diff__new").first()).toHaveText(replacement);
+    await versions.getByLabel("Before").selectOption("0");
+    await expect(versions).toContainText("Choose two different versions.");
+  });
+
   test("review approval rejects partial and unsupported evidence and stale edits", async ({ page }, testInfo) => {
     const original = "Developed Java payment services for clients.";
     const replacement = "Developed payment services using Java for clients.";
