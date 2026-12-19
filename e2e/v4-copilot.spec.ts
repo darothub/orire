@@ -404,9 +404,12 @@ test.describe("v4 Copilot", () => {
     await expect(first.locator(".occ4-applied")).toBeVisible();
     await expect(page.locator("#cv-paper")).toContainText(replacement);
     await expect(page.locator("#cv-paper")).not.toContainText("Java Software Engineer");
+    await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("Only rewrite my summary");
     await refine.click();
     const second = cards.nth(1);
     await expect(second).toBeVisible();
+    await expect(second.getByText("Headline", { exact: true })).toHaveCount(0);
+    await expect(second.getByRole("button", { name: "Apply 1 change", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     const field = page.getByRole("textbox", { name: "Professional summary", exact: true });
     await expect(field).toHaveValue(replacement);

@@ -19,6 +19,8 @@ describe("Copilot instructions", () => {
 
   it.each([
     ["Only improve my professional summary. Do not modify my work experience.", ["summary"]],
+    ["Only rewrite my summary to highlight my Mastercard experience and skills", ["summary"]],
+    ["Only UnknownCorp experience", []],
     ["Only my Mastercard experience", ["exp:0"]],
     ["Only my Acme experience", ["exp:1"]],
     ["Only my UnknownCorp experience", []],
@@ -36,6 +38,7 @@ describe("Copilot instructions", () => {
 
   it("uses previous output only for the same task and supports starting over", () => {
     const last = { intent: "cover" as const, instruction: "Keep it formal", result: "First draft", cv: "", description: "" };
+    expect(guidanceFor("simulate", "Simulate my fit")).toBeUndefined();
     expect(classify("Make it shorter", last.intent)).toBe("cover");
     expect(guidanceFor("cover", "Make it shorter", last)?.previousResult).toBe(last.result);
     expect(guidanceFor("review", "Find gaps", last)).toEqual({ instruction: "Find gaps" });

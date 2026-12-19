@@ -9,6 +9,7 @@ export type LastResult = { intent: ChatIntent; instruction: string; result: stri
 export function guidanceFor(intent: ChatIntent, text: string, last?: LastResult): TaskGuidance | undefined {
   const instruction = text.trim();
   if (!instruction || instruction === CHAT_ACTION_LABEL[intent]) return undefined;
+  if (intent === "simulate" && /^(?:please )?simulate(?: my| the)?(?: fit)?[.!?]?$/i.test(instruction)) return undefined;
   if (last?.intent !== intent || /\b(start over|from scratch|new request)\b/i.test(instruction)) return { instruction };
   return { instruction, previousInstruction: last.instruction, previousResult: last.result.slice(0, RESULT_MAX) };
 }
@@ -46,7 +47,7 @@ function targets(cv: CVData, clause: string) {
   };
   const jobs = cv.experience.map(e => named(e.company));
   const projects = cv.projects.map(p => named(p.name));
-  const specificJob = /\bexperience (?:at|with|for) |\b(?:my|the) (?!work |professional |employment |job |relevant |career )\S+ experience\b/.test(clause);
+  const specificJob = /\bexperience (?:at|with|for) |\b(?:my|the|only|just) (?!my |the |work |professional |employment |job |relevant |career )\S+ experience\b/.test(clause);
   jobs.forEach((match, i) => {
     if (match || (!specificJob && !jobs.includes(true) && /\b(experience|employment|work history)\b/.test(clause))) ids.add("exp:" + i);
   });
@@ -65,7 +66,9 @@ export function refineScope(cv: CVData, guidance?: TaskGuidance): Set<string> | 
   const exclusive = /\b(only|just|solely|exclusively)\b/.test(text);
   for (const clause of clauses) {
     const excluded = /\b(do not|don't|without|except|avoid|exclude|unchanged|untouched|as is|leave alone)\b/.test(clause);
-    const ids = targets(cv, clause);
+    // A named employer or skill in a focus phrase is context, not another edit target.
+    const [scope] = clause.split(/\s+(?:focusing on|emphasizing|highlighting|to highlight|to emphasize|to include|with a focus on)\b/);
+    const ids = targets(cv, scope);
     if (exclusive && /\b(education|certifications?|references|contact details)\b/.test(clause) && !excluded) return new Set();
     for (const id of ids) (excluded ? deny : allow).add(id);
   }
