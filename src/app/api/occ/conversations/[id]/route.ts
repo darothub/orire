@@ -9,7 +9,17 @@ const send = (body: unknown, status = 200) => NextResponse.json(body, {
 });
 type Params = { params: Promise<{ id: string }> };
 
-export async function GET(_request: Request, { params }: Params) {
+const MESSAGE_PAGE_SIZE = 50;
+
+// Cursor pagination is opt-in to preserve compatibility with existing clients.
+// A sequence cursor is stable when older pages are loaded while new turns arrive.
+export async function GET(request: Request, { params }: Params) {
+  const query = new URL(request.url).searchParams;
+  const paged = query.get("page") === "messages";
+  const rawBefore = query.get("before");
+  if (paged && rawBefore !== null && (!/^(0|[1-9]\\d{0,9})$/.test(rawBefore) || !Number.isSafeInteger(Number(rawBefore))))
+    return send({ error: "Invalid message cursor" }, 400);
+  const before = rawBefore === null ? null : Number(rawBefore);
   const access = await requireV4Career();
   if (!access) return send({ error: "Not available" }, 403);
   const { id } = await params;
@@ -18,7 +28,9 @@ export async function GET(_request: Request, { params }: Params) {
     where: { id, userId: access.userId },
     select: { id: true, updatedAt: true, title: true, primaryAgent: true, usedAgents: true, cvDocumentId: true, jobDescription: true,
       composerMode: true, historyStart: true, draftMissing: true, temporaryJob: true,
-      messages: { orderBy: { sequence: "asc" }, select: { id: true, sender: true, text: true, sequence: true } },
+      messages: paged
+        ? { where: before === null ? undefined : { sequence: { lt: before } }, orderBy: { sequence: "desc" }, take: MESSAGE_PAGE_SIZE + 1, select: { id: true, sender: true, text: true, sequence: true } }
+        : { orderBy: { sequence: "asc" }, select: { id: true, sender: true, text: true, sequence: true } },
       coachingSnapshots: { orderBy: { messageSequence: "asc" }, take: 40, select: { messageSequence: true, schemaVersion: true, kind: true, payload: true, consentedAt: true } },
     },
   });
@@ -38,8 +50,12 @@ export async function GET(_request: Request, { params }: Params) {
       })
     : null;
   const { cvDocumentId, jobDescription, ...rest } = conversation;
+  const pageMessages = paged ? conversation.messages.slice(0, MESSAGE_PAGE_SIZE).reverse() : conversation.messages;
+  const nextMessageCursor = paged && conversation.messages.length > MESSAGE_PAGE_SIZE
+    ? pageMessages[0]?.sequence ?? null : null;
   return send({
-    conversation: { ...rest, coachingSnapshots: snapshots },
+    conversation: { ...rest, messages: pageMessages, coachingSnapshots: snapshots },
+    ...(paged ? { nextMessageCursor } : {}),
     context: { jobDescription, cvDocumentId, cv: cv ? { ...cv, updatedAt: cv.updatedAt.toISOString() } : null },
   });
 }
