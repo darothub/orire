@@ -13,6 +13,12 @@ export const TURNS = MAX_INTERVIEW_TURNS;
 export const hasRole = (jd: string) => jd.trim().length >= JD_MIN;
 export const answerReady = (answer: string) => answer.trim().length >= ANSWER_MIN && answer.length <= ANSWER_MAX;
 
+/** The composer can advance feedback without treating it as another answer. */
+export function isInterviewContinuation(value: string, index: number) {
+  const command = value.trim().toLowerCase().replace(/[.!?]+$/, "");
+  return /^(?:next(?: question)?|continue)$/.test(command) || (index + 1 >= TURNS && command === "finish");
+}
+
 export interface InterviewContext { description: string; cv: string; guidance?: TaskGuidance }
 
 export function questionRequest(ctx: InterviewContext, turnIndex: number) {

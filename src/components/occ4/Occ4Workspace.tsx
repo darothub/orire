@@ -45,9 +45,9 @@ import { fetchFeedback, fetchQuestion } from "@/lib/v4/interviewApi";
 import { V4CopilotFrame } from "@/components/v4/V4CopilotFrame";
 import { V4CopilotPanel } from "@/components/v4/V4CopilotPanel";
 import { useUsageStore } from "@/lib/store/usageStore";
-import { classify, guidanceFor, missingDocument, type AttachmentKind, type Intent, type LastResult } from "@/lib/v4/copilotTask";
+import { classify, guidanceFor, missingDocument, sameWorkingCv, type AttachmentKind, type Intent, type LastResult } from "@/lib/v4/copilotTask";
 import { INSTRUCTION_MAX, RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGuidance";
-import type { InterviewContext } from "@/lib/v4/interview";
+import { answerReady, ANSWER_MIN, ANSWER_MAX, isInterviewContinuation, type InterviewContext } from "@/lib/v4/interview";
 import { ComposerMenu } from "./ComposerMenu";
 import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
 import { CHAT_WINDOW_HEADER, type SavedMessage } from "@/lib/v4/copilotHistory";
@@ -132,7 +132,7 @@ type ConvSnapshot = {
   intPhase: "idle" | "question" | "feedback"; intIndex: number; intQuestion: InterviewQuestion | null;
   lastStructured: string; transcript: SavedOccTurn[]; cvDocId: string | null;
   feedbackRetry: InterviewAttempt | null;
-  revision: symbol;
+  revision: symbol; grounding: symbol;
   temporaryJob: boolean; missingDraft: boolean;
   sequenceOffset: number; earlier: SavedMessage[]; historyBefore: number | null;
   historyStart: number; pending: PendingTask | null; lastResult?: LastResult; interviewGuidance?: TaskGuidance;
@@ -203,6 +203,7 @@ export function Occ4Workspace() {
   const [earlierError, setEarlierError] = useState("");
   const prependScroll = useRef<{ height: number; top: number } | null>(null);
   const totalCount = sequenceOffset + transcript.length;
+  const liveTotalCount = useRef(totalCount);
   const activeChat = conversations.find(c => c.id === activeId);
   const writers = useRef(new Map<string, ChatWriter>());
   const [historyBusy, setHistoryBusy] = useState(false);
@@ -216,7 +217,14 @@ export function Occ4Workspace() {
   // stashed. Reattaching identical text must never resurrect old approvals.
   const [revision, setRevision] = useState(() => Symbol());
   const liveRevision = useRef(revision);
+  // Individual accepted edits keep the attachment revision for sequential
+  // review approvals, but invalidate advice and interview cards grounded in
+  // previous CV content, even after undo returns to identical text.
+  const [grounding, setGrounding] = useState(() => Symbol());
+  const liveGrounding = useRef(grounding);
+  const liveInterview = useRef({ agent, phase: intPhase, index: intIndex, question: intQuestion });
   const [temporaryJob, setTemporaryJob] = useState(false);
+  const liveTemporaryJob = useRef(temporaryJob);
   const [missingDraft, setMissingDraft] = useState(false);
   const [historyStart, setHistoryStart] = useState(0);
   const [pending, setPending] = useState<PendingTask | null>(null);
@@ -264,7 +272,7 @@ export function Occ4Workspace() {
   const resetActiveState = useCallback(() => {
     startDraft(null);
     setTemporaryJob(false);
-    setRevision(Symbol());
+    setRevision(Symbol()); setGrounding(Symbol());
     setLoadFailed(false); setInput(""); setLastResult(undefined); setInterviewGuidance(undefined);
     setMessages([]); setAgent(DEFAULT_SPECIALIST); setCv(""); setCvDocId(null); setDraft(null); setDescription("");
     setCvFileName(""); setRoleFileName(""); setCoverage(null); setTemplateId("aurora");
@@ -275,6 +283,12 @@ export function Occ4Workspace() {
   useEffect(() => { actionBlocked.current = busy || loadFailed || !!editor; }, [busy, loadFailed, editor]);
 
   useEffect(() => { liveRevision.current = revision; }, [revision]);
+  useEffect(() => { liveGrounding.current = grounding; }, [grounding]);
+  useEffect(() => { liveTotalCount.current = totalCount; }, [totalCount]);
+  useEffect(() => { liveTemporaryJob.current = temporaryJob; }, [temporaryJob]);
+  useEffect(() => {
+    liveInterview.current = { agent, phase: intPhase, index: intIndex, question: intQuestion };
+  }, [agent, intPhase, intIndex, intQuestion]);
   useEffect(() => { descriptionRef.current = description; }, [description]);
   useEffect(() => { liveDraftRef.current = draft; }, [draft]);
   // Keep the preview's coverage ring in step with the working draft — recomputes
@@ -411,13 +425,13 @@ export function Occ4Workspace() {
   }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, savedJob, agent, historyStart, draftMissing, temporaryJob]);
 
   function captureSnapshot(): ConvSnapshot {
-    return { input, editor, uploadError, temporaryJob, missingDraft, original, past, proposals, messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, sequenceOffset, earlier, historyBefore, cvDocId, feedbackRetry, revision, historyStart, pending, lastResult, interviewGuidance };
+    return { input, editor, uploadError, temporaryJob, missingDraft, original, past, proposals, messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, sequenceOffset, earlier, historyBefore, cvDocId, feedbackRetry, revision, grounding, historyStart, pending, lastResult, interviewGuidance };
   }
 
   function applySnapshot(s: ConvSnapshot) {
     setTemporaryJob(s.temporaryJob); setMissingDraft(s.missingDraft);
     setOriginal(s.original); setPast(s.past); setProposals(s.proposals); setConfirmation(null);
-    setRevision(s.revision);
+    setRevision(s.revision); setGrounding(s.grounding);
     setLoadFailed(false); setInput(s.input);
     setMessages(s.messages); setAgent(s.agent); setCv(s.cv); setCvDocId(s.cvDocId); setDraft(s.draft); setDescription(s.description);
     setCvFileName(s.cvFileName); setRoleFileName(s.roleFileName); setCoverage(s.coverage); setTemplateId(s.templateId);
@@ -823,8 +837,7 @@ export function Occ4Workspace() {
     setDraft(next);
     setCv(text);
     setConfirmation(null);
-    setLastResult(undefined);
-    setCoverage(null);
+    resetGrounding();
   }
 
   function toggleExclusion(source: Proposals | null, n: number, skip: boolean) {
@@ -953,19 +966,18 @@ export function Occ4Workspace() {
   // JD) into the shared store, remember which surface to land on, and navigate.
   // The shared CV store is persisted, so the draft survives the route change; the
   // view is restored from sessionStorage by WorkspaceApp on mount.
-  function sameCv(a: CVData, b: CVData): boolean {
-    return a.basics.fullName === b.basics.fullName
-      && a.basics.summary === b.basics.summary
-      && a.experience.length === b.experience.length;
-  }
-  function outdated() {
+  function outdated(contentSpecific = true) {
     if (actionBlocked.current) return true;
-    if (liveRevision.current === revision) return false;
+    if (liveRevision.current === revision && (!contentSpecific || liveGrounding.current === grounding)) return false;
     sayBot("The attached documents have changed. Start a new request to use the current documents.");
     return true;
   }
   function goToStudio(view: "target" | "edit") {
     if (outdated()) return;
+    if (view === "target" && temporaryJob !== liveTemporaryJob.current) {
+      push(<ChatMessage role="bot">The job description&rsquo;s retention setting changed. Run Simulate again before opening Studio.</ChatMessage>);
+      return;
+    }
     if (!draft) return;
     const store = useCVStore.getState();
     store.loadCV(draft);
@@ -980,9 +992,15 @@ export function Occ4Workspace() {
   function openInStudio(view: "target" | "edit") {
     if (outdated()) return;
     if (!draft) return;
+    if (view === "target" && temporaryJob !== liveTemporaryJob.current) {
+      push(<ChatMessage role="bot">The job description&rsquo;s retention setting changed. Run Simulate again before opening Studio.</ChatMessage>);
+      return;
+    }
     const studio = useCVStore.getState();
-    if (studio.started && !sameCv(studio.cv, draft)) {
-      push(<CardRow>{renderStudioHandoff(view, () => goToStudio(view))}</CardRow>);
+    const replaceCv = studio.started && !sameWorkingCv(studio.cv, draft);
+    const copyTemporaryJob = view === "target" && temporaryJob;
+    if (replaceCv || copyTemporaryJob) {
+      push(<CardRow>{renderStudioHandoff(view, replaceCv, copyTemporaryJob, () => goToStudio(view))}</CardRow>);
       return;
     }
     goToStudio(view);
@@ -999,7 +1017,7 @@ export function Occ4Workspace() {
     push(<CardRow><Occ4Templates current={templateId} onPick={handlePickTemplate} /></CardRow>);
   }
   function handlePickTemplate(id: string) {
-    if (outdated()) return;
+    if (outdated(false)) return;
     setTemplateId(id);
     setPreviewOpen(true);
   }
@@ -1155,6 +1173,9 @@ export function Occ4Workspace() {
     if (busy || interviewLock.current || !ensureContext("interview", guidance?.instruction ?? "")) return;
     interviewLock.current = true;
     setFeedbackRetry(null);
+    if (index === 0) {
+      setIntPhase("idle"); setIntQuestion(null); setIntIndex(0);
+    }
     setAgent("interview");
     setRunning(true);
     sayBot(index === 0 ? "Let's practise — here's your first question." : "Next question coming up.");
@@ -1175,7 +1196,7 @@ export function Occ4Workspace() {
 
   async function submitAnswer(answer: string, retry?: InterviewAttempt) {
     const q = intQuestion;
-    if (!q || busy || interviewLock.current) return;
+    if (!q || busy || interviewLock.current || !answerReady(answer)) return;
     const attempt = retry ?? { context: interviewCtx, index: intIndex, question: q.question, answer };
     interviewLock.current = true;
     setFeedbackRetry(null);
@@ -1184,7 +1205,7 @@ export function Occ4Workspace() {
     try {
       const feedback = await fetchFeedback(attempt.context, attempt.index, attempt.question, attempt.answer);
       setIntPhase("feedback");
-      push(<CardRow>{feedbackCard(feedback, attempt.index, attempt.answer)}</CardRow>);
+      push(<CardRow>{feedbackCard(feedback, attempt.index, attempt.answer, q)}</CardRow>);
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "Interview coaching failed. Please try again.");
       setFeedbackRetry(attempt);
@@ -1195,14 +1216,21 @@ export function Occ4Workspace() {
     }
   }
 
-  function nextQuestion() {
-    if (outdated()) return;
-    if (intIndex + 1 >= MAX_INTERVIEW_TURNS) {
+  function nextQuestion(index: number, question: InterviewQuestion | null) {
+    if (outdated() || interviewLock.current || requestLock.current) return;
+    const current = liveInterview.current;
+    if (current.agent !== "interview" || current.phase !== "feedback" ||
+        current.index !== index || current.question !== question) {
+      push(<ChatMessage role="bot">This interview step is no longer active. Continue from the current question or feedback.</ChatMessage>);
+      return;
+    }
+    if (index + 1 >= MAX_INTERVIEW_TURNS) {
+      liveInterview.current = { ...current, phase: "idle" };
       setIntPhase("idle");
       sayBot("That's all five topics — nice work. Switch to CV Review when you're ready to tailor your CV.");
       return;
     }
-    void askQuestion(intIndex + 1, interviewGuidance);
+    void askQuestion(index + 1, interviewGuidance);
   }
 
   function questionCard(q: InterviewQuestion, index: number): ReactNode {
@@ -1224,14 +1252,14 @@ export function Occ4Workspace() {
     );
   }
 
-  function feedbackCard(fb: InterviewFeedback, index: number, answer: string): ReactNode {
+  function feedbackCard(fb: InterviewFeedback, index: number, answer: string, question: InterviewQuestion): ReactNode {
     const last = index + 1 >= MAX_INTERVIEW_TURNS;
     return (
       <CopilotCard
         title="Feedback"
         icon={<Spark />}
         footer={
-          <Button variant="primary" size="sm" onClick={nextQuestion}>
+          <Button variant="primary" size="sm" onClick={() => nextQuestion(index, question)}>
             {last ? "Finish" : "Next question"}
           </Button>
         }
@@ -1330,17 +1358,24 @@ export function Occ4Workspace() {
   function send(text: string, intent?: Intent) {
     const value = text.trim();
     if (!value || requestLock.current || busy || loadFailed || historyLock.current || interviewLock.current) return;
+    if (!intent && agent === "interview" && intPhase === "feedback") {
+      if (isInterviewContinuation(value, intIndex)) nextQuestion(intIndex, intQuestion);
+      return;
+    }
+    if (!intent && agent === "interview" && intPhase === "question" && !answerReady(value)) return;
     if (!intent && agent === "interview" && feedbackRetry && value === feedbackRetry.answer) {
       return void submitAnswer(value, feedbackRetry);
     }
     setConfirmation(null);
     recordRequest(value);
     // A tool applies once. The selected agent only routes composer submissions.
-    if (intent) return handle(intent, value);
-    if (agent === "interview") {
-      if (intPhase === "question") return void submitAnswer(value);
-      if (intPhase === "feedback") return sayBot("Tap “Next question” to continue, or switch to Auto.");
+    if (intent) {
+      // Library is part of collecting a missing CV; other explicit tools
+      // replace queued actions rather than resuming them unexpectedly.
+      if (intent !== "library") setPending(null);
+      return handle(intent, value);
     }
+    if (agent === "interview" && intPhase === "question") return void submitAnswer(value);
     setPending(null);
     const command = editRequest(value);
     if (command === "undo") return undoEdit();
@@ -1352,12 +1387,14 @@ export function Occ4Workspace() {
   }
 
   const answering = agent === "interview" && intPhase !== "idle";
-  const canSubmit = !!input.trim() || (agent !== "auto" && !answering);
+  const canSubmit = answering
+    ? intPhase === "question" ? answerReady(input) : isInterviewContinuation(input, intIndex)
+    : !!input.trim() || agent !== "auto";
   const candidate = answering || editor ? null : detectPaste(input);
   const tooLong = !answering && !candidate && !editor && input.trim().length > INSTRUCTION_MAX;
   function submitMessage() {
     const text = input.trim() || (agent !== "auto" && !answering ? CHAT_ACTION_LABEL[agent] : "");
-    if (!text || busy || loadFailed || tooLong || editor || requestLock.current) return;
+    if (!text || !canSubmit || busy || loadFailed || tooLong || editor || requestLock.current) return;
     if (candidate) {
       setUploadError("");
       setEditor({ ...candidate, name: "" });
@@ -1393,14 +1430,21 @@ export function Occ4Workspace() {
   function resetDocumentResults() {
     setProposals(null); setConfirmation(null);
     setRevision(Symbol());
-    // Keep visible messages, but do not replay old document context to Auto.
-    setHistoryStart(totalCount);
+    resetGrounding();
+  }
+  function resetGrounding() {
+    // Cards can be from earlier renders, so use the live absolute position.
+    const next = Symbol();
+    liveGrounding.current = next;
+    setGrounding(next);
+    setHistoryStart(liveTotalCount.current);
     setCoverage(null);
     setLastResult(undefined);
     setFeedbackRetry(null);
-    setIntPhase("idle");
+    setIntPhase("idle"); setIntIndex(0);
     setIntQuestion(null);
     setInterviewGuidance(undefined);
+    liveInterview.current = { ...liveInterview.current, phase: "idle", index: 0, question: null };
   }
   function removeDocument(kind: AttachmentKind) {
     resetDocumentResults();
@@ -1680,6 +1724,11 @@ export function Occ4Workspace() {
               <button type="button" className="occ4-chip" disabled={busy} onClick={saveActive}>Retry save</button>
             </div>
           )}
+          {answering && input.trim() && !canSubmit && (
+            <p className="occ4-input-hint" role="status">{intPhase === "question"
+              ? `Write an answer of ${ANSWER_MIN}–${ANSWER_MAX} characters.`
+              : 'Type “Next question” to continue, or choose another mode.'}</p>
+          )}
           {tooLong && <p role="alert">Use up to {INSTRUCTION_MAX} characters for instructions. Use + for documents.</p>}
           <div className="occ4-box" hidden={!!confirmation || editor?.instruction !== undefined}>
             {(cvReady || roleReady) && (
@@ -1717,7 +1766,9 @@ export function Occ4Workspace() {
                   ? "Working…"
                   : agent === "interview" && intPhase === "question"
                     ? "Type your answer…"
-                    : agent === "auto" ? "Message Copilot…" : CHAT_ACTION_LABEL[agent]
+                    : agent === "interview" && intPhase === "feedback"
+                      ? intIndex + 1 >= MAX_INTERVIEW_TURNS ? "Type Finish…" : "Type Next question…"
+                      : agent === "auto" ? "Message Copilot…" : CHAT_ACTION_LABEL[agent]
               }
               aria-label="Message the Career Copilot"
               disabled={busy || loadFailed}
@@ -1869,18 +1920,22 @@ function renderMatch(result: MatchResult): ReactNode {
 
 // Handoff card shown when a *different* CV is already open in Studio: confirm
 // before converging on the working draft so Studio is never silently overwritten.
-function renderStudioHandoff(view: "target" | "edit", onConfirm: () => void): ReactNode {
+function renderStudioHandoff(view: "target" | "edit", replaceCv: boolean, copyTemporaryJob: boolean, onConfirm: () => void): ReactNode {
   const where = view === "target" ? "the full simulation" : "the editor";
   return (
     <CopilotCard
       title="Open in Studio?"
       icon={<Spark />}
-      footer={<Button variant="primary" size="sm" onClick={onConfirm}>Replace & open {where}</Button>}
+      footer={<Button variant="primary" size="sm" onClick={onConfirm}>{replaceCv ? "Replace & open" : "Copy & open"} {where}</Button>}
     >
-      <p className="occ4-advice-summary" style={{ margin: 0 }}>
+      {replaceCv && <p className="occ4-advice-summary" style={{ margin: 0 }}>
         A different CV is already open in Studio. Opening {where} will replace it with this conversation&rsquo;s
         working draft. Your saved versions in the library aren&rsquo;t affected.
-      </p>
+      </p>}
+      {copyTemporaryJob && <p className="occ4-advice-summary" style={{ margin: 0 }}>
+        This job description is temporary in Copilot. Opening Studio copies it into Studio&rsquo;s saved settings on this device.
+        Continue only if you want to keep it there.
+      </p>}
     </CopilotCard>
   );
 }
