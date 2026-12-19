@@ -10,6 +10,8 @@ export const isConversationCreateKey = (value: unknown): value is string => type
 export type SaveOccConversation = {
   id?: string;
   expectedUpdatedAt?: string;
+  /** Existing message count. Present only for versioned, append-only updates. */
+  appendFrom?: number;
   createKey?: string;
   /** Present only when the client sent it; absent leaves the stored context alone. */
   context?: OccChatContext;
@@ -29,11 +31,14 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
   if (x.expectedUpdatedAt !== undefined && (typeof x.expectedUpdatedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x.expectedUpdatedAt) || !Number.isFinite(Date.parse(x.expectedUpdatedAt)))) return null;
   if (!x.id && x.expectedUpdatedAt !== undefined) return null;
   if (x.createKey !== undefined && (x.id !== undefined || !isConversationCreateKey(x.createKey))) return null;
+  const offset = x.appendFrom;
+  if (offset !== undefined && (!x.id || !x.expectedUpdatedAt || typeof offset !== "number" ||
+      !Number.isSafeInteger(offset) || offset < 0 || offset > 2147483547)) return null;
   if (typeof x.title !== "string" || x.title.trim().length < 1 || x.title.length > 120 ||
       typeof x.primaryAgent !== "string" || !ids.has(x.primaryAgent) ||
       !Array.isArray(x.usedAgents) || x.usedAgents.length > 4 ||
       x.usedAgents.some(v => typeof v !== "string" || !ids.has(v)) ||
-      !Array.isArray(x.turns) || x.turns.length === 0 || x.turns.length > 100) return null;
+      !Array.isArray(x.turns) || (!x.turns.length && !offset) || x.turns.length > 100) return null;
   let context: OccChatContext | undefined;
   if (x.context !== undefined) {
     if (!x.context || typeof x.context !== "object" || Array.isArray(x.context)) return null;
@@ -44,7 +49,7 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
     if (jd !== null && (typeof jd !== "string" || jd.length > CHAT_JD_MAX)) return null;
     context = { cvDocumentId: doc as string | null, jobDescription: typeof jd === "string" && jd.trim() ? jd.trim() : null };
   }
-  const resume = parseResume(x.resume, x.turns.length);
+  const resume = parseResume(x.resume, (offset ?? 0) + x.turns.length);
   if (x.resume !== undefined && (!resume || !context ||
       (resume.draftMissing && context.cvDocumentId) ||
       (resume.temporaryJob && context.jobDescription))) return null;
@@ -60,6 +65,7 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
   }
   if (total > 60000) return null;
   return { ...(x.id ? { id: x.id as string } : {}),
+    ...(offset !== undefined ? { appendFrom: offset } : {}),
     ...(x.expectedUpdatedAt ? { expectedUpdatedAt: x.expectedUpdatedAt as string } : {}),
     ...(typeof x.createKey === "string" ? { createKey: x.createKey } : {}),
     ...(context ? { context } : {}),

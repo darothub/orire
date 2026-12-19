@@ -50,7 +50,8 @@ import { INSTRUCTION_MAX, RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGui
 import type { InterviewContext } from "@/lib/v4/interview";
 import { ComposerMenu } from "./ComposerMenu";
 import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
-import type { ChatIntent, ChatReply } from "@/lib/occ/chat";
+import { encodeChatSave } from "@/lib/v4/copilotSave";
+import { CHAT_HISTORY_TURNS, type ChatIntent, type ChatReply } from "@/lib/occ/chat";
 import "./occ4.css";
 import { V4_SIMULATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
 
@@ -209,8 +210,8 @@ export function Occ4Workspace() {
   const convSeq = useRef(1);
   // Last acknowledged transcript and context, keyed by server ID.
   const savedSig = useRef<Map<string, string>>(new Map());
-  const savedVersions = useRef<Map<string, string>>(new Map());
-  const pendingCreates = useRef<Map<string, { key: string; body: string; sig: string }>>(new Map());
+  const savedVersions = useRef<Map<string, { updatedAt: string; count: number }>>(new Map());
+  const pendingCreates = useRef<Map<string, { key: string; body: string; sig: string; end: number }>>(new Map());
   const deletedBackendIds = useRef(new Set<string>());
   const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
   function markDeleted(id: string) {
@@ -220,7 +221,7 @@ export function Occ4Workspace() {
   const draftMissing = missingDraft || (!!draft && !cvDocId);
   const resume = { composerMode: agent, historyStart, draftMissing, temporaryJob };
   const savedJob = !temporaryJob && description.trim().length >= 30 ? description : "";
-  const saveSig = () => JSON.stringify([transcript, cvDocId, savedJob, resume]);
+  const saveSig = () => JSON.stringify([transcript.length, cvDocId, savedJob, resume]);
 
   // Every plan can chat with its own reply allowance. Some actions need a higher plan.
   const plan = useUsageStore((st) => st.summary?.plan);
@@ -507,8 +508,8 @@ export function Occ4Workspace() {
       const data = await r.json();
       if (deletedBackendIds.current.has(backendId)) return;
       if (typeof data.conversation?.updatedAt !== "string") throw new Error("Missing conversation version");
-      savedVersions.current.set(backendId, data.conversation.updatedAt);
       const msgs: { sender: string; text: string }[] = Array.isArray(data.conversation?.messages) ? data.conversation.messages : [];
+      savedVersions.current.set(backendId, { updatedAt: data.conversation.updatedAt, count: msgs.length });
       setTranscript(msgs.map((m) => ({ role: m.sender === "you" ? "you" : "OCC", text: m.text })));
       // Bring back what the chat was about: the saved CV version and the job description.
       const ctx = data.context as { jobDescription?: string | null; cvDocumentId?: string | null; cv?: SavedDoc | null } | undefined;
@@ -525,7 +526,7 @@ export function Occ4Workspace() {
       if (job) { setDescription(job); setRoleFileName(""); }
       if (doc) openVersion(doc, true);
       // Restoration notice is presentation only; never insert it into saved history.
-      savedSig.current.set(backendId, JSON.stringify([msgs.map(m => ({ role: m.sender === "you" ? "you" : "OCC", text: m.text })), doc?.id ?? null, job, { ...restored, draftMissing: restored.draftMissing || deleted }]));
+      savedSig.current.set(backendId, JSON.stringify([msgs.length, doc?.id ?? null, job, { ...restored, draftMissing: restored.draftMissing || deleted }]));
 
       for (const m of msgs) {
         push(
@@ -571,22 +572,16 @@ export function Occ4Workspace() {
     writer.writing = true;
     const title = activeChat && activeChat.title !== "New conversation" ? activeChat.title : (transcript[0]?.text.slice(0, 60) || "Conversation");
     try {
-      const payload = {
-        id, expectedUpdatedAt: id ? savedVersions.current.get(id) : undefined,
-        title, primaryAgent: "review", usedAgents: ["review"], turns: transcript,
+      const version = id ? savedVersions.current.get(id) : undefined;
+      if (id && !version) throw new Error("Missing chat position");
+      const pending = !id && pendingCreates.current.get(activeId);
+      const key = id || pending ? undefined : crypto.randomUUID();
+      const { body, end } = pending || encodeChatSave({
+        id, expectedUpdatedAt: version?.updatedAt, createKey: key, title,
         resume, context: { cvDocumentId: cvDocId, jobDescription: savedJob || null },
-      };
-      let sig = latest;
-      let body = JSON.stringify(payload);
-      if (!id) {
-        let pendingCreate = pendingCreates.current.get(activeId);
-        if (!pendingCreate) {
-          const key = crypto.randomUUID();
-          pendingCreate = { key, body: JSON.stringify({ ...payload, createKey: key }), sig };
-          pendingCreates.current.set(activeId, pendingCreate);
-        }
-        ({ body, sig } = pendingCreate);
-      }
+      }, transcript, version?.count ?? 0);
+      const sig = pending ? pending.sig : latest;
+      if (key) pendingCreates.current.set(activeId, { key, body, end, sig });
       const r = await fetch("/api/occ/conversations", {
         method: "POST", headers: { "Content-Type": "application/json" }, body,
       });
@@ -605,14 +600,14 @@ export function Occ4Workspace() {
       const backendId = data.id as string;
       writer.backendId = backendId;
       pendingCreates.current.delete(activeId);
-      savedVersions.current.set(backendId, data.updatedAt);
-      savedSig.current.set(backendId, sig);
+      savedVersions.current.set(backendId, { updatedAt: data.updatedAt, count: end });
+      if (end === transcript.length) savedSig.current.set(backendId, sig);
       if (!id || activeChat?.saveError) {
         setConversations(cs => cs.map(c => c.id === activeId ? { ...c, backendId, saveError: false } : c));
       }
       if (deletedBackendIds.current.has(backendId)) return markDeleted(backendId);
       // A lost create acknowledgement must replay the original payload first.
-      if (sig !== latest) writer.next ??= () => writeSnapshot(writer);
+      if (end < transcript.length || sig !== latest) writer.next ??= () => writeSnapshot(writer);
     } catch {
       if (current() && !writer.next) setConversations(cs => cs.map(c => c.id === activeId ? { ...c, saveError: true } : c));
     } finally {
@@ -631,11 +626,11 @@ export function Occ4Workspace() {
     });
   }
   // Keep a text transcript (you/OCC turns) for persistence — alongside the rich
-  // card messages, which aren't serialised. Capped to the save limits.
+  // card messages. The save writer applies the limits per request.
   const logTurn = (role: "you" | "OCC", text: string) => {
     setConversations(cs => cs.some(c => c.id === activeId && c.saveError)
       ? cs.map(c => c.id === activeId ? { ...c, saveError: false } : c) : cs);
-    setTranscript((t) => (t.length >= 100 ? t : [...t, { role, text: text.slice(0, 2500) }]));
+    setTranscript(t => [...t, { role, text: text.slice(0, 2500) }]);
   };
   const sayUser = (text: string) => { logTurn("you", text); push(<ChatMessage role="user" avatar="You">{text}</ChatMessage>); };
   const sayBot = (text: string) => { logTurn("OCC", text); push(<ChatMessage role="bot">{text}</ChatMessage>); };
@@ -1169,7 +1164,7 @@ export function Occ4Workspace() {
         body: JSON.stringify({
           message: text,
           // send() queues the new user turn; this render still holds only prior turns.
-          history: transcript.slice(historyStart),
+          history: transcript.slice(Math.max(historyStart, transcript.length - CHAT_HISTORY_TURNS)),
           ...(cvReady ? { cv } : {}),
           ...(roleReady ? { description } : {}),
         }),

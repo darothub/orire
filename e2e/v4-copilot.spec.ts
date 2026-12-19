@@ -831,6 +831,63 @@ test.describe("v4 Copilot", () => {
     } finally { release(); await other.close(); }
   });
 
+  test("long chats append past 100 messages, preserve earlier rows and reject stale positions", async ({ page, db, e2eUser }, testInfo) => {
+    const url = "/api/occ/conversations";
+    const chat = await db.occConversation.create({ data: {
+      userId: e2eUser.id, title: "Long career chat", composerMode: "auto", historyStart: 0,
+      messages: { create: Array.from({ length: 100 }, (_, sequence) => ({
+        sequence, sender: sequence % 2 ? "OCC" : "you",
+        text: sequence === 0 ? "Original question" : "Turn " + sequence + " " + "界".repeat(590),
+      })) },
+    } });
+    const first = await db.occMessage.findFirstOrThrow({ where: { conversationId: chat.id, sequence: 0 } });
+    const requestHistory: string[][] = [];
+    await page.route("**/api/occ/chat", async route => {
+      requestHistory.push(route.request().postDataJSON().history.map((m: { text: string }) => m.text));
+      await route.fulfill({ json: { intent: null, reply: "Follow-up reply " + requestHistory.length } });
+    });
+    await openCopilot(page);
+    const open = page.getByRole("button", { name: "Long career chat", exact: true });
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await open.click();
+    await expect(page.getByText("Original question", { exact: true })).toHaveCount(1);
+    const save = nextSave(page);
+    await input.fill("What should I prioritise this week?");
+    await input.press("Enter");
+    await expect(page.getByText("Follow-up reply 1", { exact: true })).toBeVisible();
+    await input.fill("Unsent follow-up");
+    const response = await save;
+    const payload = response.request().postDataJSON();
+    expect(payload.appendFrom).toBe(100);
+    expect(payload.turns.map((t: { text: string }) => t.text)).toEqual(["What should I prioritise this week?", "Follow-up reply 1"]);
+    expect(requestHistory[0]).toHaveLength(6);
+    expect(requestHistory[0][0]).toMatch(/^Turn 94 /);
+    await expect(input).toHaveValue("Unsent follow-up");
+    await expect(input).toBeFocused();
+    const expectedUpdatedAt = (await response.json()).updatedAt;
+    expect((await page.request.post(url, { data: payload })).status()).toBe(409);
+    expect((await page.request.post(url, { data: { ...payload, expectedUpdatedAt } })).status()).toBe(409);
+    expect((await page.request.post(url, { data: { ...payload, expectedUpdatedAt, appendFrom: undefined } })).status()).toBe(409);
+    expect(await db.occMessage.count({ where: { conversationId: chat.id } })).toBe(102);
+    await page.reload();
+    await open.click();
+    await expect(page.getByText("Follow-up reply 1", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("Original question", { exact: true })).toHaveCount(1);
+    const again = nextSave(page);
+    await input.fill("How should I prepare?");
+    await input.press("Enter");
+    await expect(page.getByText("Follow-up reply 2", { exact: true })).toBeVisible();
+    expect((await again).request().postDataJSON().appendFrom).toBe(102);
+    expect(requestHistory[1].at(-1)).toBe("Follow-up reply 1");
+    expect(await db.occMessage.count({ where: { conversationId: chat.id } })).toBe(104);
+    expect(await db.occMessage.findUnique({ where: { id: first.id } })).toEqual(first);
+    for (const [device, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(input).toBeInViewport();
+      await testInfo.attach(device + "-long-chat", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    }
+  });
+
   test("slow autosave keeps the composer usable and saves later turns to the original chat", async ({ page, db, e2eUser }, testInfo) => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
