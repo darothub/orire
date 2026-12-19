@@ -179,6 +179,14 @@ export function Occ4Workspace() {
   const interviewLock = useRef(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const closeNav = useCallback(() => {
+    setNavOpen(false);
+    requestAnimationFrame(() => {
+      const button = navButtonRef.current;
+      if (button?.getClientRects().length) button.focus({ preventScroll: true });
+      else inputRef.current?.focus({ preventScroll: true });
+    });
+  }, []);
   const [editMode, setEditMode] = useState(false);
   const [editOpenSeq, setEditOpenSeq] = useState(0);
   const [coverage, setCoverage] = useState<number | null>(null);
@@ -1565,7 +1573,8 @@ export function Occ4Workspace() {
       onSave={() => void saveActive()}
       saveLabel="Saved chats are on Career"
       canSave={!busy && !activeDeleted && !loadFailed && transcript.length > 0 && plan === "career"}
-      onChoose={() => setNavOpen(false)}
+      drawerOpen={navOpen}
+      onChoose={navOpen ? closeNav : () => setNavOpen(false)}
     />
   );
   const mainEl = (
@@ -1598,7 +1607,7 @@ export function Occ4Workspace() {
             {earlierError && <span role="alert">{earlierError}</span>}
           </div>
         )}
-        <div className="occ4-thread" ref={threadRef} aria-busy={busy}>
+        <div className="occ4-thread" ref={threadRef} role="log" aria-label="Conversation messages" aria-live="polite" aria-relevant="additions" aria-busy={busy}>
           <ChatMessage role="bot">
             What would you like to work on? Ask a question or use + to attach a CV or job description.
           </ChatMessage>
@@ -1851,7 +1860,7 @@ export function Occ4Workspace() {
 
   return (
     <LiveDraft.Provider value={draft}>
-    <V4CopilotFrame panel={panel} drawerOpen={navOpen} onCloseDrawer={() => { setNavOpen(false); navButtonRef.current?.focus(); }}>
+    <V4CopilotFrame panel={panel} drawerOpen={navOpen} onCloseDrawer={closeNav}>
       <div className={`occ4-v4body${previewOpen ? " with-preview" : ""}`}>
         {activeDeleted ? <main className="occ4-main"><p role="alert">This conversation was deleted in another session.</p></main> : <>{mainEl}{paperEl}{previewEl}</>}
       </div>

@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { test, expect, signIn } from "./fixtures";
 
 function nextSave(page: Page) {
@@ -522,6 +523,55 @@ test.describe("v4 Copilot", () => {
     await expect(backdrop).toBeHidden();
     await expect(drawer).toBeFocused();
     await testInfo.attach("reduced-motion-keyboard-focus", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
+  test("mobile history drawer keeps keyboard focus and delete confirmation defaults to keeping the chat", async ({ page, db, e2eUser }, testInfo) => {
+    await db.occConversation.create({ data: {
+      userId: e2eUser.id, title: "Keyboard delete fixture",
+      messages: { create: { sequence: 0, sender: "OCC", text: "Synthetic history" } },
+    } });
+    await openCopilot(page);
+    const log = page.getByRole("log", { name: "Conversation messages" });
+    await expect(log).toHaveAttribute("aria-live", "polite");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const opener = page.getByRole("button", { name: "Conversations", exact: true });
+    await opener.press("Enter");
+    const drawer = page.getByRole("dialog", { name: "Conversations" });
+    const close = drawer.getByRole("button", { name: "Close conversations" });
+    const remove = drawer.getByRole("button", { name: "Delete Keyboard delete fixture" });
+    await expect(close).toBeFocused();
+    await expect(drawer).toHaveAttribute("aria-modal", "true");
+    await expect(page.locator(".v4-cop-content")).toHaveAttribute("inert", "");
+    await expect(remove).toBeVisible();
+    await close.press("Shift+Tab");
+    await expect(drawer.locator(":focus")).toHaveCount(1);
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await remove.press("Enter");
+    const keep = drawer.getByRole("button", { name: "Keep chat" });
+    await expect(keep).toBeFocused();
+    const audit = await new AxeBuilder({ page }).include(".v4-cop-panel")
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    await testInfo.attach("mobile-history-wcag.json", { body: JSON.stringify(audit, null, 2), contentType: "application/json" });
+    expect(audit.violations, JSON.stringify(audit.violations, null, 2)).toEqual([]);
+    await testInfo.attach("mobile-history-delete-keyboard", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await keep.press("Enter");
+    await expect(remove).toBeFocused();
+    await expect(drawer.getByRole("button", { name: "Keyboard delete fixture", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+    await expect(page.locator(".v4-cop-content")).not.toHaveAttribute("inert", "");
+    await opener.press("Enter");
+    await drawer.getByRole("button", { name: "Keyboard delete fixture", exact: true }).click();
+    await expect(opener).toBeFocused();
+    await expect(log).toContainText("Synthetic history");
+    // A mobile-to-desktop resize must not leave the conversation inert.
+    await opener.press("Enter");
+    await expect(close).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.getByRole("navigation", { name: "Copilot", exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message the Career Copilot" })).toBeFocused();
+    await testInfo.attach("desktop-history-keyboard-restored", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
   test("custom instructions survive document collection and follow-ups", async ({ page }, testInfo) => {

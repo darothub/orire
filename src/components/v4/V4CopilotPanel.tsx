@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useUsageStore } from "@/lib/store/usageStore";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
 import { chatMeta } from "@/lib/v4/copilot";
@@ -25,6 +25,7 @@ interface Props {
   canSave: boolean;
   /** Mobile: close the drawer after a choice. */
   onChoose: () => void;
+  drawerOpen: boolean;
 }
 
 const I = {
@@ -38,10 +39,13 @@ const I = {
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d={d} /></svg>;
 
 /** The Copilot's left panel: new chat, search, chats and the Copilot-reply meter. */
-export function V4CopilotPanel({ chats, activeId, listStatus, hasOlder, onLoadPage, busy, onNew, onOpen, onDelete, autoSave, onSave, saveLabel, canSave, onChoose }: Props) {
+export function V4CopilotPanel({ chats, activeId, listStatus, hasOlder, onLoadPage, busy, onNew, onOpen, onDelete, autoSave, onSave, saveLabel, canSave, onChoose, drawerOpen }: Props) {
   const [collapsed, toggleCollapsed] = useCollapsed("copilot-panel");
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const panelRef = useRef<HTMLDivElement>(null);
+  const cancelFocus = useRef<string | null>(null);
+  const confirmFocus = useRef(false);
   const chat = useUsageStore((s) => s.summary?.metrics.chat);
   const left = chat && chat.cap !== null ? Math.max(0, chat.cap - chat.used) : null;
   const cap = chat?.cap ?? null;
@@ -49,7 +53,11 @@ export function V4CopilotPanel({ chats, activeId, listStatus, hasOlder, onLoadPa
   const results = chats.filter(c => c.title.toLowerCase().includes(term));
 
   return (
-    <nav className={`v4-cop-panel${collapsed ? " v4-cop-panel--collapsed" : ""}`} aria-label="Copilot">
+    <div ref={panelRef} tabIndex={-1}
+      className={`v4-cop-panel${collapsed ? " v4-cop-panel--collapsed" : ""}`}
+      role={drawerOpen ? "dialog" : "navigation"} aria-modal={drawerOpen || undefined}
+      aria-label={drawerOpen ? "Conversations" : "Copilot"}>
+      {drawerOpen && <button type="button" className="v4-cop-drawer-close" aria-label="Close conversations" onClick={onChoose}>×</button>}
       <button type="button" className="v4-cop-new" disabled={busy} onClick={() => { setQuery(""); setConfirmDel(null); onNew(); onChoose(); }} aria-label="New chat" title="New chat">
         <Icon d={I.plus} /><span className="v4-cop-label">New chat</span>
       </button>
@@ -79,11 +87,21 @@ export function V4CopilotPanel({ chats, activeId, listStatus, hasOlder, onLoadPa
                 <span hidden id={`chat-status-${c.id}`}>{chatMeta(c.saved)}</span>
                 {confirmDel === c.id ? (
                   <span className="v4-cop-confirm">
-                    <button type="button" className="v4-cop-delete-confirm" disabled={busy} onClick={() => { setConfirmDel(null); onDelete(c.id); }}>Delete</button>
-                    <button type="button" aria-label="Keep chat" onClick={() => setConfirmDel(null)}>✕</button>
+                    <button type="button" className="v4-cop-delete-confirm" disabled={busy} onClick={() => {
+                      panelRef.current?.focus({ preventScroll: true });
+                      setConfirmDel(null);
+                      onDelete(c.id);
+                    }}>Delete</button>
+                    <button type="button" aria-label="Keep chat" ref={element => { if (element && confirmFocus.current) { confirmFocus.current = false; element.focus({ preventScroll: true }); } }}
+                      onClick={() => { cancelFocus.current = c.id; setConfirmDel(null); }}>✕</button>
                   </span>
                 ) : (
-                  <button type="button" className="v4-cop-del" title="Delete chat" disabled={busy} aria-label={`Delete ${c.title}`} onClick={() => setConfirmDel(c.id)}><Icon d={I.trash} /></button>
+                  <button type="button" className="v4-cop-del" title="Delete chat" disabled={busy} aria-label={`Delete ${c.title}`} ref={element => {
+                    if (element && cancelFocus.current === c.id) {
+                      cancelFocus.current = null;
+                      element.focus({ preventScroll: true });
+                    }
+                  }} onClick={() => { confirmFocus.current = true; setConfirmDel(c.id); }}><Icon d={I.trash} /></button>
                 )}
               </li>
             ))}
@@ -116,6 +134,6 @@ export function V4CopilotPanel({ chats, activeId, listStatus, hasOlder, onLoadPa
       <button type="button" className="v4-subcollapse v4-cop-collapse" onClick={toggleCollapsed} aria-expanded={!collapsed} aria-label={collapsed ? "Expand Copilot panel" : "Collapse Copilot panel"} title={collapsed ? "Expand" : "Collapse"}>
         <Icon d={collapsed ? I.right : I.left} /><span className="v4-cop-label">Collapse</span>
       </button>
-    </nav>
+    </div>
   );
 }
