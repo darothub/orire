@@ -4,7 +4,15 @@ import { createContext, useState } from "react";
 import { Diff } from "@/components/ui/Diff";
 import { versionChanges } from "@/lib/v4/copilotEdits";
 import type { CVData } from "@/lib/cv/schema";
-import type { SavedDoc } from "./Occ4Library";
+
+export type SavedDoc = {
+  id: string;
+  title: string;
+  company: string | null;
+  template: string;
+  data: CVData;
+  updatedAt: string;
+};
 
 // Rich cards are retained in snapshots. Consult the current draft on undo.
 export const LiveDraft = createContext<CVData | null>(null);

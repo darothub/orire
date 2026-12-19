@@ -1,18 +1,8 @@
 "use client";
 
-import { SavedComparison } from "./Occ4Versions";
-import type { CVData } from "@/lib/cv/schema";
+import { SavedComparison, type SavedDoc } from "./Occ4Versions";
 import { CopilotCard } from "@/components/ui/CopilotCard";
 import { Button } from "@/components/ui/Button";
-
-export type SavedDoc = {
-  id: string;
-  title: string;
-  company: string | null;
-  template: string;
-  data: CVData;
-  updatedAt: string;
-};
 
 const Spark = () => (
   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--or-violet)" strokeWidth="2" aria-hidden>
