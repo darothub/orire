@@ -96,9 +96,18 @@ test.describe("V4 applied CV previews", () => {
         await page.route("**/api/ai/refine", (route) => route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: proposedSummary, experience: [{ ref: 0, highlights: [source.experience[0].highlights[0], proposedBullet, source.experience[0].highlights[2]] }] }) } }));
         await page.goto("/app/studio/simulate");
         const consent = page.getByRole("dialog", { name: "Cookie consent" });
-        if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
-        await page.getByPlaceholder("Paste the full job posting here.").fill("Senior product designer with research, accessibility and Kubernetes experience.");
-        await page.getByRole("button", { name: "Run simulation", exact: true }).click();
+        // The form is server-rendered. Wait for hydration and the seeded CV
+        // before filling it so initialisation cannot clear the job text.
+        await consent.getByRole("button", { name: "Decline", exact: true }).click();
+        await expect(consent).toBeHidden();
+        await expect(page.getByText("Using: Test preview CV", { exact: true })).toBeVisible();
+        const job = page.getByPlaceholder("Paste the full job posting here.");
+        const posting = "Senior product designer with research, accessibility and Kubernetes experience.";
+        await job.fill(posting);
+        await expect(job).toHaveValue(posting);
+        const run = page.getByRole("button", { name: "Run simulation", exact: true });
+        await expect(run).toBeEnabled();
+        await run.click();
         await expect(page.getByRole("heading", { name: "Biggest wins" })).toBeVisible();
         const dialog = page.getByRole("dialog", { name: "Current CV preview" });
         const paper = dialog.locator(".paper");

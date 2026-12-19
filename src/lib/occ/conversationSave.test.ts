@@ -7,6 +7,25 @@ const base = {
   turns: [{ role: "you", text: "Please review my CV for the role." }, { role: "OCC", text: "The missing evidence needs clarification." }],
 };
 describe("OCC private transcript validation", () => {
+  it("accepts only versioned appends and checks absolute resume positions", () => {
+    const expectedUpdatedAt = "2026-12-19T13:00:00.000Z";
+    const resume = { composerMode: "auto", historyStart: 101, temporaryJob: false, draftMissing: false };
+    const delta = { ...base, id: "c123", expectedUpdatedAt, context: {}, appendFrom: 100, resume };
+    expect(validateOccConversationSave(delta)?.appendFrom).toBe(100);
+    expect(validateOccConversationSave({ ...delta, turns: [], appendFrom: 101 })?.turns).toEqual([]);
+    expect(validateOccConversationSave({ ...delta, turns: [] })).toBeNull();
+    expect(validateOccConversationSave({ ...delta, expectedUpdatedAt: undefined })).toBeNull();
+    expect(validateOccConversationSave({ ...base, appendFrom: 0 })).toBeNull();
+    for (const appendFrom of [-1, 0.5, "100", 2147483648, null]) {
+      expect(validateOccConversationSave({ ...delta, resume: undefined, appendFrom })).toBeNull();
+    }
+  });
+  it("retains message and payload limits for incremental saves", () => {
+    const delta = { ...base, id: "c123", expectedUpdatedAt: "2026-12-19T13:00:00.000Z", appendFrom: 120 };
+    expect(validateOccConversationSave({ ...delta, turns: Array(101).fill(base.turns[0]) })).toBeNull();
+    expect(validateOccConversationSave({ ...delta, turns: Array(25).fill({ role: "you", text: "z".repeat(2500) }) })).toBeNull();
+    expect(validateOccConversationSave({ ...delta, turns: [{ role: "you", text: "z".repeat(2501) }] })).toBeNull();
+  });
   it("accepts explicit bounded transcripts and deduplicates collections", () => {
     expect(validateOccConversationSave(base)).toEqual({
       title: "Backend role review", primaryAgent: "review",

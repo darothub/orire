@@ -56,23 +56,43 @@ export async function POST(request: Request) {
       if (data.id) {
         const existing = await tx.occConversation.findFirst({
           where: { id: data.id, userId: access.userId },
-          select: { id: true, updatedAt: true, messages: { orderBy: { sequence: "asc" }, select: { sequence: true, sender: true, text: true } }, _count: { select: { coachingSnapshots: true } } },
+          select: {
+            id: true, updatedAt: true,
+            messages: {
+              orderBy: { sequence: data.appendFrom === undefined ? "asc" : "desc" },
+              take: data.appendFrom === undefined ? 101 : 1,
+              select: { sequence: true, sender: true, text: true },
+            },
+            _count: { select: { coachingSnapshots: true } },
+          },
         });
         if (!existing) return null;
         if (data.expectedUpdatedAt !== existing.updatedAt.toISOString()) return "version-conflict" as const;
-        // Consented results are tied to message sequences. Preserve them only
-        // on exact-prefix appends; never silently erase or relink them.
-        const prefix = existing.messages.every((m, i) => m.sequence === i && data.turns[i]?.role === m.sender && data.turns[i]?.text === m.text);
-        if (existing._count.coachingSnapshots && !prefix) return "snapshot-conflict" as const;
+        let offset: number;
+        let additions = data.turns;
+        if (data.appendFrom !== undefined) {
+          // A delta must start immediately after the last stored sequence.
+          // This also guards context-only updates with an empty delta.
+          offset = (existing.messages[0]?.sequence ?? -1) + 1;
+          if (offset !== data.appendFrom) return "version-conflict" as const;
+        } else {
+          // A legacy full replacement cannot represent a longer chat. Never
+          // let an older client silently overwrite its saved tail.
+          if (existing.messages.length > 100 || existing.messages.reduce((n, m) => n + m.text.length, 0) > 60000)
+            return "version-conflict" as const;
+          const prefix = existing.messages.every((m, i) => m.sequence === i && data.turns[i]?.role === m.sender && data.turns[i]?.text === m.text);
+          if (existing._count.coachingSnapshots && !prefix) return "snapshot-conflict" as const;
+          if (!prefix) await tx.occMessage.deleteMany({ where: { conversationId: existing.id } });
+          offset = prefix ? existing.messages.length : 0;
+          additions = data.turns.slice(offset);
+        }
         const updated = await tx.occConversation.update({
           where: { id: existing.id },
           data: { title: data.title, primaryAgent: data.primaryAgent, usedAgents: data.usedAgents, ...contextData,
             updatedAt: new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1)) },
           select: { id: true, updatedAt: true },
         });
-        if (!prefix) await tx.occMessage.deleteMany({ where: { conversationId: existing.id } });
-        const offset = prefix ? existing.messages.length : 0;
-        await tx.occMessage.createMany({ data: data.turns.slice(offset).map((t, i) => ({
+        if (additions.length) await tx.occMessage.createMany({ data: additions.map((t, i) => ({
           conversationId: existing.id, sender: t.role, text: t.text,
           sequence: offset + i, agentId: t.role === "OCC" ? data.primaryAgent : null,
         })) });
