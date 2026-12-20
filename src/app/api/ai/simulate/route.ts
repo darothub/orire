@@ -1,3 +1,4 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 /**
  * orire — JD simulation proxy route (Node runtime, req 20).
  *
@@ -17,8 +18,8 @@ import { runRoutedWithFailover } from "@/lib/ai/server/failover";
 import { aiRateLimit } from "@/lib/ratelimit/guard";
 import { requireVerifiedUser } from "@/lib/auth/guard";
 import { bodyTooLarge, validateInputSize } from "@/lib/ai/server/limits";
-import { getPlanId, getUsed, consume, refund } from "@/lib/entitlement/entitlement";
-import { withinCap, meterFor } from "@/lib/plan/plan";
+import { getPlanId, reserveUsage } from "@/lib/entitlement/entitlement";
+import { meterFor, withinCap } from "@/lib/plan/plan";
 
 export const runtime = "nodejs";
 
@@ -33,9 +34,13 @@ function fail(provider: ProviderId, message: string, status?: number): RefineRes
 }
 
 export async function POST(req: Request) {
+  const declaredOversize = bodyTooLarge(req);
+  if (declaredOversize) return NextResponse.json(fail("openai", declaredOversize, 413), { status: 413 });
   let body: Body;
   try {
-    body = (await req.json()) as Body;
+    const raw: unknown = await req.json();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid request");
+    body = raw as Body;
   } catch {
     return NextResponse.json(fail("openai", "Invalid request body."), { status: 400 });
   }
@@ -45,7 +50,7 @@ export async function POST(req: Request) {
   const provider = route.provider;
   const model = route.model;
 
-  const oversize = bodyTooLarge(req) ?? validateInputSize(body);
+  const oversize = validateInputSize(body);
   if (oversize) return NextResponse.json(fail(provider, oversize, 413), { status: 413 });
   const gate = await requireVerifiedUser("run the assistant");
   // Prefer the stable user id so one account cannot multiply its budget across
@@ -53,35 +58,34 @@ export async function POST(req: Request) {
   const limited = await aiRateLimit(req, provider, gate.ok ? gate.userId : null);
   if (limited) return limited;
   if (!gate.ok) return NextResponse.json(fail(provider, gate.message, gate.status), { status: 200 });
+  if (!expectedActorMatches(req, gate.userId)) return NextResponse.json(fail(provider, "Account changed.", 403), { status: 403 });
   // Needs at least one managed provider key (either can serve via failover),
   // unless the dev mock is active.
   if (!fakeAiFor(provider) && !serverKeyFor("openai") && !serverKeyFor("anthropic")) {
     return NextResponse.json(fail(provider, notConfiguredMessage(provider), 503), { status: 200 });
   }
-  if (!(body.jobDescription ?? "").trim()) {
+  if (typeof body.jobDescription !== "string" || !body.jobDescription.trim()) {
     return NextResponse.json(fail(provider, "Missing job description."), { status: 400 });
   }
 
-  // Usage gate: Free gets a lifetime simulate; paid plans are unlimited. The
-  // count is server-authoritative (UsageCounter), so it can't be reset from the
-  // client. Enforced here because this route is the only path to the managed key.
+  // A conditional reservation is the admission decision, not a read followed
+  // by an increment. Paid unlimited simulations keep their existing policy.
+  const user = buildSimulatePrompt(body.jobDescription);
   const { userId } = gate;
-  const plan = await getPlanId(userId);
-  const used = await getUsed(userId, "simulate", plan);
-  const capGate = withinCap(plan, "simulate", used);
-  if (!capGate.allowed) {
-    return NextResponse.json(
-      fail(provider, capGate.reason ?? "You’ve used your free simulation. Upgrade to Pro to simulate more.", 402),
-      { status: 200 }
-    );
+  let undo: (() => Promise<void>) | null = null;
+  try {
+    const plan = await getPlanId(userId);
+    const cap = meterFor(plan, "simulate").cap;
+    if (cap !== null) {
+      undo = await reserveUsage(userId, "simulate", plan);
+      if (!undo) return NextResponse.json(
+        fail(provider, withinCap(plan, "simulate", cap).reason ?? "You’ve used your free simulation. Upgrade to Pro to simulate more.", 402),
+        { status: 200 }
+      );
+    }
+  } catch {
+    return NextResponse.json(fail(provider, "Could not confirm your simulation allowance. Try again.", 503), { status: 200 });
   }
-  const metered = meterFor(plan, "simulate").cap !== null;
-
-  const user = buildSimulatePrompt(body.jobDescription!);
-
-  // Consume up-front so concurrent requests can't both slip past the cap, then
-  // refund if the run fails — only a successful simulation spends the credit.
-  if (metered) await consume(userId, "simulate", plan);
 
   try {
     let out: ProviderCall;
@@ -96,7 +100,7 @@ export async function POST(req: Request) {
       servedModel = served.model;
     }
     if (!out.ok) {
-      if (metered) await refund(userId, "simulate", plan);
+      if (undo) await undo();
       return NextResponse.json(
         { ok: false, provider: servedProvider, model: servedModel, error: { provider: servedProvider, status: out.status, message: out.body } } as RefineResponse,
         { status: 200 }
@@ -104,7 +108,7 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ ok: true, provider: servedProvider, model: servedModel, raw: out.content } as RefineResponse, { status: 200 });
   } catch (e) {
-    if (metered) await refund(userId, "simulate", plan);
+    if (undo) await undo();
     return NextResponse.json(
       { ok: false, provider, model, error: { provider, message: (e as Error).message } } as RefineResponse,
       { status: 200 }

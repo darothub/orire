@@ -1,6 +1,7 @@
 import { test, expect, signIn } from "./fixtures";
 import { Document, Packer, Paragraph } from "docx";
 import { sampleCV } from "../src/lib/cv/sample";
+import { createReservationService } from "../src/modules/billing/infrastructure/reservations";
 
 const publicV4 = process.env.ORIRE_V4_ENABLED === "true" && process.env.ORIRE_V4_ROLLOUT_MODE === "public";
 const aiOn = process.env.ORIRE_OCC_ENABLED === "true";
@@ -46,6 +47,24 @@ test.describe("V4 OCC authoritative entitlement", () => {
       expect((await db.usageCounter.findUnique({ where: { userId_metric_period: { userId: e2eUser.id, metric: "chat", period } } }))?.count).toBe(count);
     });
   }
+
+  test("simultaneous Free simulation reservations cannot exceed one lifetime credit", async ({ db, e2eUser }) => {
+    test.skip(!aiOn, "Requires AI feature enabled");
+    // Run the real transactional admission used by the route, without a provider
+    // request. Production-mode browser CI must never enable fake provider keys.
+    const ledger = createReservationService(db);
+    const results = await Promise.all([
+      ledger.reserve(e2eUser.id, "simulate", "free"),
+      ledger.reserve(e2eUser.id, "simulate", "free"),
+    ]);
+    const accepted = results.filter(result => result !== null);
+    expect(accepted).toHaveLength(1);
+    expect((await db.usageCounter.findUnique({ where: { userId_metric_period: { userId: e2eUser.id, metric: "simulate", period: "lifetime" } } }))?.count).toBe(1);
+    expect(await ledger.refund(e2eUser.id, accepted[0]!.id)).toBe(true);
+    expect(await ledger.refund(e2eUser.id, accepted[0]!.id)).toBe(false);
+    expect((await db.usageCounter.findUnique({ where: { userId_metric_period: { userId: e2eUser.id, metric: "simulate", period: "lifetime" } } }))?.count).toBe(0);
+    expect(await ledger.reserve(e2eUser.id, "simulate", "free")).not.toBeNull();
+  });
 
   test("Free interview questions and feedback are denied", async ({ page, db, e2eUser }) => {
     test.skip(!aiOn, "Requires AI feature enabled");

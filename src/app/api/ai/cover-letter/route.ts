@@ -1,3 +1,4 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 /**
  * orire — cover letter proxy route (Node runtime, CL-1).
  *
@@ -65,6 +66,7 @@ export async function POST(req: Request) {
   if (!gate.ok) {
     return NextResponse.json(fail(provider, gate.message, gate.status), { status: gate.status });
   }
+  if (!expectedActorMatches(req, gate.userId)) return NextResponse.json(fail(provider, "Account changed.", 403), { status: 403 });
   const userId = gate.userId;
   const plan = await getPlanId(userId);
   if (!allowCoverLetter(plan)) {

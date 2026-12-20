@@ -1,10 +1,11 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 import { NextResponse } from "next/server";
 import { requireV4Career } from "@/lib/v4/access";
 import { analyzeEvidence } from "@/lib/occ/match";
 
 export async function POST(request: Request) {
   const access = await requireV4Career();
-  if (!access) return NextResponse.json({ error: "Not available" }, { status: 403 });
+  if (!access || !expectedActorMatches(request, access.userId)) return NextResponse.json({ error: "Not available" }, { status: 403 });
   let payload: unknown;
   try { payload = await request.json(); } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });

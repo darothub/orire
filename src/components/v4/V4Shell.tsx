@@ -7,6 +7,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyn
 import { signOut, useSession } from "next-auth/react";
 import { BrandMark } from "@/components/BrandMark";
 import { CloudSync } from "@/components/auth/CloudSync";
+import { useStorageScope } from "@/components/auth/StorageScope";
 import { V4_COPILOT_HREF, V4_HOME_HREF, V4_NAV, V4_STUDIO_HREF } from "@/lib/v4/nav";
 import { setClassicChosen } from "@/lib/v4/classic";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
@@ -59,7 +60,9 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
     });
   }
   const [leaving, setLeaving] = useState(false);
-  const authorized = status === "authenticated" && session?.user?.id === actorId && !leaving;
+  const scope = useStorageScope();
+  const sessionMatches = status === "authenticated" && session?.user?.id === actorId && !leaving;
+  const authorized = sessionMatches && scope.ready && scope.userId === actorId;
   const mode = bookmark ? "expanded" : presentation.mode;
   const open = authorized && mode !== "closed";
   const modal = open && (mode === "expanded" || narrow);
@@ -165,11 +168,11 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
                 onClick={() => changeMode(mode === "expanded" ? "docked" : "expanded")}><Icon d={mode === "expanded" ? DOCK : EXPAND} /></button>
               <button type="button" className="v4-copilot-icon" aria-label="Close Copilot" title="Close Copilot" onClick={() => changeMode("closed")}><Icon d="M6 6l12 12M18 6L6 18" /></button>
             </header>
-            <Copilot compact={mode !== "expanded" || narrow} visible={open} modal={modal} onOpenStudio={openStudio} />
+            <Copilot key={actorId} actorId={actorId} compact={mode !== "expanded" || narrow} visible={open} modal={modal} onOpenStudio={openStudio} />
           </section>
         )}
       </>}
-      {!authorized && <main className="v4-session-ended" aria-label="Workspace"><p role="status">{leaving ? "Signing out…" : "Your session has changed."}</p><Link href="/">Return to Orire</Link></main>}
+      {!authorized && <main className="v4-session-ended" aria-label="Workspace"><p role="status">{leaving ? "Signing out…" : sessionMatches ? "Loading your workspace…" : "Your session has changed."}</p><Link href="/">Return to Orire</Link></main>}
     </div>
   );
 }

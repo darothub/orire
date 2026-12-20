@@ -1,3 +1,4 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 import { NextResponse } from "next/server";
 import { requireV4User, v4AiEnabled } from "@/lib/v4/access";
 import { meterStore } from "@/lib/plan/meterStore";
@@ -20,7 +21,7 @@ const respond = (body: unknown, status: number) => NextResponse.json(body, { sta
 export async function POST(req: Request) {
   if (!v4AiEnabled()) return respond({ error: "Not available" }, 403);
   const access = await requireV4User();
-  if (!access) return respond({ error: "Not available" }, 403);
+  if (!access || !expectedActorMatches(req, access.userId)) return respond({ error: "Not available" }, 403);
   if (bodyTooLarge(req)) return respond({ error: "Request too large" }, 413);
   const { provider } = routeTask("chat");
   const limited = await aiRateLimit(req, provider, access.userId);

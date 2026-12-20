@@ -43,14 +43,15 @@ export function useSimulateRun(origin: string) {
     try {
       const scope = getStorageScopeState();
       const target = useTargetStore.getState();
-      const data = await requestIdealCandidate(jd, origin);
+      const data = await requestIdealCandidate(jd, origin, scope.userId ?? undefined);
       if (!data.ok) {
         setErr({ title: data.title, body: data.body, status: data.status });
         setPhase("error");
         return false;
       }
       const now = useTargetStore.getState();
-      if (getStorageScopeState().generation !== scope.generation || now.jd !== jd ||
+      const accountNow = getStorageScopeState();
+      if (accountNow.generation !== scope.generation || accountNow.userId !== scope.userId || accountNow.ready !== scope.ready || now.jd !== jd ||
           now.jobApplicationId !== target.jobApplicationId || !sameWorkspaceJobRef(now.workspaceJobRef, target.workspaceJobRef) ||
           now.ideal !== target.ideal || now.idealJd !== target.idealJd || now.createdAt !== target.createdAt) {
         setErr({ title: "Job or benchmark changed", body: "The result belongs to the previous context. Run a simulation for the current job when you are ready." });
@@ -65,7 +66,8 @@ export function useSimulateRun(origin: string) {
       setTarget(built, jd, locked.score, label);
       useCVStore.getState().setSkillSuggestions(locked.gap.missingSkills, built.skills);
       setPhase("input");
-      void useUsageStore.getState().refresh().then(() => {
+      void useUsageStore.getState().refresh(scope.userId ?? undefined).then(() => {
+        if (getStorageScopeState().generation !== scope.generation) return;
         const u = useUsageStore.getState().summary;
         if (u) setUsageNote(remainingNote("simulate", u.metrics.simulate.cap, u.metrics.simulate.used) || null);
       });

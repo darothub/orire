@@ -45,7 +45,7 @@ export function V4StudioReview() {
     if (!currentScope(context.scope)) return setNotice("Wait for your workspace to load.");
     try {
       const advice = await runCvReview(cvDataToText(context.current), context.target.jd,
-        instruction.trim() ? { instruction: instruction.trim() } : undefined, "Studio");
+        instruction.trim() ? { instruction: instruction.trim() } : undefined, "Studio", context.scope.userId ?? undefined);
       if (request !== pending.current || !dialog.current?.open) return;
       if (!contextMatches(context)) return setNotice("The CV or job changed. Run a new review for your current context.");
       const next: Review = { ...context, request, source: { kind: "review", before: context.current, advice, skipped: new Set() } };

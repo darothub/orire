@@ -58,6 +58,7 @@ import { fetchFeedback, fetchQuestion } from "@/lib/v4/interviewApi";
 import { V4CopilotFrame } from "@/components/v4/V4CopilotFrame";
 import { V4CopilotPanel } from "@/components/v4/V4CopilotPanel";
 import { useUsageStore } from "@/lib/store/usageStore";
+import { fetchForActor } from "@/shared/requestActor";
 import { classify, guidanceFor, missingDocument, type AttachmentKind, type Intent, type LastResult } from "@/lib/v4/copilotTask";
 import { INSTRUCTION_MAX, RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGuidance";
 import { answerReady, ANSWER_MIN, ANSWER_MAX, isInterviewContinuation, type InterviewContext } from "@/lib/v4/interview";
@@ -154,9 +155,10 @@ type ConvSnapshot = {
 };
 
 /** The one conversation instance, retained by the authenticated V4 layout. */
-export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
-  compact: boolean; visible: boolean; modal: boolean; onOpenStudio: (href: string) => void;
+export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }: {
+  actorId: string; compact: boolean; visible: boolean; modal: boolean; onOpenStudio: (href: string) => void;
 }) {
+  const actorFetch = useCallback((input: string, init?: RequestInit) => fetchForActor(actorId, input, init), [actorId]);
   const [agent, setAgent] = useState<CopilotAgent>(DEFAULT_SPECIALIST);
   const agentLabel = COPILOT_AGENTS.find(a => a.id === agent)?.label;
   const [input, setInput] = useState("");
@@ -335,7 +337,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await fetch("/api/occ/match", {
+        const response = await actorFetch("/api/occ/match", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ cv: cvDataToText(draft), description }), cache: "no-store", signal: controller.signal,
         });
@@ -346,7 +348,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       }
     })();
     return () => { cancelled = true; controller.abort(); };
-  }, [draft, roleReady, description]);
+  }, [draft, roleReady, description, actorFetch]);
 
   // `handle` is declared later in render; keep a live ref so the resume effect
   // can dispatch without referencing it before declaration.
@@ -397,7 +399,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     void (async () => {
       try {
         const url = "/api/occ/conversations" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "");
-        const r = await fetch(url, { cache: "no-store", signal: controller.signal });
+        const r = await actorFetch(url, { cache: "no-store", signal: controller.signal });
         if (controller.signal.aborted) return;
         if (r.status === 403) {
           setNextCursor(null);
@@ -422,7 +424,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       }
     })();
     return () => controller.abort();
-  }, [pageRequest]);
+  }, [pageRequest, actorFetch]);
 
   // Career chats save themselves a moment after each turn (text only). The
   // manual Save chat button is gone for them. Stops on an error until the next turn.
@@ -528,7 +530,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       setHistoryBusy(true);
       try {
         const url = backendId ? `/api/occ/conversations/${encodeURIComponent(backendId)}` : `/api/occ/conversations?createKey=${encodeURIComponent(pendingCreate!.key)}`;
-        const response = await fetch(url, { method: "DELETE" });
+        const response = await actorFetch(url, { method: "DELETE" });
         if (!response.ok && !(backendId && response.status === 404)) throw new Error("Delete failed");
         const deleted = backendId ?? (await response.json()).id;
         if (typeof deleted === "string") {
@@ -593,7 +595,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     historyLock.current = true;
     setHistoryBusy(true);
     try {
-      const r = await fetch(`/api/occ/conversations/${encodeURIComponent(backendId)}`, { cache: "no-store", headers: { [CHAT_WINDOW_HEADER]: "latest" } });
+      const r = await actorFetch(`/api/occ/conversations/${encodeURIComponent(backendId)}`, { cache: "no-store", headers: { [CHAT_WINDOW_HEADER]: "latest" } });
       if (r.status === 404) { markDeleted(backendId); return; }
       if (!r.ok) throw new Error("Load failed");
       const data = await r.json();
@@ -654,7 +656,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     setEarlierError("");
     try {
       const query = new URLSearchParams({ before: String(historyBefore), version });
-      const response = await fetch(`/api/occ/conversations/${encodeURIComponent(activeBackendId)}?${query}`, { cache: "no-store" });
+      const response = await actorFetch(`/api/occ/conversations/${encodeURIComponent(activeBackendId)}?${query}`, { cache: "no-store" });
       if (response.status === 404) { markDeleted(activeBackendId); return; }
       if (response.status === 409) {
         setEarlierError("Chat history changed. Retry, or reload the chat after saving your work.");
@@ -699,7 +701,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   }
 
   async function writeSnapshot(writer: ChatWriter) {
-    const current = () => writers.current.get(activeId) === writer;
+    const current = () => writers.current.get(activeId) === writer && getStorageScopeState().ready && getStorageScopeState().userId === actorId;
     const id = writer.backendId;
     if (!current() || writer.blocked || writer.writing || (id && deletedBackendIds.current.has(id))) return;
     const latest = saveSig();
@@ -724,7 +726,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       // Never rebuild an uncertain request using newer context or a new key.
       const { body, end, sig } = writer.pending;
       retryable = true;
-      const r = await fetch("/api/occ/conversations", {
+      const r = await actorFetch("/api/occ/conversations", {
         method: "POST", headers: { "Content-Type": "application/json" }, body,
         signal: AbortSignal.timeout(20000),
       });
@@ -841,7 +843,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     setRunning(true);
     sayBot("Preparing suggested edits for your review. This uses one monthly refine.");
     try {
-      const outcome = await refineCv(draft, description, guidance);
+      const outcome = await refineCv(draft, description, guidance, "Copilot", actorId);
       if (outcome.kind !== "changes") return sayBot(outcome.message);
       const { before, after, changes } = outcome;
       const result: Proposals = { kind: "refine", skipped: new Set(), before, after, changes };
@@ -940,7 +942,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     sayBot(roleReady ? "Reviewing your CV against the job description…" : "Reviewing your CV…");
     try {
       const cvText = draft ? cvDataToText(draft) : cv;
-      const advice = await runCvReview(cvText, description, guidance, "Copilot");
+      const advice = await runCvReview(cvText, description, guidance, "Copilot", actorId);
       const result: Proposals | null = draft ? { kind: "review", skipped: new Set(), before: draft, advice } : null;
       setProposals(result);
       remember("review", guidance, JSON.stringify(advice));
@@ -965,7 +967,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     sayBot("Comparing the role's keywords against your CV…");
     try {
       const cvText = draft ? cvDataToText(draft) : cv;
-      const response = await fetch("/api/occ/match", {
+      const response = await actorFetch("/api/occ/match", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cv: cvText, description }),
@@ -1022,7 +1024,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       return;
     }
     const scope = getStorageScopeState();
-    if (!currentScope(scope)) return;
+    if (scope.userId !== actorId || !currentScope(scope)) return;
     setPreviewOpen(false);
     setRunning(true);
     try {
@@ -1038,9 +1040,9 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
         if (currentScope(scope)) sayBot("The saved workspace job or linked application changed. Your draft is intact. Reopen the job attachment and load the latest workspace job before opening Studio.");
         return;
       }
-      if (!currentScope(scope)) return;
+      if (scope.userId !== actorId || !currentScope(scope)) return;
       const active = await fetchCvResource();
-      if (!currentScope(scope)) return;
+      if (scope.userId !== actorId || !currentScope(scope)) return;
       if (!targetUnchanged() || !studioUnchanged(studio) || !studioMatches(studio, active)) {
         return sayBot("Studio has unsaved or newer changes. Save or reopen its CV before switching. Your Copilot draft is intact.");
       }
@@ -1049,14 +1051,14 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       const result = saved && source.resource
         ? await activateResource(source.resource, active)
         : await createResource(content, (draft.basics.fullName.trim().slice(0, 270) || "Untitled") + " — Copilot CV", { expectedActive: active });
-      if (!currentScope(scope)) return;
+      if (scope.userId !== actorId || !currentScope(scope)) return;
       if (!result.ok) return sayBot("A saved CV changed or was deleted. Your draft is intact. Reopen the latest version or save a new one.");
       setResource(result.resource); setCvDocId(result.resource.id);
       if (!await linkedJobCurrent()) {
         if (currentScope(scope)) sayBot("Your CV was saved, but the workspace job changed during the switch. Studio’s local context is preserved. Load the latest workspace job before opening Studio again.");
         return;
       }
-      if (!currentScope(scope)) return;
+      if (scope.userId !== actorId || !currentScope(scope)) return;
       if (!studioUnchanged(studio) || !targetUnchanged()) {
         return sayBot("Your CV was saved, but Studio changed during the switch. Its local edits have been preserved. Reopen the saved CV from your library.");
       }
@@ -1129,7 +1131,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     sayBot("Modelling the gap between your CV and the role…");
     try {
       const cvText = draft ? cvDataToText(draft) : cv;
-      const response = await fetch("/api/occ/match", {
+      const response = await actorFetch("/api/occ/match", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cv: cvText, description }), cache: "no-store",
       });
@@ -1141,7 +1143,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       remember("simulate", guidance, JSON.stringify(result));
       if (guidance) {
         try {
-          const analysis = await fetch("/api/occ/advise", {
+          const analysis = await actorFetch("/api/occ/advise", {
             method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
             body: JSON.stringify({ cv: cvText, description, guidance, perspective: "simulation", saveRun: false, useSavedProfile: false }),
           });
@@ -1164,6 +1166,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     if (!draft) return;
     const match = targetMatch(draft, ideal, description);
     const scope = getStorageScopeState();
+    if (scope.userId !== actorId || !currentScope(scope)) return;
     const exportReport = () => {
       if (!currentScope(scope) || outdated() || requestLock.current) return;
       if (!printGapReport({ label: ideal.basics.title || "Target role", match, baseScore: match.score,
@@ -1179,12 +1182,12 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   async function runBenchmarkRetone(ideal: CVData, tone: ToneLabel) {
     if (outdated() || requestLock.current || !draft) return;
     const scope = getStorageScopeState();
-    if (!currentScope(scope)) return;
+    if (scope.userId !== actorId || !currentScope(scope)) return;
     setProposals(null);
     setRunning(true);
     sayBot(`Preparing a ${tone.toLowerCase()} tone rewrite for your review. Nothing is applied automatically.`);
     try {
-      const result = await requestRetone(draft, { ...analyzeTone(ideal), label: tone }, "Copilot");
+      const result = await requestRetone(draft, { ...analyzeTone(ideal), label: tone }, "Copilot", actorId);
       if (!currentScope(scope) || liveGrounding.current !== grounding || liveRevision.current !== revision || liveDraftRef.current !== draft) return;
       if (!result.ok) return sayBot(`${result.title}: ${result.body}`);
       const changes = diffCv(draft, result.preview.cv);
@@ -1200,7 +1203,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   function useStudioBenchmark() {
     if (outdated() || requestLock.current || !draft) return;
     const scope = getStorageScopeState();
-    if (!currentScope(scope)) return;
+    if (scope.userId !== actorId || !currentScope(scope)) return;
     const target = useTargetStore.getState();
     if (!target.ideal || target.idealJd.trim() !== description.trim() || target.jd.trim() !== description.trim()) {
       return sayBot("Studio has no current benchmark for this job description. Run a full simulation or load the matching job first.");
@@ -1211,15 +1214,15 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   async function runFullSimulation() {
     if (outdated() || requestLock.current || !draft || !roleReady) return;
     const scope = getStorageScopeState();
-    if (!currentScope(scope)) return;
+    if (scope.userId !== actorId || !currentScope(scope)) return;
     setRunning(true);
     sayBot("Building an example ideal candidate. This uses your Studio simulation allowance.");
     try {
-      const result = await requestIdealCandidate(description, "Copilot");
+      const result = await requestIdealCandidate(description, "Copilot", actorId);
       if (!currentScope(scope) || liveGrounding.current !== grounding || liveRevision.current !== revision) return;
+      void useUsageStore.getState().refresh(actorId);
       if (!result.ok) return sayBot(`${result.title}: ${result.body}`);
       showBenchmark(result.ideal);
-      void useUsageStore.getState().refresh();
     } finally { setRunning(false); }
   }
 
@@ -1228,7 +1231,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     setRunning(true);
     sayBot("Drafting a cover letter grounded in your CV…");
     try {
-      const response = await fetch("/api/ai/cover-letter", {
+      const response = await actorFetch("/api/ai/cover-letter", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cv: draft, jobDescription: description, guidance }), cache: "no-store",
       });
@@ -1282,7 +1285,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     setRunning(true);
     sayBot("Fetching your saved CVs…");
     try {
-      const response = await fetch("/api/occ/versions", { cache: "no-store" });
+      const response = await actorFetch("/api/occ/versions", { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) return sayBot(typeof data?.error === "string" ? data.error : "Couldn't load your library — try again in a moment.");
       const docs = (Array.isArray(data.documents) ? data.documents : []) as SavedDoc[];
@@ -1329,12 +1332,12 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       return;
     }
     const scope = getStorageScopeState();
-    if (!currentScope(scope)) return;
+    if (scope.userId !== actorId || !currentScope(scope)) return;
     const studio = useCVStore.getState();
     setRunning(true);
     try {
       const saved = await fetchCvResource(id);
-      if (!currentScope(scope)) return;
+      if (scope.userId !== actorId || !currentScope(scope)) return;
       if (!saved) return sayBot(id ? "This CV is no longer available." : "Studio has no saved CV yet.");
       if (!id && (!studioUnchanged(studio) || !studioMatches(studio, saved))) {
         return sayBot("Studio has unsaved or newer changes. Save or reopen its CV before loading it here.");
@@ -1348,7 +1351,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   async function runUpdate() {
     if (requestLock.current || !resource || !draft || !resourceDirty) return;
     const scope = getStorageScopeState();
-    if (!currentScope(scope)) return;
+    if (scope.userId !== actorId || !currentScope(scope)) return;
     const studio = useCVStore.getState();
     const activeHere = studio.cloudBinding?.id === resource.id;
     const notice = (message: string) => { setResourceNotice(message); sayBot(message); };
@@ -1359,7 +1362,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     setRunning(true);
     try {
       const result = await updateResource(resource, { data: draft, template: templateId });
-      if (!currentScope(scope)) return;
+      if (scope.userId !== actorId || !currentScope(scope)) return;
       if (!result.ok) return notice("This saved CV changed or was deleted. Your draft is intact. Save as a new version or reopen the latest CV.");
       setResource(result.resource); setCvDocId(result.resource.id);
       setPast([]); setOriginal(draft);
@@ -1378,7 +1381,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     if (requestLock.current) return;
     if (!draft) return sayBot("There's no working draft to save yet — import a CV first.");
     const scope = getStorageScopeState();
-    if (!currentScope(scope)) return;
+    if (scope.userId !== actorId || !currentScope(scope)) return;
     setPreviewOpen(false);
     setRunning(true);
     sayBot("Saving your draft as a new library version…");
@@ -1386,7 +1389,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       const name = draft.basics.fullName.trim().slice(0, 270);
       const title = name ? `${name} — tailored CV` : "OCC tailored CV";
       const result = await createResource({ data: draft, template: templateId }, title);
-      if (!currentScope(scope)) return;
+      if (scope.userId !== actorId || !currentScope(scope)) return;
       if (!result.ok) return sayBot("Couldn't save the version — try again in a moment.");
       setResource(result.resource); setCvDocId(result.resource.id);
       void useLibraryStore.getState().refreshFromCloud();
@@ -1411,7 +1414,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     setRunning(true);
     sayBot(index === 0 ? "Let's practise — here's your first question." : "Next question coming up.");
     try {
-      const q = await fetchQuestion({ ...interviewCtx, guidance }, index);
+      const q = await fetchQuestion({ ...interviewCtx, guidance }, index, "Copilot", actorId);
       setInterviewGuidance(guidance);
       setIntQuestion(q);
       setIntIndex(index);
@@ -1422,6 +1425,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     } finally {
       interviewLock.current = false;
       setRunning(false);
+      void useUsageStore.getState().refresh(actorId);
     }
   }
 
@@ -1434,7 +1438,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     setInput("");
     setRunning(true);
     try {
-      const feedback = await fetchFeedback(attempt.context, attempt.index, attempt.question, attempt.answer);
+      const feedback = await fetchFeedback(attempt.context, attempt.index, attempt.question, attempt.answer, "Copilot", actorId);
       setIntPhase("feedback");
       push(<CardRow>{feedbackCard(feedback, attempt.index, attempt.answer, q)}</CardRow>);
     } catch (e) {
@@ -1551,7 +1555,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     if (access !== "ok") return push(<CardRow>{renderNoReplies(chatUsage?.cap ?? null, plan === "pro")}</CardRow>);
     setRunning(true);
     try {
-      const response = await fetch("/api/occ/chat", {
+      const response = await actorFetch("/api/occ/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1571,7 +1575,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       const { reply, intent } = data as ChatReply;
       sayBot(reply);
       if (intent) push(<CardRow>{renderChatSuggestion(intent, (i) => { if (!outdated()) handleRef.current(i, text); })}</CardRow>);
-      void useUsageStore.getState().refresh();
+      void useUsageStore.getState().refresh(actorId);
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "The Copilot is unavailable right now. Try again in a moment.");
     } finally {
@@ -1760,7 +1764,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       } else {
         const form = new FormData();
         form.append("files", file);
-        const response = await fetch("/api/parse", { method: "POST", body: form, cache: "no-store" });
+        const response = await actorFetch("/api/parse", { method: "POST", body: form, cache: "no-store" });
         const payload = await response.json();
         if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Could not read this document.");
         const parsed = payload.files?.[0];

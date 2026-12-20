@@ -139,7 +139,7 @@ export function CloudSync() {
     if (status !== "authenticated" || !scopeReady) return;
     let cancelled = false;
     (async () => {
-      const ent = await readEntitlement();
+      const ent = await readEntitlement(sessionUserId ?? undefined);
       if (cancelled || !ent) return;
       usePlanStore.getState().syncFromServer({ plan: ent.plan, usedThisMonth: ent.usedThisMonth });
       void useUsageStore.getState().refresh();

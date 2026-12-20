@@ -116,6 +116,9 @@ async function runBind(userId: StorageAccountId): Promise<void> {
     return;
   }
 
+  // Hide all account-backed workspace surfaces before any persisted store is
+  // rebound. Otherwise a matching session could briefly read mixed buckets.
+  emit({ ...state, ready: false });
   const prevId = lastBound;
   const fromGuest = (prevId === null || prevId === undefined) && !!userId;
   const leavingAccount = !!prevId && !userId;

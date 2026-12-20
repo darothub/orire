@@ -15,21 +15,38 @@ import type { UsageSummary, Metric } from "@/modules/billing/contracts";
  */
 interface UsageState {
   summary: UsageSummary | null;
+  accountId: string | null;
+  bindAccount: (accountId: string | null) => void;
   setSummary: (s: UsageSummary | null) => void;
   /** Re-read usage from the server (after an action, or on auth). */
-  refresh: () => Promise<void>;
+  refresh: (expectedActorId?: string) => Promise<void>;
   /** True when the metric is capped for this plan and nothing remains. */
   exhausted: (m: Metric) => boolean;
   /** Units left for a metric; null when unlimited or unknown. */
   remaining: (m: Metric) => number | null;
 }
 
+// The ticket also invalidates A→sign-out→A and out-of-order same-account reads.
+let latest = 0;
 export const useUsageStore = create<UsageState>((set, get) => ({
   summary: null,
-  setSummary: (summary) => set({ summary }),
-  refresh: async () => {
-    const summary = await readUsage();
-    set({ summary });
+  accountId: null,
+  bindAccount: (accountId) => {
+    if (get().accountId === accountId) return;
+    latest++;
+    set({ accountId, summary: null });
+  },
+  setSummary: (summary) => { latest++; set({ summary }); },
+  refresh: async (expectedActorId) => {
+    const actor = get().accountId;
+    if (!actor || (expectedActorId !== undefined && expectedActorId !== actor)) return;
+    const ticket = ++latest;
+    try {
+      const summary = await readUsage(actor);
+      if (ticket === latest && actor === get().accountId) set({ summary });
+    } catch {
+      // A transport failure does not invalidate the last same-account snapshot.
+    }
   },
   exhausted: (metric) => {
     const u = get().summary?.metrics[metric];

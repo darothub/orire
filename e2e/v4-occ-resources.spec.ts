@@ -33,6 +33,22 @@ test.describe("V4 retained OCC resource security", () => {
     }
   });
 
+  test("a stale account-bound first save and AI request cannot write or spend in this account", async ({ page, db, e2eUser }) => {
+    const headers = { "X-Orire-Actor": "previous-account" };
+    const url = "/api/occ/conversations";
+    const payload = { title: "Previous user's private conversation", primaryAgent: "review", usedAgents: ["review"],
+      turns: [{ role: "you", text: "This must not enter the current account" }] };
+    expect((await page.request.post(url, { data: payload, headers })).status()).toBe(403);
+    expect((await page.request.get(url, { headers })).status()).toBe(403);
+    expect((await page.request.delete(url + "?createKey=b41bcb82-bd82-43d4-87c2-603a6c4f2d31", { headers })).status()).toBe(403);
+    expect((await page.request.post("/api/occ/chat", { data: { message: "Help me prepare" }, headers })).status()).toBe(403);
+    expect((await page.request.post("/api/occ/interview", { data: {}, headers })).status()).toBe(403);
+    expect((await page.request.post("/api/ai/simulate", { data: { jobDescription: "Engineer responsible for payment services" }, headers })).status()).toBe(403);
+    expect(await db.occConversation.count({ where: { userId: e2eUser.id } })).toBe(0);
+    expect(await db.usageCounter.count({ where: { userId: e2eUser.id } })).toBe(0);
+    expect((await page.request.post(url, { data: payload, headers: { "X-Orire-Actor": e2eUser.id } })).status()).toBe(201);
+  });
+
   test("stale or deleted conversation writes cannot overwrite current history", async ({ page, db, e2eUser }) => {
     const url = "/api/occ/conversations";
     const payload = { title: "Concurrency fixture", primaryAgent: "review", usedAgents: ["review"],
