@@ -1,7 +1,8 @@
 import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { addSessionCookie, type E2EUser } from "./session";
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/lib/db/client.mjs";
 import { e2eDatabaseUrl } from "./database";
 
 /**
@@ -102,7 +103,7 @@ export const test = base.extend<{
     await use();
   }, { auto: true }],
   db: async ({}, use) => {
-    const db = new PrismaClient({ datasourceUrl: e2eDatabaseUrl() });
+    const db = createPrismaClient(e2eDatabaseUrl());
     try {
       await use(db);
     } finally {

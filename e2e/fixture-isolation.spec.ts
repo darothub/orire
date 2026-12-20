@@ -33,3 +33,21 @@ test("shared onboarding setup applies to additional context pages", async ({ con
   expect(await page.evaluate(() => localStorage.getItem("orire-onboarded"))).toBe("1");
   await expect(page.getByRole("dialog", { name: "Getting started tour" })).toBeHidden();
 });
+
+// Verify the real driver adapter's transaction commit and rollback semantics
+// after migrate deploy, using only the disposable test user's data.
+test("PostgreSQL adapter commits and rolls back an interactive transaction", async ({ db, e2eUser }) => {
+  const where = { id: e2eUser.id };
+  await db.$transaction(async tx => {
+    await tx.user.update({ where, data: { name: "Committed adapter test" } });
+    expect((await tx.user.findUniqueOrThrow({ where })).name).toBe("Committed adapter test");
+  });
+  expect((await db.user.findUniqueOrThrow({ where })).name).toBe("Committed adapter test");
+
+  await expect(db.$transaction(async tx => {
+    await tx.user.update({ where, data: { name: "Rolled back adapter test" } });
+    expect((await tx.user.findUniqueOrThrow({ where })).name).toBe("Rolled back adapter test");
+    throw new Error("Intentional adapter test rollback");
+  })).rejects.toThrow("Intentional adapter test rollback");
+  expect((await db.user.findUniqueOrThrow({ where })).name).toBe("Committed adapter test");
+});

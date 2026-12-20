@@ -6,14 +6,13 @@ import { defineConfig } from "prisma/config";
 // own; this only affects `prisma` CLI invocations like migrate/generate.)
 loadEnv();
 
-// DIRECT_URL is the non-pooled connection Prisma uses for migrations. For local
-// Postgres it is always identical to DATABASE_URL, so default it here instead of
-// forcing every machine to set the same value twice. Pooled hosts (e.g. Neon)
-// still set DIRECT_URL explicitly to the non-"-pooler" host and it is respected.
-if (!process.env.DIRECT_URL && process.env.DATABASE_URL) {
-  process.env.DIRECT_URL = process.env.DATABASE_URL;
-}
-
+// The CLI connects directly for schema operations. Client generation must also
+// work in a clean install with no database credentials. Database commands
+// themselves require a configured datasource; never supply an ambient URL.
 export default defineConfig({
   schema: "prisma/schema.prisma",
+  migrations: { path: "prisma/migrations" },
+  datasource: {
+    url: process.env.DIRECT_URL || process.env.DATABASE_URL,
+  },
 });

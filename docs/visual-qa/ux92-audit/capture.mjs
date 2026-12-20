@@ -1,5 +1,5 @@
 import {chromium,expect} from '@playwright/test';
-import {PrismaClient} from '@prisma/client';
+import {createPrismaClient} from '../../../src/lib/db/client.mjs';
 import {encode} from 'next-auth/jwt';
 import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -8,7 +8,7 @@ const errors=[];
 const phase=process.env.PHASE??'proposal';
 const url=new URL(process.env.DATABASE_URL??'');
 if(!['localhost','127.0.0.1'].includes(url.hostname)||!/^\/orire_e2e_[a-z0-9_]+$/.test(url.pathname))throw Error('Use only an explicit disposable local E2E database');
-const db=new PrismaClient({datasourceUrl:url.href});
+const db=createPrismaClient(url.href);
 const browser=await chromium.launch();
 const output=new URL('./',import.meta.url);
 const extraCSS='html[data-theme=light] .app :is(.spot-card-toggle.in,.spot-card-next,.ed-evidence-btn,.ed-improve,.ed-add,.ed-coach-flag.info .ed-coach-label){color:#08775c}.landing-gallery-description{color:#9aa29c}.pw-toggle:focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}';
