@@ -1,6 +1,6 @@
 /**
  * Trial runner for the CV coach against real models.
- *   npx vite-node -c vitest.config.ts scripts/coach-trial.ts [prefix…]
+ *   npm run coach:trial -- [prefix…]
  * Reads .trial/NN-name.cv.txt + .trial/NN-name.jd.txt, runs the same loop the UI
  * drives (analyse → rewrite → critique ↔ rewrite), and writes .trial/NN-name.report.md.
  * Needs OPENAI_API_KEY (or ANTHROPIC_API_KEY) in the environment. Answers are NOT
@@ -123,6 +123,14 @@ async function trial(name: string, useAnswers: boolean): Promise<string> {
 }
 
 async function main() {
+  // A harmless discovery/smoke path: do not read credentials or CV fixtures,
+  // and do not call a live provider just to verify the command is runnable.
+  if (process.argv.includes("--help") || process.argv.includes("-h")) {
+    console.log("Usage: npm run coach:trial -- [--answers] [prefix…]");
+    console.log("Runs selected .trial CV/JD pairs with real models. Requires a configured provider key.");
+    console.log("Use --answers to reuse a saved analysis and supplied answers.");
+    return;
+  }
   loadEnv();
   if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY) {
     console.error("Set OPENAI_API_KEY (or ANTHROPIC_API_KEY) in the environment or .env.local.");

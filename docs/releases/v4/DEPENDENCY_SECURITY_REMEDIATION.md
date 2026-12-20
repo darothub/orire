@@ -23,6 +23,8 @@ Registry advisory results can change. A clean install was verified without `--fo
 
 ## Remaining work (not waived)
 
+The table below records the position at the end of batch 1. See [batch 2 development toolchain remediation](DEV_TOOLCHAIN_SECURITY_REMEDIATION.md) for the subsequent candidate audit and updated status.
+
 | Area | Remaining audit findings | Action |
 | --- | --- | --- |
 | Prisma 6 CLI/config dependency chain | 4 high entries, including two underlying dependency advisories | Plan a dedicated Prisma 7 upgrade with matching client, schema/config and adapter compatibility; verify migration/rollback against disposable DB and full CI. Do not force a major version or misclassify the graph as clean. |
