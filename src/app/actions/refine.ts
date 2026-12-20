@@ -57,10 +57,14 @@ export interface AuthorizeResult {
  * enforcement happens in `/api/ai/refine` (driven by the plan in the token)
  * so one disallowed model fails only its own column, not the whole run.
  */
-export async function authorizeRefineRun(selections: RunSelection[]): Promise<AuthorizeResult> {
+export async function authorizeRefineRun(selections: RunSelection[], expectedActorId?: string): Promise<AuthorizeResult> {
   const session = await auth();
   const userId = session?.user?.id ?? null;
   const signedIn = Boolean(userId);
+  if (expectedActorId !== undefined && expectedActorId !== userId) return {
+    ok: false, signedIn, plan: "free", usedThisMonth: 0, cap: refineCap("free"),
+    block: { title: "Account changed", body: "Start a new refine in the current workspace." },
+  };
 
   // Hermetic CI only: the stateless Playwright session has no database user.
   // Restrict the fake run to its hard-coded test ID and a single free-tier
@@ -144,10 +148,10 @@ export async function authorizeRefineRun(selections: RunSelection[]): Promise<Au
 }
 
 /** Read the signed-in user's server-truth plan + usage (client mirror source). */
-export async function readEntitlement(): Promise<AuthorizeResult | null> {
+export async function readEntitlement(expectedActorId?: string): Promise<AuthorizeResult | null> {
   const session = await auth();
   const userId = session?.user?.id ?? null;
-  if (!userId) return null;
+  if (!userId || (expectedActorId !== undefined && expectedActorId !== userId)) return null;
   const plan = await getPlanId(userId);
   const usedThisMonth = await getUsed(userId, "refine", plan);
   return {

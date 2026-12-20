@@ -1,3 +1,4 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 import { NextResponse } from "next/server";
 import { documents } from "@/composition/documents";
 import { requireV4User } from "@/lib/v4/access";
@@ -10,7 +11,7 @@ const invalid = () => send({ error: "Invalid CV resource request" }, 400);
 
 export async function GET(request: Request) {
   const actor = await requireV4User();
-  if (!actor) return send({ error: "Not available" }, 403);
+  if (!actor || !expectedActorMatches(request, actor.userId)) return send({ error: "Not available" }, 403);
   const id = new URL(request.url).searchParams.get("id");
   if (id !== null && (!id || id.length > 100)) return invalid();
   const resource = await documents.readCvResource(actor.userId, id ?? undefined);

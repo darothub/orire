@@ -1,3 +1,4 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 import { NextResponse } from "next/server";
 import { CHAT_WINDOW_HEADER, MESSAGE_PAGE_SIZE, messageBoundary, messagePage } from "@/lib/v4/copilotHistory";
 import { prisma } from "@/lib/db/prisma";
@@ -12,7 +13,7 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, { params }: Params) {
   const access = await requireV4Career();
-  if (!access) return send({ error: "Not available" }, 403);
+  if (!access || !expectedActorMatches(request, access.userId)) return send({ error: "Not available" }, 403);
   const { id } = await params;
   if (id.length > 100) return send({ error: "Not found" }, 404);
   const query = new URL(request.url).searchParams;
@@ -71,9 +72,9 @@ export async function GET(request: Request, { params }: Params) {
   });
 }
 
-export async function DELETE(_request: Request, { params }: Params) {
+export async function DELETE(request: Request, { params }: Params) {
   const access = await requireV4Career();
-  if (!access) return send({ error: "Not available" }, 403);
+  if (!access || !expectedActorMatches(request, access.userId)) return send({ error: "Not available" }, 403);
   const { id } = await params;
   if (id.length > 100) return send({ error: "Not found" }, 404);
   const result = await prisma.occConversation.deleteMany({ where: { id, userId: access.userId } });

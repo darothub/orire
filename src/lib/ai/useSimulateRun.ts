@@ -47,7 +47,7 @@ export function useSimulateRun(origin: string) {
     try {
       const scope = initialScope;
       const target = useTargetStore.getState();
-      const data = await requestIdealCandidate(jd, origin);
+      const data = await requestIdealCandidate(jd, origin, scope.userId ?? undefined);
       const responseScope = getStorageScopeState();
       if (responseScope.generation !== scope.generation || responseScope.userId !== scope.userId || !responseScope.ready) {
         setErr({ title: "Account changed", body: "The result belongs to a previous account. Please try again." });
@@ -75,7 +75,7 @@ export function useSimulateRun(origin: string) {
       setTarget(built, jd, locked.score, label);
       useCVStore.getState().setSkillSuggestions(locked.gap.missingSkills, built.skills);
       setPhase("input");
-      void useUsageStore.getState().refresh().then(() => {
+      void useUsageStore.getState().refresh(scope.userId ?? undefined).then(() => {
         const currentScope = getStorageScopeState();
         if (currentScope.generation !== scope.generation || currentScope.userId !== scope.userId || !currentScope.ready) return;
         const u = useUsageStore.getState().summary;

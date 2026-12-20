@@ -1,3 +1,4 @@
+import { fetchForActor } from "@/shared/requestActor";
 import { applyRefinePatch } from "@/lib/ai/refinePatch";
 import { applyReviewed } from "@/lib/ai/cvDiff";
 import { factGround, findInventedNumbers, parseModelJSON, type GroundingResult } from "@/lib/ai/guardrails";
@@ -14,13 +15,14 @@ export type RetoneRunResult =
 
 /** A voice rewrite belongs exclusively to its input CV and tone. Never share
  * another caller's response or automatically repeat an uncertain AI request. */
-export async function requestRetone(source: CVData, tone: ToneProfile, origin: string): Promise<RetoneRunResult> {
+export async function requestRetone(source: CVData, tone: ToneProfile, origin: string, actorId?: string): Promise<RetoneRunResult> {
   if (isRunActive("retone")) return { ok: false, title: "Rewrite in progress", body: "Wait for the other rewrite to finish." };
   return sharedRun<RetoneRunResult>("retone", origin, async () => {
     const scope = getStorageScopeState();
+    if (actorId && scope.userId !== actorId) return { ok: false, title: "Workspace changed", body: "Start a new rewrite in your current workspace." };
     const { provider, models } = useSettingsStore.getState();
     try {
-      const response = await fetch("/api/ai/retone", {
+      const response = await fetchForActor(actorId ?? scope.userId, "/api/ai/retone", {
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
         body: JSON.stringify({ provider, model: models[provider], cv: source, tone }),
       });

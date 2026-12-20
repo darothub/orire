@@ -1,3 +1,4 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 import { GUIDANCE_POLICY, validGuidance } from "@/lib/ai/taskGuidance";
 import { NextResponse } from "next/server";
 import { requireV4User, v4AiEnabled } from "@/lib/v4/access";
@@ -24,7 +25,7 @@ Ask one question at a time. Keep feedback constructive and concise. Coach using 
 export async function POST(req: Request) {
   if (!v4AiEnabled()) return respond({ error: "Not available" }, 403);
   const access = await requireV4User();
-  if (!access) return respond({ error: "Not available" }, 403);
+  if (!access || !expectedActorMatches(req, access.userId)) return respond({ error: "Not available" }, 403);
   if (bodyTooLarge(req)) return respond({ error: "Request too large" }, 413);
   let payload: unknown;
   try { payload = await req.json(); } catch { return respond({ error: "Invalid JSON" }, 400); }
