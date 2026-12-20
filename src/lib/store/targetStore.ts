@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { CVData } from "@/lib/cv/schema";
 import { appendHistory, type ScorePoint } from "@/lib/ai/simulateImpact";
+import type { WorkspaceJob, WorkspaceJobRef } from "@/modules/applications/contracts";
 
 /**
  * Persisted "target" benchmark (req 20, reframed).
@@ -34,6 +35,9 @@ interface TargetState {
   ideal: CVData | null;
   /** The job description the ideal was generated from. */
   jd: string;
+  /** Association to the explicitly saved account job, separate from the benchmark. */
+  workspaceJobRef: WorkspaceJobRef | null;
+  jobApplicationId: string | null;
   /** The JD the current ideal was simulated from; differs from `jd` once the
    *  shared JD is edited (in Refine or Simulate), meaning the ideal is stale. */
   idealJd: string;
@@ -55,6 +59,9 @@ interface TargetState {
   removeSaved: (id: string) => void;
   recordScore: (score: number) => void;
   setJd: (jd: string) => void;
+  setWorkspaceJob: (job: WorkspaceJob) => void;
+  setJobApplication: (id: string | null) => void;
+  setJobContext: (jd: string, ref: WorkspaceJobRef | null, applicationId: string | null) => void;
   setTarget: (ideal: CVData, jd: string, baseScore: number, label?: string) => void;
   clearTarget: () => void;
   /** User-initiated "Clear target": drops the ideal but keeps the shared JD so
@@ -86,6 +93,8 @@ export const useTargetStore = create<TargetState>()(
     (set) => ({
       ideal: null,
       jd: "",
+      workspaceJobRef: null,
+      jobApplicationId: null,
       idealJd: "",
       label: "",
       createdAt: null,
@@ -102,6 +111,7 @@ export const useTargetStore = create<TargetState>()(
           const current = s.ideal ? [snapshot(s)] : [];
           return {
             ideal: next.ideal, jd: next.jd, idealJd: next.idealJd, label: next.label,
+            workspaceJobRef: null, jobApplicationId: null,
             createdAt: next.createdAt, baseScore: next.baseScore, history: next.history,
             resimPrompt: false, saved: [...rest, ...current].slice(-MAX_SAVED),
           };
@@ -115,6 +125,9 @@ export const useTargetStore = create<TargetState>()(
           return next === s.history ? {} : { history: next };
         }),
       setJd: (jd) => set({ jd }),
+      setWorkspaceJob: (job) => set({ jd: job.description, workspaceJobRef: { id: job.id, updatedAt: job.updatedAt }, jobApplicationId: job.applicationId }),
+      setJobApplication: (jobApplicationId) => set({ jobApplicationId }),
+      setJobContext: (jd, workspaceJobRef, jobApplicationId) => set({ jd, workspaceJobRef, jobApplicationId }),
 
       setTarget: (ideal, jd, baseScore, label) =>
         set((s) => {
@@ -125,6 +138,7 @@ export const useTargetStore = create<TargetState>()(
           saved: [...kept, ...stash].slice(-MAX_SAVED),
           ideal,
           jd,
+          ...(s.jd === jd ? {} : { workspaceJobRef: null, jobApplicationId: null }),
           idealJd: jd,
           baseScore,
           label: nextLabel,
@@ -135,14 +149,17 @@ export const useTargetStore = create<TargetState>()(
         }),
 
       discardTarget: () => set({ ideal: null, idealJd: "", label: "", createdAt: null, baseScore: 0, resimPrompt: false, history: [] }),
-      clearTarget: () => set({ saved: [], ideal: null, jd: "", idealJd: "", label: "", createdAt: null, baseScore: 0, resimPrompt: false, history: [] }),
+      clearTarget: () => set({ saved: [], ideal: null, jd: "", workspaceJobRef: null, jobApplicationId: null, idealJd: "", label: "", createdAt: null, baseScore: 0, resimPrompt: false, history: [] }),
       requestResim: () => set((s) => (s.ideal ? { resimPrompt: true } : {})),
       dismissResim: () => set({ resimPrompt: false }),
     }),
     {
       // Anonymous default; StorageScope rebinds per signed-in user id.
       name: "orire-target:anon:v1",
-      partialize: (s) => ({ ideal: s.ideal, jd: s.jd, idealJd: s.idealJd, label: s.label, createdAt: s.createdAt, baseScore: s.baseScore, resimPrompt: s.resimPrompt, history: s.history, saved: s.saved }),
+      // Older local buckets lack the shared binding. Never inherit a prior
+      // account's binding through Zustand's shallow rehydration merge.
+      merge: (persisted, current) => ({ ...current, workspaceJobRef: null, jobApplicationId: null, ...(persisted as Partial<TargetState>) }),
+      partialize: (s) => ({ ideal: s.ideal, jd: s.jd, workspaceJobRef: s.workspaceJobRef, jobApplicationId: s.jobApplicationId, idealJd: s.idealJd, label: s.label, createdAt: s.createdAt, baseScore: s.baseScore, resimPrompt: s.resimPrompt, history: s.history, saved: s.saved }),
     },
   ),
 );

@@ -55,6 +55,11 @@ export function useSimulateRun(origin: string) {
         setPhase("error");
         return false;
       }
+      if (useTargetStore.getState().jd !== jd) {
+        setErr({ title: "Job description changed", body: "The result belongs to the previous job. Run a simulation for the current job when you are ready." });
+        setPhase("error");
+        return false;
+      }
       const built = coerceSimulatedCV(data.raw);
       // Baseline and chips use the CV as it is now (edits + applied refine),
       // not a snapshot from when the screen mounted.

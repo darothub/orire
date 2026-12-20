@@ -13,8 +13,9 @@ type CareerData = {
   conversations: Conversation[];
   versions: RecordData[];
   applications: RecordData[];
+  workspaceJob: RecordData | null;
 };
-type Target = { kind: "profile" | "advice" | "conversation" | "snapshot" | "application"; id?: string; label: string };
+type Target = { kind: "profile" | "advice" | "conversation" | "snapshot" | "application" | "workspace-job"; id?: string; label: string };
 
 function RecordDetails({ label, value }: { label: string; value: unknown }) {
   return <details className="career-data-details"><summary>{label}</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>;
@@ -93,6 +94,7 @@ export function CareerDataPanel() {
           return <div key={item.id} className="career-data-record"><RecordDetails label={item.title} value={transcript} />{deleteButton({ kind: "conversation", id: item.id, label: "conversation " + item.title })}<h3>Coaching snapshots ({coachingSnapshots.length})</h3>{coachingSnapshots.map(snapshot => <div key={snapshot.id}><RecordDetails label={String(snapshot.kind ?? "Saved coaching")} value={snapshot} />{deleteButton({ kind: "snapshot", id: snapshot.id, label: "coaching snapshot" })}</div>)}</div>;
         })}</section>
         <section><h2>CV version history ({data.versions.length})</h2><p>Version records are read-only here. Manage the actual CVs in your CV library.</p>{data.versions.map(item => <RecordDetails key={item.id} label="Saved version" value={item} />)}</section>
+        <section><h2>Workspace job</h2>{data.workspaceJob ? <><RecordDetails label="View saved workspace job" value={data.workspaceJob} />{deleteButton({ kind: "workspace-job", id: data.workspaceJob.id, label: "workspace job" })}<p>Removing this job does not delete copies saved in conversations or local Studio benchmarks.</p></> : <p>No saved workspace job.</p>}</section>
         <section><h2>Applications ({data.applications.length})</h2>{data.applications.map(item => <div key={item.id}><RecordDetails label={String(item.company ?? "Saved application")} value={item} />{deleteButton({ kind: "application", id: item.id, label: "application" })}</div>)}</section>
       </>}
     </div>

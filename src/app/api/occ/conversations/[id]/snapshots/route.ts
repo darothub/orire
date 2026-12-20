@@ -29,7 +29,7 @@ export async function POST(request: Request, { params }: Params) {
   if (!input) return send({ error: "Invalid or non-consented coaching history" }, 400);
 
   try {
-    // A P2034 guarantees rollback. Recheck owner and transcript anchors in
+    // A database-confirmed serialization abort guarantees rollback. Recheck owner and transcript anchors in
     // a fresh transaction rather than failing an otherwise valid consented save.
     const saved = await retrySerializableConflict(() => prisma.$transaction(async tx => {
       const conversation = await tx.occConversation.findFirst({
@@ -67,7 +67,9 @@ export async function POST(request: Request, { params }: Params) {
     if (saved === null) return send({ error: "Conversation not found" }, 404);
     if (saved === false) return send({ error: "Transcript changed; save it before saving results" }, 409);
     return send({ saved: input.snapshots.length, consented: true });
-  } catch {
+  } catch (error) {
+    // Record only the failure category, never transcript or snapshot content.
+    console.error("Coaching snapshot transaction failed", { type: error instanceof Error ? error.name : "Unknown", code: error instanceof Prisma.PrismaClientKnownRequestError ? error.code : undefined });
     return send({ error: "Could not save coaching history" }, 503);
   }
 }

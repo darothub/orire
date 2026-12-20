@@ -24,6 +24,7 @@ import { MatchRing } from "@/components/ui/MatchRing";
 import { V4ChangeList } from "./V4ChangeList";
 import { V4Progress } from "./V4Progress";
 import { V4CurrentCvPreview } from "./V4CurrentCvPreview";
+import { StudioWorkspaceJob } from "./StudioWorkspaceJob";
 
 const ORIGIN = "Simulate";
 type CompareView = "side" | "gaps";
@@ -35,15 +36,26 @@ export function V4Simulate() {
   const hydrated = useHydrated();
   const started = useCVStore((s) => s.started);
   const ideal = useTargetStore((s) => s.ideal);
+  const job = useTargetStore((s) => s.jd);
+  const setJob = useTargetStore((s) => s.setJd);
   const [recompose, setRecompose] = useState(false);
   const sim = useSimulateRun(ORIGIN);
 
   if (hydrated && !started) {
     return (
-      <div className="v4-empty-state">
-        <b>No CV to compare yet</b>
-        <p>Add your CV first, then simulate it against a job description.</p>
-        <Link href={V4_COPILOT_HREF} className="v4-link">Open Copilot</Link>
+      <div className="v4-stack">
+        <div className="v4-empty-state">
+          <b>No CV to compare yet</b>
+          <p>Add your CV first, then simulate it against a job description.</p>
+          <Link href={V4_COPILOT_HREF} className="v4-link">Open Copilot</Link>
+        </div>
+        <Card pad>
+          <h2 className="v4-h2">Prepare a job description</h2>
+          <div className="v4-form">
+            <label>Job description<textarea rows={6} value={job} onChange={event => setJob(event.target.value)} placeholder="Paste the full job posting here." /></label>
+            <StudioWorkspaceJob />
+          </div>
+        </Card>
       </div>
     );
   }
@@ -106,6 +118,7 @@ function SetupView({ sim, canKeep, onKeep, onDone }: { sim: Sim; canKeep: boolea
               <textarea rows={8} value={jd} onChange={(e) => setJd(e.target.value)} disabled={sim.running} placeholder="Paste the full job posting here." />
               <span className="v4-hint">The more detail, the better the comparison.</span>
             </label>
+            <StudioWorkspaceJob disabled={sim.running} />
             <label>
               Name this target
               <input value={name} onChange={(e) => setName(e.target.value)} disabled={sim.running} placeholder="For example: Stripe, Senior Frontend" />

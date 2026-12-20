@@ -11,6 +11,7 @@ interface Review {
   before: CVData;
   after: CVData;
   changes: CvChange[];
+  jd: string;
 }
 
 /**
@@ -37,7 +38,8 @@ export function useStudioRefine() {
     setReview(null);
     setSkipped(new Set());
     const outcome = await runRefine(before, jd);
-    if (outcome.kind === "changes") setReview(outcome);
+    if (useTargetStore.getState().jd !== jd || useCVStore.getState().cv !== before) setMessage("The CV or job changed. Run Refine again for the current context.");
+    else if (outcome.kind === "changes") setReview({ ...outcome, jd });
     else setMessage(outcome.message);
     setRunning(false);
   }
@@ -51,10 +53,14 @@ export function useStudioRefine() {
   }
 
   function apply() {
-    if (!review || !selectedCv) return;
+    if (!review || !selectedCv) return false;
+    if (useTargetStore.getState().jd !== review.jd || useCVStore.getState().cv !== review.before) {
+      setReview(null); setMessage("The CV or job changed. Run Refine again for the current context."); return false;
+    }
     applyRefinedCV(selectedCv);
     setMessage(`Applied ${review.changes.length - skipped.size} of ${review.changes.length} changes.`);
     setReview(null);
+    return true;
   }
 
   function acceptAll() {

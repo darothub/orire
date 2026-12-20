@@ -28,6 +28,7 @@ test.describe("V4 rollout containment", () => {
     expect((await page.request.get("/api/occ/access")).status()).toBe(404);
     expect((await page.request.get("/api/occ/versions")).status()).toBe(mode === "public" ? 200 : 403);
     expect((await page.request.get("/api/v4/cv-resources")).status()).toBe(mode === "public" ? 200 : 403);
+    expect((await page.request.get("/api/v4/workspace-job")).status()).toBe(mode === "public" ? 200 : 403);
     expect((await page.request.get("/api/occ/conversations")).status()).toBe(mode === "public" ? 200 : 403);
     const result = await page.request.get("/enter", { headers: { Accept: "application/json" } });
     expect(await result.json()).toEqual({ to: mode === "public" ? "/app" : null });
@@ -40,6 +41,7 @@ test.describe("V4 rollout containment", () => {
     expect(await (await page.request.get("/enter", { headers: { Accept: "application/json" } })).json()).toEqual({ to: null });
     expect((await page.request.get("/api/occ/versions")).status()).toBe(403);
     expect((await page.request.get("/api/v4/cv-resources")).status()).toBe(403);
+    expect((await page.request.get("/api/v4/workspace-job")).status()).toBe(403);
     expect((await page.request.get("/api/occ/conversations")).status()).toBe(403);
   });
 
@@ -49,6 +51,7 @@ test.describe("V4 rollout containment", () => {
     await addSessionCookie(page.context(), { ...e2eUser, email });
     expect((await page.request.get("/api/occ/versions")).status()).toBe(mode === "off" ? 403 : 200);
     expect((await page.request.get("/api/v4/cv-resources")).status()).toBe(mode === "off" ? 403 : 200);
+    expect((await page.request.get("/api/v4/workspace-job")).status()).toBe(mode === "off" ? 403 : 200);
     expect(await (await page.request.get("/enter", { headers: { Accept: "application/json" } })).json()).toEqual({ to: mode === "off" ? null : "/app" });
   });
 
@@ -59,6 +62,8 @@ test.describe("V4 rollout containment", () => {
       expect((await page.request.get(url)).status(), url).toBe(403);
       expect((await page.request.post(url, { data: {} })).status(), url).toBe(403);
     }
+    expect((await page.request.get("/api/v4/workspace-job")).status()).toBe(403);
+    expect((await page.request.put("/api/v4/workspace-job", { data: {} })).status()).toBe(403);
     for (const url of ["/api/occ/chat", "/api/occ/interview", "/api/occ/advise", "/api/occ/match"]) {
       expect((await page.request.post(url, { data: {} })).status(), url).toBe(403);
     }

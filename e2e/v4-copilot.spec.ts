@@ -161,6 +161,104 @@ test.describe("v4 Copilot", () => {
     expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(doc.id);
   });
 
+  test("Studio and Copilot share the current job and linked application both ways", async ({ page, db, e2eUser }, testInfo) => {
+    const app = await db.occApplication.create({ data: { userId: e2eUser.id, company: "Example Payments", role: "Backend Engineer" } });
+    const first = "Backend engineer experienced with Java, Kotlin, SQL and secure payment services.";
+    const second = first + " Experience with distributed systems is preferred.";
+    await page.goto("/app/studio/simulate");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Prepare a job description" })).toBeVisible();
+    const studio = page.getByRole("region", { name: "Workspace job" });
+    const job = page.getByPlaceholder("Paste the full job posting here.");
+    await job.fill(first);
+    await studio.getByLabel("Linked application (optional)").selectOption(app.id);
+    await studio.getByRole("button", { name: "Save to workspace" }).click();
+    await expect(studio.getByText("Saved to your workspace.", { exact: true })).toBeVisible();
+    const initial = await db.workspaceJob.findUniqueOrThrow({ where: { userId: e2eUser.id } });
+    expect(initial.description).toBe(first);
+    expect(initial.applicationId).toBe(app.id);
+    await testInfo.attach("shared-job-studio-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await openJob(page);
+    const editor = page.getByRole("group", { name: "Job attachment" });
+    const panel = editor.getByRole("region", { name: "Workspace job" });
+    await panel.getByRole("button", { name: "Workspace job options" }).click();
+    await panel.getByRole("button", { name: "Use saved workspace job" }).click();
+    const field = editor.getByPlaceholder("…or paste the role's job description");
+    await expect(field).toHaveValue(first);
+    await expect(panel.getByLabel("Linked application (optional)")).toHaveValue(app.id);
+    await field.fill(second);
+    await testInfo.attach("shared-job-copilot-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await panel.getByRole("button", { name: "Update workspace job" }).scrollIntoViewIfNeeded();
+    await expect(panel.getByRole("button", { name: "Update workspace job" })).toBeInViewport();
+    await testInfo.attach("shared-job-copilot-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await panel.getByRole("button", { name: "Update workspace job" }).click();
+    await expect(panel.getByText("Saved to your workspace.", { exact: true })).toBeVisible();
+    const updated = await db.workspaceJob.findUniqueOrThrow({ where: { userId: e2eUser.id } });
+    expect(updated.id).toBe(initial.id);
+    expect(updated.description).toBe(second);
+    expect(updated.applicationId).toBe(app.id);
+    await editor.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(job).toHaveValue(first);
+    await studio.getByRole("button", { name: "Use saved workspace job" }).click();
+    await studio.getByRole("button", { name: "Replace local job" }).click();
+    await expect(job).toHaveValue(second);
+    await expect(studio.getByLabel("Linked application (optional)")).toHaveValue(app.id);
+    expect(await db.workspaceJob.count({ where: { userId: e2eUser.id } })).toBe(1);
+  });
+
+  test("workspace job rejects stale writes and foreign applications and detaches removed applications", async ({ page, db, e2eUser }) => {
+    const foreign = await db.user.create({ data: { name: "Other workspace owner" } });
+    try {
+      const theirApp = await db.occApplication.create({ data: { userId: foreign.id, company: "Private employer" } });
+      const app = await db.occApplication.create({ data: { userId: e2eUser.id, company: "My employer" } });
+      const url = "/api/v4/workspace-job";
+      const headers = { "X-Orire-Actor": e2eUser.id };
+      const content = { description: "Senior engineer responsible for distributed application services.", applicationId: app.id };
+      expect((await page.request.put(url, { data: { expected: null, content } })).status()).toBe(403);
+      expect((await page.request.put(url, { headers, data: { expected: null, content: { ...content, applicationId: theirApp.id } } })).status()).toBe(404);
+      const writes = await Promise.all([page.request.put(url, { headers, data: { expected: null, content } }), page.request.put(url, { headers, data: { expected: null, content } })]);
+      expect(writes.map(r => r.status()).sort()).toEqual([200, 409]);
+      const read = await page.request.get(url);
+      expect(read.headers()["cache-control"]).toContain("no-store");
+      const view = await read.json();
+      expect(view.applications.map((a: { id: string }) => a.id)).toEqual([app.id]);
+      const expected = { id: view.job.id, updatedAt: view.job.updatedAt };
+      expect((await page.request.put(url, { headers, data: { expected, content: { ...content, applicationId: theirApp.id } } })).status()).toBe(404);
+      expect((await page.request.delete("/api/occ/applications/" + app.id)).status()).toBe(200);
+      const detached = (await (await page.request.get(url)).json()).job;
+      expect(detached).toMatchObject({ id: expected.id, description: content.description, applicationId: null });
+      expect(detached.updatedAt).not.toBe(expected.updatedAt);
+      expect((await page.request.put(url, { headers, data: { expected, content: { ...content, applicationId: null } } })).status()).toBe(409);
+      expect(await db.workspaceJob.count({ where: { userId: foreign.id } })).toBe(0);
+    } finally { await db.user.delete({ where: { id: foreign.id } }); }
+  });
+
+  test("saving a temporary chat job to the workspace requires separate consent", async ({ page, db, e2eUser }) => {
+    await openCopilot(page);
+    await openJob(page);
+    const editor = page.getByRole("group", { name: "Job attachment" });
+    await editor.getByPlaceholder("…or paste the role's job description").fill("Software engineer responsible for designing secure payment services.");
+    const retention = editor.getByLabel("Save this job description with the chat");
+    await retention.uncheck();
+    const panel = editor.getByRole("region", { name: "Workspace job" });
+    await panel.getByRole("button", { name: "Workspace job options" }).click();
+    await panel.getByRole("button", { name: "Save to workspace" }).click();
+    await expect(panel.getByRole("group", { name: "Confirm workspace job action" })).toContainText("separately");
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(await db.workspaceJob.count({ where: { userId: e2eUser.id } })).toBe(0);
+    await panel.getByRole("button", { name: "Save to workspace" }).click();
+    await panel.getByRole("button", { name: "Confirm workspace save" }).click();
+    await expect(panel.getByText("Saved to your workspace.", { exact: true })).toBeVisible();
+    await expect(retention).not.toBeChecked();
+    expect(await db.workspaceJob.count({ where: { userId: e2eUser.id } })).toBe(1);
+    await editor.getByRole("button", { name: "Done", exact: true }).click();
+  });
+
   test("opening an unsaved Copilot CV switches Studio without overwriting its saved CV", async ({ page, db, e2eUser }, testInfo) => {
     const keep = { ...sampleCV, basics: { ...sampleCV.basics, summary: "Unique saved Studio content to preserve" } };
     const doc = await db.document.create({ data: {
