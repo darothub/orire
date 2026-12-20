@@ -1,4 +1,5 @@
 import { test, expect, signIn, waitForShell } from "./fixtures";
+import { retrySerializable } from "../src/lib/db/serializableRetry";
 
 // Parallel cases must never adopt another test's saved CV or delete its user.
 for (const candidate of ["Isolated Candidate Alpha", "Isolated Candidate Beta"]) {
@@ -50,4 +51,22 @@ test("PostgreSQL adapter commits and rolls back an interactive transaction", asy
     throw new Error("Intentional adapter test rollback");
   })).rejects.toThrow("Intentional adapter test rollback");
   expect((await db.user.findUniqueOrThrow({ where })).name).toBe("Committed adapter test");
+});
+
+// Force an actual SQLSTATE from the disposable database, instead of relying
+// on two concurrent requests happening to reproduce a serialization failure.
+test("driver adapter raw serialization abort retries the whole transaction", async ({ db, e2eUser }) => {
+  const where = { id: e2eUser.id };
+  let attempts = 0;
+  await retrySerializable(() => db.$transaction(async tx => {
+    attempts++;
+    if (attempts === 1) {
+      await tx.user.update({ where, data: { name: "Aborted write" } });
+      await tx.$executeRaw`DO $$ BEGIN RAISE EXCEPTION 'synthetic serialization abort' USING ERRCODE = '40001'; END $$`;
+    }
+    expect((await tx.user.findUniqueOrThrow({ where })).name).toBe(e2eUser.name);
+    await tx.user.update({ where, data: { name: "Retried write" } });
+  }, { isolationLevel: "Serializable" }));
+  expect(attempts).toBe(2);
+  expect((await db.user.findUniqueOrThrow({ where })).name).toBe("Retried write");
 });
