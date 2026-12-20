@@ -6,7 +6,6 @@
 .v4-side { border-right: 1px solid var(--or-line); padding: 18px 14px; display: flex; flex-direction: column; gap: 18px; }
 .v4-brand { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
 .v4-brand b { display: block; font-family: var(--or-font-display); font-weight: 700; font-size: 17px; letter-spacing: -0.02em; line-height: 1.1; }
-.v4-brand small { color: var(--or-muted); font-size: 11px; }
 .v4-nav { display: flex; flex-direction: column; gap: 2px; }
 .v4-navitem {
   display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px;
@@ -714,4 +713,26 @@ html[data-theme="light"] .v4-cop-body { --copilot-action: var(--or-violet); }
 }
 @media (prefers-reduced-motion: reduce) {
   .v4-copilot-host.is-open { animation: none; }
+}
+
+/* Cover Letter — same account workspace, with the original template sheet. */
+.v4-letter { container-type: inline-size; }
+.v4-letter-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.v4-letter-heading p, .v4-letter-preview > div:first-child > p { margin: 5px 0 0; overflow-wrap: anywhere; }
+.v4-letter-context { margin-top: 0; }
+.v4-letter-tone { grid-template-columns: minmax(0, 240px); }
+.v4-letter-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.v4-letter-confirm { border: 1px solid var(--or-line-strong); padding: 14px; border-radius: var(--or-radius-md); }
+.v4-letter-confirm p { margin: 0 0 10px; }
+.v4-letter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.v4-letter-grid > * { min-width: 0; }
+.v4-letter-fields { min-width: 0; padding: 0; border: 0; margin: 0; }
+.v4-letter-legend { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
+.v4-letter-fields .v4-fields { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+.v4-letter-paragraph { display: grid; gap: 6px; min-width: 0; }
+.v4-letter-preview { min-width: 0; }
+.v4-letter-paper { overflow: hidden; border-radius: 8px; width: 100%; }
+.v4-letter-paper > .cl-paper { width: 794px; max-width: none; margin: 0 auto; zoom: var(--letter-scale, 1); overflow-wrap: anywhere; box-shadow: none; }
+@container (max-width: 760px) {
+  .v4-letter-grid { grid-template-columns: minmax(0, 1fr); }
 }

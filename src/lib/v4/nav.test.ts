@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { V4_BASE, V4_NAV, V4_STUDIO_TABS, studioTabFor } from "./nav";
+import { V4_BASE, V4_COPILOT_HREF, V4_COVER_LETTER_HREF, V4_NAV, V4_STUDIO_TABS, studioTabFor } from "./nav";
 
 describe("v4 navigation", () => {
-  it("lists the Copilot as its own destination, beside the studio", () => {
-    expect(V4_NAV.map((n) => n.key)).toEqual(["home", "studio", "copilot", "library", "export", "plan"]);
+  it("lists Cover Letter beside Studio and keeps Copilot off the sidebar", () => {
+    expect(V4_NAV.map((n) => n.key)).toEqual(["home", "studio", "cover-letter", "library", "export", "plan"]);
+    expect(V4_NAV.find(n => n.key === "cover-letter")?.href).toBe(V4_COVER_LETTER_HREF);
+    expect(V4_NAV.some(n => n.href === V4_COPILOT_HREF)).toBe(false);
+    expect(V4_COPILOT_HREF).toBe("/app/copilot");
   });
 
   it("maps studio paths to their tool, with Edit as the default", () => {
