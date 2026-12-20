@@ -87,6 +87,16 @@ for (const viewport of [
         if (viewport.name === "mobile") {
           await expect(page.getByRole("button", { name: "Open section menu" })).toBeDisabled();
         }
+        // DOM/CSS assertions can succeed before Chromium has presented a frame
+        // after commit, especially with the scripts intentionally held. Give
+        // fonts and the compositor a rendering opportunity without releasing
+        // the scripts or changing the pre-hydration state being captured.
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          });
+        });
         await testInfo.attach(`REAL-first-paint-${viewport.name}-${reducedMotion}`, {
           body: await page.screenshot(), contentType: "image/png",
         });

@@ -10,11 +10,13 @@ export function V4CopilotFrame({ panel, compact, modal, drawerOpen, onCloseDrawe
   panel: ReactNode; compact: boolean; modal: boolean; drawerOpen: boolean; onCloseDrawer: () => void; children: ReactNode;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!drawerOpen) return;
     const panel = bodyRef.current?.querySelector<HTMLElement>(".v4-cop-panel");
     if (!panel) return;
     const scope = panel;
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusable = () => Array.from(panel.querySelectorAll<HTMLElement>(
       'button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
     )).filter(element => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
@@ -40,6 +42,11 @@ export function V4CopilotFrame({ panel, compact, modal, drawerOpen, onCloseDrawe
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown", keydown, true);
+      // Restore focus to the drawer launcher when it is still mounted.
+      // Avoid stealing focus after route changes or when the launcher vanished.
+      const previous = returnFocusRef.current;
+      returnFocusRef.current = null;
+      if (previous?.isConnected && !panel.contains(previous)) previous.focus({ preventScroll: true });
     };
   }, [drawerOpen, onCloseDrawer]);
 
