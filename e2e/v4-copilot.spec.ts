@@ -1082,8 +1082,10 @@ test.describe("v4 Copilot", () => {
     expect(simulations).toBe(1);
     expect(rewrites).toBe(0);
     await benchmark.getByRole("button", { name: "Preview Technical rewrite" }).click();
-    const preview = page.locator(".or-rcard").filter({ has: page.getByText("Tone rewrite — suggested edits", { exact: true }) });
+    const preview = page.locator(".or-rcard").filter({ has: page.getByText("Tone rewrite — suggested edits", { exact: false }) });
     await expect(preview.getByRole("button", { name: "Apply 1 change", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Preview CV", exact: true }).click();
+    await expect(page.getByRole("complementary", { name: "Working CV preview" })).toBeVisible();
     await expect(page.locator("#copilot-cv-paper")).toContainText(original);
     await expect(preview).not.toContainText("Unapproved headline");
     await expect(preview).not.toContainText("Invented skill");
@@ -1117,6 +1119,7 @@ test.describe("v4 Copilot", () => {
     await panel.getByRole("button", { name: "Use saved workspace job" }).click();
     await expect(editor.getByPlaceholder("…or paste the role's job description")).toHaveValue(first);
     await editor.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(editor).toBeHidden();
     const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
     await composer.fill("Simulate fit");
     await composer.press("Enter");
@@ -1128,6 +1131,8 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByText(/The saved workspace job or linked application changed/)).toBeVisible();
     expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
     expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(doc.id);
+    await page.getByRole("button", { name: "Preview CV", exact: true }).click();
+    await expect(page.getByRole("complementary", { name: "Working CV preview" })).toBeVisible();
     await expect(page.locator("#copilot-cv-paper")).toContainText("Jane Example");
     await testInfo.attach("batch5-stale-job-handoff", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
 
@@ -1137,6 +1142,7 @@ test.describe("v4 Copilot", () => {
     await panel.getByRole("button", { name: "Replace local job" }).click();
     await expect(editor.getByPlaceholder("…or paste the role's job description")).toHaveValue(latest);
     await editor.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(editor).toBeHidden();
     await composer.fill("Simulate fit");
     await composer.press("Enter");
     await page.getByRole("button", { name: "See the full simulation in Studio →", exact: true }).last().click();

@@ -3,7 +3,18 @@ import { requestRetone } from "./retoneRun";
 import { analyzeTone } from "./retone";
 import { sampleCV } from "@/lib/cv/sample";
 
-afterEach(() => vi.unstubAllGlobals());
+// The real scope manager imports all account-bound stores and NextAuth.
+// Control only the observable account boundary; use the real run coordinator,
+// settings and grounding logic in these unit tests.
+const scope = vi.hoisted(() => ({ ready: true, userId: "account-a", generation: 1 }));
+vi.mock("@/lib/store/applyStorageScope", () => ({
+  getStorageScopeState: () => ({ ...scope }),
+}));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Object.assign(scope, { ready: true, userId: "account-a", generation: 1 });
+});
 
 describe("shared Studio and Copilot voice rewrite", () => {
   const tone = analyzeTone(sampleCV);
@@ -19,6 +30,15 @@ describe("shared Studio and Copilot voice rewrite", () => {
     expect(JSON.parse(fetch.mock.calls[0][1].body as string).cv.basics.fullName).toBe(sampleCV.basics.fullName);
     finish({ json: async () => ({ ok: true, raw: JSON.stringify({ summary: "Clear product design experience." }) }) });
     expect(await first).toMatchObject({ ok: true, preview: { cv: { basics: { fullName: sampleCV.basics.fullName, summary: "Clear product design experience." } } } });
+  });
+
+  it("rejects a response after the account scope changes", async () => {
+    let finish!: (value: unknown) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(done => { finish = done; })));
+    const pending = requestRetone(sampleCV, tone, "Copilot");
+    Object.assign(scope, { userId: "account-b", generation: 2 });
+    finish({ json: async () => ({ ok: true, raw: JSON.stringify({ summary: "Old account response." }) }) });
+    expect(await pending).toMatchObject({ ok: false, title: "Workspace changed" });
   });
 
   it("changes wording only, preserving identity, titles, skills, history and row IDs", async () => {
