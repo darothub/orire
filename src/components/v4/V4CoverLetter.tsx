@@ -152,7 +152,7 @@ export function V4CoverLetter() {
               <label>Job description<textarea rows={5} value={job} disabled={busy} onChange={e => { setJob(e.target.value); setConfirming(false); }} placeholder="Paste the full job posting here." /></label>
               <StudioWorkspaceJob disabled={busy} />
               <div className="v4-fields v4-letter-tone">
-                <label>Tone<select value={tone} disabled={busy} onChange={e => setTone(e.target.value as CoverLetterTone)}>
+                <label><span>Tone</span><select aria-label="Tone" value={tone} disabled={busy} onChange={e => setTone(e.target.value as CoverLetterTone)}>
                   {TONES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
                 </select></label>
               </div>
