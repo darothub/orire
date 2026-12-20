@@ -6,12 +6,12 @@ import { container, item, dateRange, normalizedHref } from "./shared";
 import { EditableText } from "./EditableText";
 import { AddBulletRow } from "./AddBulletRow";
 import { useCVStore } from "@/lib/store/cvStore";
-import { useUIStore } from "@/lib/store/uiStore";
+import { usePreviewEditing } from "./PreviewEditing";
 
 /** Meridian — Swiss minimalist: mono labels, hairline rules, gutter-aligned dates. */
 export function Meridian({ cv }: { cv: CVData }) {
   const { basics } = cv;
-  const previewEdit = useUIStore((s) => s.previewEdit);
+  const previewEdit = usePreviewEditing();
   const setBasics = useCVStore((s) => s.setBasics);
   const updateExperience = useCVStore((s) => s.updateExperience);
   const setHighlight = useCVStore((s) => s.setHighlight);

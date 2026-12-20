@@ -1,0 +1,57 @@
+"use client";
+
+import { getStorageScopeState, type StorageScopeState } from "@/lib/store/applyStorageScope";
+import { useCVStore } from "@/lib/store/cvStore";
+import { useLibraryStore } from "@/lib/store/libraryStore";
+import { useSyncStore } from "@/lib/store/syncStore";
+import { sameCvContent, sameResourceRef, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult } from "./cvResource";
+
+const endpoint = "/api/v4/cv-resources";
+export function currentScope(scope: StorageScopeState): boolean {
+  const now = getStorageScopeState();
+  return scope.ready && !!scope.userId && now.ready && now.userId === scope.userId && now.generation === scope.generation;
+}
+export async function fetchCvResource(id?: string): Promise<CvResource | null> {
+  const response = await fetch(id ? endpoint + "?id=" + encodeURIComponent(id) : endpoint, { cache: "no-store" });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("Could not read the CV resource.");
+  return (await response.json()).resource;
+}
+async function write(method: string, body: object): Promise<CvResourceResult> {
+  const scope = getStorageScopeState();
+  if (!currentScope(scope) || !scope.userId) throw new Error("Account changed.");
+  const response = await fetch(endpoint, { method, headers: { "Content-Type": "application/json", "X-Orire-Actor": scope.userId }, body: JSON.stringify(body), cache: "no-store" });
+  if (!response.ok && response.status !== 404 && response.status !== 409) throw new Error("Could not save the CV resource.");
+  return response.json();
+}
+const ref = (value: CvResourceRef | null) => value && ({ id: value.id, updatedAt: value.updatedAt });
+export const createResource = (content: CvContent, title: string, activate?: { expectedActive: CvResourceRef | null }) =>
+  write("POST", { content, title, ...(activate ? { activate: true, expectedActive: ref(activate.expectedActive) } : {}) });
+export const updateResource = (expected: CvResourceRef, content: CvContent) =>
+  write("PATCH", { expected: { id: expected.id, updatedAt: expected.updatedAt }, content });
+export const activateResource = (expected: CvResourceRef, expectedActive: CvResourceRef | null) =>
+  write("PUT", { expected: ref(expected), expectedActive: ref(expectedActive) });
+
+export type StudioSnapshot = ReturnType<typeof useCVStore.getState>;
+export function studioUnchanged(snapshot: StudioSnapshot): boolean {
+  const now = useCVStore.getState();
+  return now.cv === snapshot.cv && now.activeTemplate === snapshot.activeTemplate &&
+    now.baseline === snapshot.baseline && now.cloudBinding === snapshot.cloudBinding && now.started === snapshot.started;
+}
+/** An untouched editor with an empty binding can safely adopt a newly created resource. */
+export function studioMatches(snapshot: StudioSnapshot, remote: CvResource | null): boolean {
+  if (snapshot.cloudBinding === undefined) return false;
+  if (!snapshot.started && snapshot.cloudBinding === null) return true;
+  return !!remote && sameResourceRef(snapshot.cloudBinding, remote) &&
+    sameCvContent({ data: snapshot.cv, template: snapshot.activeTemplate }, remote) &&
+    (snapshot.baseline === null && remote.baseline === null || !!snapshot.baseline && !!remote.baseline &&
+      sameCvContent({ data: snapshot.baseline, template: remote.template }, { data: remote.baseline, template: remote.template }));
+}
+export function adoptStudioResource(resource: CvResource) {
+  useCVStore.getState().hydrateFromCloud({
+    cv: resource.data, template: resource.template, baseline: resource.baseline,
+    binding: { id: resource.id, updatedAt: resource.updatedAt },
+  });
+  useSyncStore.getState().setStatus("saved");
+  void useLibraryStore.getState().refreshFromCloud();
+}

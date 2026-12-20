@@ -6,7 +6,7 @@ import { container, item, dateRange, normalizedHref } from "./shared";
 import { EditableText } from "./EditableText";
 import { AddBulletRow } from "./AddBulletRow";
 import { useCVStore } from "@/lib/store/cvStore";
-import { useUIStore } from "@/lib/store/uiStore";
+import { usePreviewEditing } from "./PreviewEditing";
 
 export type Layout = "single" | "aside-left" | "aside-right";
 
@@ -26,7 +26,7 @@ export function Resume({
 }) {
   const { basics } = cv;
   const hasAside = layout !== "single";
-  const previewEdit = useUIStore((s) => s.previewEdit);
+  const previewEdit = usePreviewEditing();
   const setBasics = useCVStore((s) => s.setBasics);
   const updateExperience = useCVStore((s) => s.updateExperience);
   const setHighlight = useCVStore((s) => s.setHighlight);

@@ -107,6 +107,18 @@ describe("libraryStore — cloud mode", () => {
     expect(useLibraryStore.getState().cloud).toBe(true);
   });
 
+  it("ignores an old cloud refresh after clearing the account's library", async () => {
+    let finish!: (value: Awaited<ReturnType<typeof server.listVersions>>) => void;
+    vi.mocked(server.listVersions).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const refresh = useLibraryStore.getState().refreshFromCloud();
+    useLibraryStore.getState().clear();
+    finish({ activeId: "old", versions: [{ id: "old", title: "Previous account", company: null,
+      template: "aurora", data: cv(), baseline: null, lastExportedAt: null, shareToken: null,
+      createdAt: "2026-01-01", updatedAt: "2026-01-01" }] });
+    await refresh;
+    expect(useLibraryStore.getState()).toMatchObject({ versions: [], activeId: null, loading: false, cloud: false });
+  });
+
   it("remove routes to deleteVersion", async () => {
     await useLibraryStore.getState().remove("srv_1");
     expect(server.deleteVersion).toHaveBeenCalledWith("srv_1");

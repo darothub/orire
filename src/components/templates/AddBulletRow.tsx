@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { useUIStore } from "@/lib/store/uiStore";
+import { usePreviewEditing } from "./PreviewEditing";
 
 /**
  * "+ Add bullet" under a list of highlights. Renders only in live edit, and is
@@ -9,7 +9,7 @@ import { useUIStore } from "@/lib/store/uiStore";
  * thumbnails never show it. Focuses the new bullet once it mounts.
  */
 export function AddBulletRow({ onAdd }: { onAdd: () => void }) {
-  const previewEdit = useUIStore((s) => s.previewEdit);
+  const previewEdit = usePreviewEditing();
   const ref = useRef<HTMLDivElement>(null);
   if (!previewEdit) return null;
   return (
