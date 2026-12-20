@@ -1149,8 +1149,12 @@ test.describe("v4 Copilot", () => {
     await expect(editor).toBeHidden();
     await composer.fill("Simulate fit");
     await composer.press("Enter");
-    await page.getByRole("button", { name: "See the full simulation in Studio →", exact: true }).last().click();
-    await page.getByRole("button", { name: "Switch & open the full simulation", exact: true }).last().click();
+    const simulationActions = page.getByRole("button", { name: "See the full simulation in Studio →", exact: true });
+    await expect(simulationActions).toHaveCount(2);
+    await simulationActions.nth(1).click();
+    const handoffActions = page.getByRole("button", { name: "Switch & open the full simulation", exact: true });
+    await expect(handoffActions).toHaveCount(2);
+    await handoffActions.nth(1).click();
     await expect(page).toHaveURL(/\/app\/studio\/simulate$/);
     await page.getByRole("button", { name: "Close Copilot" }).click();
     await expect(page.getByPlaceholder("Paste the full job posting here.")).toHaveValue(latest);
