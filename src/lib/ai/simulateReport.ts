@@ -49,11 +49,12 @@ export function buildGapReportHtml(r: GapReportInput): string {
 }
 
 /** Opens the gap report in a new tab and starts the print dialog (save as PDF). */
-export function printGapReport(r: GapReportInput): void {
+export function printGapReport(r: GapReportInput): boolean {
   const w = window.open("", "_blank");
-  if (!w) return;
+  if (!w) return false;
   w.document.write(buildGapReportHtml(r));
   w.document.close();
   w.focus();
   w.print();
+  return true;
 }
