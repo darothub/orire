@@ -12,7 +12,10 @@ import { setClassicChosen } from "@/lib/v4/classic";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
 import "./v4.css";
 
+// The authenticated conversation is not an SSR/SEO surface. Do not expose a
+// server-rendered composer before its lazy client state can retain typed input.
 const Copilot = dynamic(() => import("@/components/occ4/Occ4Workspace").then(module => module.Occ4Workspace), {
+  ssr: false,
   loading: () => <p className="v4-copilot-loading" role="status">Opening Copilot…</p>,
 });
 const NARROW = "(max-width: 1100px)";

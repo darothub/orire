@@ -300,10 +300,12 @@ test.describe("v4 Copilot", () => {
     const field = page.getByRole("textbox", { name: "CV text" });
     const role = page.getByRole("textbox", { name: "Job description" });
     await input.fill("Keep this draft");
+    await expect(input).toHaveValue("Keep this draft");
     await openJob(page);
     await expect(field).toHaveCount(0);
     await role.fill(job);
     await button("Done").click();
+    await expect(input).toHaveValue("Keep this draft");
     await expect(button("Preview CV")).toHaveCount(0);
     await openContext(page);
     await expect(role).toHaveCount(0);
