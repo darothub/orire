@@ -1084,11 +1084,13 @@ test.describe("v4 Copilot", () => {
     await benchmark.getByRole("button", { name: "Preview Technical rewrite" }).click();
     const preview = page.locator(".or-rcard").filter({ has: page.getByText("Tone rewrite — suggested edits", { exact: false }) });
     await expect(preview.getByRole("button", { name: "Apply 1 change", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Preview CV", exact: true }).click();
+    await expect(page.locator(".occ4-head .occ4-pv-toggle")).toHaveAttribute("aria-pressed", "false");
+    await page.locator(".occ4-head .occ4-pv-toggle").click();
     await expect(page.getByRole("complementary", { name: "Working CV preview" })).toBeVisible();
     await expect(page.locator("#copilot-cv-paper")).toContainText(original);
     await expect(preview).not.toContainText("Unapproved headline");
     await expect(preview).not.toContainText("Invented skill");
+    await preview.getByRole("button", { name: "Apply 1 change", exact: true }).scrollIntoViewIfNeeded();
     await testInfo.attach("batch5-voice-review", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await preview.getByRole("button", { name: "Apply 1 change", exact: true }).click();
     await expect(page.locator("#copilot-cv-paper")).toContainText(wording);
@@ -1131,9 +1133,11 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByText(/The saved workspace job or linked application changed/)).toBeVisible();
     expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
     expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(doc.id);
-    await page.getByRole("button", { name: "Preview CV", exact: true }).click();
+    await expect(page.locator(".occ4-head .occ4-pv-toggle")).toHaveAttribute("aria-pressed", "false");
+    await page.locator(".occ4-head .occ4-pv-toggle").click();
     await expect(page.getByRole("complementary", { name: "Working CV preview" })).toBeVisible();
     await expect(page.locator("#copilot-cv-paper")).toContainText("Jane Example");
+    await page.getByText(/The saved workspace job or linked application changed/).scrollIntoViewIfNeeded();
     await testInfo.attach("batch5-stale-job-handoff", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
 
     await openJob(page);

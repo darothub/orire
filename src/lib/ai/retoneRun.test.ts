@@ -21,7 +21,11 @@ describe("shared Studio and Copilot voice rewrite", () => {
   it("rejects a second context rather than sharing its response or sending a second request", async () => {
     let finish!: (value: unknown) => void;
     const response = new Promise(done => { finish = done; });
-    const fetch = vi.fn((_url: string, _init: RequestInit) => response);
+    const fetch = vi.fn((url: string, init: RequestInit) => {
+      expect(url).toBe("/api/ai/retone");
+      expect(init.method).toBe("POST");
+      return response;
+    });
     vi.stubGlobal("fetch", fetch);
     const first = requestRetone(sampleCV, tone, "Studio");
     const other = { ...sampleCV, basics: { ...sampleCV.basics, fullName: "Other CV" } };
