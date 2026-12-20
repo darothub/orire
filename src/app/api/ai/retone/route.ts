@@ -51,10 +51,10 @@ export async function POST(req: Request) {
   const oversize = bodyTooLarge(req) ?? validateInputSize(body);
   if (oversize) return NextResponse.json(fail(provider, oversize, 413), { status: 413 });
   const gate = await requireVerifiedUser("run the assistant");
+  if (gate.ok && !expectedActorMatches(req, gate.userId)) return NextResponse.json(fail(provider, "Account changed.", 403), { status: 403 });
   const limited = await aiRateLimit(req, provider, gate.ok ? gate.userId : null);
   if (limited) return limited;
   if (!gate.ok) return NextResponse.json(fail(provider, gate.message, gate.status), { status: 200 });
-  if (!expectedActorMatches(req, gate.userId)) return NextResponse.json(fail(provider, "Account changed.", 403), { status: 403 });
   if (!fakeAiFor(provider) && !serverKeyFor("openai") && !serverKeyFor("anthropic")) {
     return NextResponse.json(fail(provider, notConfiguredMessage(provider), 503), { status: 200 });
   }

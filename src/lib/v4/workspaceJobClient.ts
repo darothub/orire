@@ -1,6 +1,7 @@
 "use client";
 
 import { currentScope } from "./cvResourceClient";
+import { fetchForActor } from "@/shared/requestActor";
 import { getStorageScopeState, type StorageScopeState } from "@/lib/store/applyStorageScope";
 import type { WorkspaceApplication, WorkspaceJob, WorkspaceJobContent, WorkspaceJobRef, WorkspaceJobResult } from "@/modules/applications/contracts";
 
@@ -8,9 +9,11 @@ const endpoint = "/api/v4/workspace-job";
 export type WorkspaceJobView = { job: WorkspaceJob | null; applications: WorkspaceApplication[] };
 export async function fetchWorkspaceJob(scope: StorageScopeState): Promise<WorkspaceJobView> {
   if (!currentScope(scope)) throw new Error("Account changed");
-  const response = await fetch(endpoint, { cache: "no-store" });
+  const response = await fetchForActor(scope.userId, endpoint, { cache: "no-store" });
   if (!response.ok || !currentScope(scope)) throw new Error("Could not load workspace job");
-  return response.json();
+  const result = await response.json();
+  if (!currentScope(scope)) throw new Error("Account changed");
+  return result;
 }
 export async function writeWorkspaceJob(scope: StorageScopeState, expected: WorkspaceJobRef | null, content: WorkspaceJobContent): Promise<WorkspaceJobResult> {
   if (!currentScope(scope) || !scope.userId) throw new Error("Account changed");

@@ -1,3 +1,4 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 import { NextResponse } from "next/server";
 import { applications } from "@/composition/applications";
 import { requireV4User } from "@/lib/v4/access";
@@ -6,9 +7,9 @@ import { isWorkspaceJobRef, normalizeWorkspaceJob } from "@/modules/applications
 export const runtime = "nodejs";
 const send = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
 
-export async function GET() {
+export async function GET(request: Request) {
   const actor = await requireV4User();
-  if (!actor) return send({ error: "Not available" }, 403);
+  if (!actor || !expectedActorMatches(request, actor.userId)) return send({ error: "Not available" }, 403);
   const [job, list] = await Promise.all([applications.readWorkspaceJob(actor.userId), applications.listApplications(actor.userId)]);
   return send({ job, applications: list.map(({ id, company, role, status, documentId }) => ({ id, company, role, status, documentId })) });
 }

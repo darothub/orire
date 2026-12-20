@@ -9,7 +9,8 @@ Tracking: #437. Baseline: merged Batch 5 (#436). The existing Studio/Copilot des
 - Studio review and shared simulation/retone/refine and interview requests bind their current account; Interview has an exclusive same-tab run slot for questions and feedback and keeps the original role/CV context for the Studio practice session. No unrelated result is shared across surfaces.
 - Usage mirrors are account-bound and latest-request-wins. A stale actor does not select a usage record and cannot populate another account's mirror. Interview question and full simulation refresh their display usage on completion. Server gates remain authoritative.
 - Metered simulation uses the existing atomic reservation ledger and returns the original error contract when capped. A failed provider call refunds its own reservation. Paid plans retain unlimited simulation without a new counter.
-- No production credentials, provider calls, migration, billing policy, or CI policy changes are required.
+- Studio background working CV and fact-ledger saves and private library creation/migration carry the originating account. A delayed migration stops when the account changes; it cannot reassign a prior account's private document to a new session.
+- No production credentials, provider calls, schema migration, billing policy, or CI policy changes are required.
 
 ## Verification
 

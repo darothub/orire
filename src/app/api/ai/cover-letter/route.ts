@@ -61,12 +61,12 @@ export async function POST(req: Request) {
 
   // Verified account first (browse-only until email confirmed), then plan gate.
   const gate = await requireVerifiedUser("generate a cover letter");
+  if (gate.ok && !expectedActorMatches(req, gate.userId)) return NextResponse.json(fail(provider, "Account changed.", 403), { status: 403 });
   const limited = await aiRateLimit(req, provider, gate.ok ? gate.userId : null);
   if (limited) return limited;
   if (!gate.ok) {
     return NextResponse.json(fail(provider, gate.message, gate.status), { status: gate.status });
   }
-  if (!expectedActorMatches(req, gate.userId)) return NextResponse.json(fail(provider, "Account changed.", 403), { status: 403 });
   const userId = gate.userId;
   const plan = await getPlanId(userId);
   if (!allowCoverLetter(plan)) {

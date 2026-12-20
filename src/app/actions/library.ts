@@ -34,9 +34,9 @@ async function requireUserId(): Promise<string | null> {
 }
 
 /** List every saved version for the user, newest-updated first, plus the active id. */
-export async function listVersions(): Promise<{ versions: LibraryVersion[]; activeId: string | null }> {
+export async function listVersions(expectedActorId?: string): Promise<{ versions: LibraryVersion[]; activeId: string | null }> {
   const userId = await requireUserId();
-  if (!userId) return { versions: [], activeId: null };
+  if (!userId || (expectedActorId !== undefined && expectedActorId !== userId)) return { versions: [], activeId: null };
 
   return documents.listLibrary(userId);
 }
@@ -50,9 +50,10 @@ export async function createVersion(input: {
   baseline: CVData | null;
   exported?: boolean;
   makeActive?: boolean;
-}): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
+}, expectedActorId?: string): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
   const gate = await requireVerifiedAction("save a library version");
   if (!gate.ok) return { ok: false, reason: gate.reason };
+  if (expectedActorId !== undefined && expectedActorId !== gate.userId) return { ok: false, reason: "account-changed" };
   return { ok: true, id: await documents.createLibraryVersion(gate.userId, input) };
 }
 

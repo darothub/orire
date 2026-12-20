@@ -40,6 +40,8 @@ test.describe("V4 retained OCC resource security", () => {
       turns: [{ role: "you", text: "This must not enter the current account" }] };
     expect((await page.request.post(url, { data: payload, headers })).status()).toBe(403);
     expect((await page.request.get(url, { headers })).status()).toBe(403);
+    expect((await page.request.get("/api/v4/cv-resources", { headers })).status()).toBe(403);
+    expect((await page.request.get("/api/v4/workspace-job", { headers })).status()).toBe(403);
     expect((await page.request.delete(url + "?createKey=b41bcb82-bd82-43d4-87c2-603a6c4f2d31", { headers })).status()).toBe(403);
     expect((await page.request.post("/api/occ/chat", { data: { message: "Help me prepare" }, headers })).status()).toBe(403);
     expect((await page.request.post("/api/occ/interview", { data: {}, headers })).status()).toBe(403);

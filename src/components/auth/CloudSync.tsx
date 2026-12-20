@@ -14,6 +14,7 @@ import { loadWorkingCV, saveWorkingCV } from "@/app/actions/cv";
 import { readEntitlement } from "@/app/actions/refine";
 import { useStorageScope } from "@/components/auth/StorageScope";
 import { useTargetStore } from "@/lib/store/targetStore";
+import { getStorageScopeState } from "@/lib/store/applyStorageScope";
 
 /**
  * Bridges the local CV (Zustand + localStorage) with the signed-in user's cloud
@@ -59,7 +60,7 @@ export function CloudSync() {
     (async () => {
       useCVStore.setState({ cloudBinding: undefined });
       try {
-        const remote = await loadWorkingCV();
+        const remote = await loadWorkingCV(sessionUserId);
         if (cancelled) return;
         if (remote) {
           useCVStore.getState().hydrateFromCloud({
@@ -101,7 +102,7 @@ export function CloudSync() {
     if (status !== "authenticated" || !scopeReady || !sessionUserId) return;
     if (migratedFor.current === sessionUserId) return;
     migratedFor.current = sessionUserId;
-    void useLibraryStore.getState().migrateLocalToCloud();
+    void useLibraryStore.getState().migrateLocalToCloud(sessionUserId);
   }, [status, scopeReady, sessionUserId, scope.generation]);
 
   // Deferred sign-out wipe (scope often lags status by a tick).
@@ -142,7 +143,7 @@ export function CloudSync() {
       const ent = await readEntitlement(sessionUserId ?? undefined);
       if (cancelled || !ent) return;
       usePlanStore.getState().syncFromServer({ plan: ent.plan, usedThisMonth: ent.usedThisMonth });
-      void useUsageStore.getState().refresh();
+      if (sessionUserId) void useUsageStore.getState().refresh(sessionUserId);
     })();
     return () => {
       cancelled = true;
@@ -155,8 +156,12 @@ export function CloudSync() {
     let cancelled = false;
     let inFlight = false;
     let queued = false;
+    const current = () => {
+      const now = getStorageScopeState();
+      return !cancelled && now.ready && now.userId === sessionUserId && now.generation === scope.generation;
+    };
     const runSave = async () => {
-      if (cancelled) return;
+      if (!current()) return;
       if (inFlight) { queued = true; return; }
       const st = useCVStore.getState();
       if (st.cloudBinding === undefined) { useSyncStore.getState().setStatus("error"); return; }
@@ -165,8 +170,8 @@ export function CloudSync() {
       inFlight = true;
       useSyncStore.getState().setStatus("saving");
       try {
-        const res = await saveWorkingCV(snapshot);
-        if (cancelled || useCVStore.getState().cloudBinding !== expected) return;
+        const res = await saveWorkingCV(snapshot, sessionUserId);
+        if (!current() || useCVStore.getState().cloudBinding !== expected) return;
         if (res.ok) {
           useCVStore.setState({ cloudBinding: { id: res.id, updatedAt: res.updatedAt } });
           useSyncStore.getState().setStatus("saved");
@@ -176,11 +181,11 @@ export function CloudSync() {
           queued = false;
         }
       } catch {
-        if (!cancelled) useSyncStore.getState().setStatus("error");
+        if (current()) useSyncStore.getState().setStatus("error");
         queued = false;
       } finally {
         inFlight = false;
-        if (queued && !cancelled) { queued = false; scheduleSave(); }
+        if (queued && current()) { queued = false; scheduleSave(); }
       }
     };
     const scheduleSave = () => {
@@ -219,15 +224,19 @@ export function CloudSync() {
     if (status !== "authenticated" || !scopeReady || !sessionUserId) return;
     let cancelled = false;
     let factTimer: ReturnType<typeof setTimeout> | null = null;
-    const pushFacts = () => void saveFactLedger(useFactStore.getState().facts);
+    const current = () => {
+      const now = getStorageScopeState();
+      return !cancelled && now.ready && now.userId === sessionUserId && now.generation === scope.generation;
+    };
+    const pushFacts = () => { if (current()) void saveFactLedger(useFactStore.getState().facts, sessionUserId); };
     const unsub = useFactStore.subscribe((s, prev) => {
       if (s.rev === prev.rev) return;
       if (factTimer) clearTimeout(factTimer);
       factTimer = setTimeout(pushFacts, 1500);
     });
     void (async () => {
-      const remote = await loadFactLedger().catch(() => null);
-      if (cancelled || !remote) return;
+      const remote = await loadFactLedger(sessionUserId).catch(() => null);
+      if (!current() || !remote) return;
       useFactStore.getState().adopt(remote);
       if (useFactStore.getState().facts.length > remote.length) pushFacts();
     })();

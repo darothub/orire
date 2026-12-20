@@ -1,6 +1,7 @@
 "use client";
 
 import { getStorageScopeState, type StorageScopeState } from "@/lib/store/applyStorageScope";
+import { fetchForActor } from "@/shared/requestActor";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { useSyncStore } from "@/lib/store/syncStore";
@@ -12,10 +13,15 @@ export function currentScope(scope: StorageScopeState): boolean {
   return scope.ready && !!scope.userId && now.ready && now.userId === scope.userId && now.generation === scope.generation;
 }
 export async function fetchCvResource(id?: string): Promise<CvResource | null> {
-  const response = await fetch(id ? endpoint + "?id=" + encodeURIComponent(id) : endpoint, { cache: "no-store" });
+  const scope = getStorageScopeState();
+  if (!currentScope(scope)) throw new Error("Account changed.");
+  const response = await fetchForActor(scope.userId, id ? endpoint + "?id=" + encodeURIComponent(id) : endpoint, { cache: "no-store" });
+  if (!currentScope(scope)) throw new Error("Account changed.");
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Could not read the CV resource.");
-  return (await response.json()).resource;
+  const result = await response.json();
+  if (!currentScope(scope)) throw new Error("Account changed.");
+  return result.resource;
 }
 async function write(method: string, body: object): Promise<CvResourceResult> {
   const scope = getStorageScopeState();
