@@ -66,7 +66,7 @@ export function V4StudioReview() {
   }
   return <>
     <button type="button" className="or-btn" onClick={() => { clear(); dialog.current?.showModal(); }}>Review CV</button>
-    <dialog ref={dialog} className="v4-dialog" aria-label="Review Studio CV" onClose={clear}>
+    <dialog ref={dialog} className="v4-dialog v4-studio-review" aria-label="Review Studio CV" onClose={clear}>
       <div className="v4-dialog-head"><b>CV review</b><button type="button" className="or-btn" onClick={() => dialog.current?.close()}>Close</button></div>
       <div className="v4-form">
         <p>{jd.trim().length >= 30 ? "Review against your current Studio job description." : "Review your CV without a job description."}</p>
@@ -75,7 +75,7 @@ export function V4StudioReview() {
       </div>
       {notice && <p role="status">{notice}</p>}
       {review && review.source.kind === "review" && <LiveDraft.Provider value={cv}>
-        <Occ4Review key={review.request} advice={review.source.advice} draft={review.source.before} exclusions={review.source.skipped}
+        <Occ4Review conversation={false} key={review.request} advice={review.source.advice} draft={review.source.before} exclusions={review.source.skipped}
           onToggle={(n, skip) => { if (skip) review.source.skipped?.add(n); else review.source.skipped?.delete(n); }} onApply={apply} />
       </LiveDraft.Provider>}
     </dialog>

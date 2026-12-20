@@ -24,6 +24,7 @@ export function V4Refine() {
   const templateId = useCVStore((s) => s.activeTemplate);
   const label = useTargetStore((s) => isIdealStale(s) ? "" : s.label);
   const usage = useUsageStore((s) => s.summary?.metrics.refine);
+  const usageNote = usage ? remainingNote("refine", usage.cap, usage.used) : "";
   const refine = useStudioRefine();
   const { hasJob, running, review, selectedCv, skipped, message } = refine;
   const previewDialog = useRef<HTMLDialogElement>(null);
@@ -34,7 +35,7 @@ export function V4Refine() {
     return (
       <div className="v4-empty-state">
         <b>No CV to refine yet</b>
-        <p>Add your CV first, then tailor it to a job description.</p>
+        <p>Add your CV first, then refine it with or without a job description.</p>
         <Link href={V4_COPILOT_HREF} className="v4-link">Open Copilot</Link>
       </div>
     );
@@ -49,7 +50,7 @@ export function V4Refine() {
           <p className="v4-muted">{hasJob ? "Rewrites your CV for this role." : "Improve your CV without adding a job description."} Every change is checked against your real experience, and you accept or skip each one.</p>
           <div className="v4-pills">
             <Pill tone={hasJob ? "interview" : "neutral"}>{hasJob ? "Job description from your Studio target" : "No job description yet"}</Pill>
-            {usage && <Pill>{remainingNote("refine", usage.cap, usage.used)}</Pill>}
+            {usageNote && <Pill>{usageNote}</Pill>}
           </div>
           <label className="v4-form">Instructions (optional)<textarea rows={2} maxLength={INSTRUCTION_MAX} disabled={running} value={instruction} onChange={e => setInstruction(e.target.value)} placeholder="For example, focus on the summary." /></label>
         </div>

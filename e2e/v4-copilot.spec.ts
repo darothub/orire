@@ -1008,6 +1008,9 @@ test.describe("v4 Copilot", () => {
     await page.getByRole("button", { name: "Run full simulation", exact: true }).click();
     await expect(page.getByText(/synthetic ideal candidate for Benchmark 2/)).toBeVisible();
     expect(requests).toBe(2);
+    const benchmarkRing = page.getByRole("img", { name: "80% match", exact: true }).last();
+    await expect(benchmarkRing).toContainText("80%");
+    await page.getByText("Full simulation benchmark", { exact: true }).last().scrollIntoViewIfNeeded();
     await testInfo.attach("copilot-full-benchmark-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await page.setViewportSize({ width: 390, height: 844 });
     const open = page.getByRole("button", { name: "Open benchmark in Studio", exact: true }).last();
@@ -1045,7 +1048,16 @@ test.describe("v4 Copilot", () => {
     await dialog.getByRole("button", { name: "Run CV review", exact: true }).click();
     await expect(dialog.getByText("Review fixture", { exact: true })).toBeVisible();
     expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: original } });
+    await expect(dialog.getByText("You can also ask to apply edits by number.")).toHaveCount(0);
+    const modalBounds = await dialog.boundingBox();
+    expect(modalBounds).not.toBeNull();
+    expect(Math.abs(modalBounds!.x + modalBounds!.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(3);
     await testInfo.attach("studio-full-review-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(dialog.getByRole("button", { name: "Apply to my CV", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Apply to my CV", exact: true }).scrollIntoViewIfNeeded();
+    await testInfo.attach("studio-full-review-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await dialog.getByRole("button", { name: "Apply to my CV", exact: true }).click();
     await expect(dialog.getByText("Approved changes applied to your Studio CV.")).toBeVisible();
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
