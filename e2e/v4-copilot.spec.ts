@@ -863,6 +863,7 @@ test.describe("v4 Copilot", () => {
     await expect(page.locator(".occ4-thread").getByText(/% covered/)).toBeVisible();
     await page.getByRole("button", { name: "See the full simulation in Studio →" }).click();
     await expect(page.getByText(/This job description is temporary in Copilot/)).toBeVisible();
+    await expect(page.getByText(/saves this unsaved draft as a new private CV/)).toBeVisible();
     await expect(page).toHaveURL(/\/app\/copilot$/);
     await expect(page.getByRole("button", { name: /(?:Copy|Switch) & open the full simulation/ })).toBeVisible();
     await testInfo.attach("temporary-job-studio-consent", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });

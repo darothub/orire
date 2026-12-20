@@ -1045,13 +1045,13 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     }
     const studio = useCVStore.getState();
     const saved = sourceRef.current.resource;
-    const sameSavedCv = !!saved && saved.id === studio.cloudBinding?.id &&
-      sameCvContent({ data: draft, template: templateId }, saved);
+    const saveDraft = !saved || !sameCvContent({ data: draft, template: templateId }, saved);
+    const sameSavedCv = !saveDraft && saved?.id === studio.cloudBinding?.id;
     const switchCv = studio.started && !sameSavedCv;
     const copyTemporaryJob = view === "target" && temporaryJob;
-    if (switchCv || copyTemporaryJob) {
+    if (switchCv || copyTemporaryJob || saveDraft) {
       setPreviewOpen(false);
-      push(<CardRow>{renderStudioHandoff(view, switchCv, copyTemporaryJob, () => void goToStudio(view, studio))}</CardRow>);
+      push(<CardRow>{renderStudioHandoff(view, switchCv, copyTemporaryJob, saveDraft, () => void goToStudio(view, studio))}</CardRow>);
       return;
     }
     void goToStudio(view, studio);
@@ -2055,16 +2055,19 @@ function renderMatch(result: MatchResult): ReactNode {
 
 // Handoff card shown when a *different* CV is already open in Studio: confirm
 // before converging on the working draft so Studio is never silently overwritten.
-function renderStudioHandoff(view: "target" | "edit", replaceCv: boolean, copyTemporaryJob: boolean, onConfirm: () => void): ReactNode {
+function renderStudioHandoff(view: "target" | "edit", replaceCv: boolean, copyTemporaryJob: boolean, saveDraft: boolean, onConfirm: () => void): ReactNode {
   const where = view === "target" ? "the full simulation" : "the editor";
   return (
     <CopilotCard
       title="Open in Studio?"
       icon={<Spark />}
-      footer={<Button variant="primary" size="sm" onClick={onConfirm}>{replaceCv ? "Switch & open" : "Copy & open"} {where}</Button>}
+      footer={<Button variant="primary" size="sm" onClick={onConfirm}>{replaceCv ? "Switch & open" : copyTemporaryJob ? "Copy & open" : "Save & open"} {where}</Button>}
     >
       {replaceCv && <p className="occ4-advice-summary" style={{ margin: 0 }}>
-        A different CV or draft is open in Studio. Opening {where} switches to this saved CV, or creates a new saved version for unsaved changes. Your other saved CVs are not overwritten.
+        A different CV or draft is open in Studio. Your other saved CVs are not overwritten.
+      </p>}
+      {saveDraft && <p className="occ4-advice-summary" style={{ margin: 0 }}>
+        Opening {where} saves this unsaved draft as a new private CV in your library.
       </p>}
       {copyTemporaryJob && <p className="occ4-advice-summary" style={{ margin: 0 }}>
         This job description is temporary in Copilot. Opening Studio copies it into Studio&rsquo;s saved settings on this device.
