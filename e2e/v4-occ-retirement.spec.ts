@@ -60,7 +60,8 @@ test.describe("Retired OCC entry points", () => {
     await expect(page.getByRole("dialog", { name: "Career Copilot" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Close Copilot" })).toBeVisible();
     const consent = page.getByRole("dialog", { name: "Cookie consent" });
-    if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(consent).toBeHidden();
     await testInfo.attach("integrated-copilot-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(composer).toBeVisible();

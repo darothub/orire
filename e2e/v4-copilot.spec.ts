@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, signIn } from "./fixtures";
+import { sampleCV } from "../src/lib/cv/sample";
 
 function nextSave(page: Page) {
   return page.waitForResponse(response => response.url().endsWith("/api/occ/conversations")
@@ -78,6 +79,27 @@ test.describe("v4 Copilot", () => {
     await page.getByRole("button", { name: "Close Copilot" }).click();
     await expect(launcher).toBeFocused();
     await expect(page).toHaveURL(/\/app\/export$/);
+  });
+
+  test("Studio and Copilot keep separate PDF render targets when both are mounted", async ({ page, db, e2eUser }) => {
+    const document = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Studio CV", data: JSON.parse(JSON.stringify(sampleCV)),
+    } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: document.id } });
+    await openCopilot(page);
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    const copilotPaper = page.locator("#copilot-cv-paper");
+    await expect(copilotPaper).toContainText("Jane Example");
+    await page.getByRole("button", { name: "Dock Copilot" }).click();
+    await page.getByRole("navigation", { name: "Orire", exact: true }).getByRole("link", { name: "Export", exact: true }).click();
+    const studioPaper = page.locator("#cv-paper");
+    await expect(studioPaper).toHaveCount(1);
+    await expect(copilotPaper).toHaveCount(1);
+    await expect(studioPaper).toContainText(sampleCV.basics.fullName);
+    await expect(copilotPaper).toContainText("Jane Example");
+    await expect(studioPaper).not.toContainText("Jane Example");
   });
 
   test("an in-flight reply survives close and reopen without a duplicate request", async ({ page }) => {

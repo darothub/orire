@@ -191,7 +191,8 @@ test.describe("V4 direct CV import independent of OCC", () => {
       await page.setViewportSize(entry === "studio" ? { width: 1440, height: 900 } : { width: 390, height: 844 });
       await page.goto(`/app/${entry}`);
       const consent = page.getByRole("dialog", { name: "Cookie consent" });
-      if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+      await consent.getByRole("button", { name: "Decline", exact: true }).click();
+      await expect(consent).toBeHidden();
       const upload = page.getByRole("button", { name: "Upload new CV", exact: true });
       await upload.click();
       const dialog = page.getByRole("dialog", { name: "Upload new CV" });
@@ -291,7 +292,8 @@ test.describe("V4 Refine job-description navigation", () => {
       });
       await page.goto("/app/studio/refine");
       const consent = page.getByRole("dialog", { name: "Cookie consent" });
-      if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
+      await consent.getByRole("button", { name: "Decline", exact: true }).click();
+      await expect(consent).toBeHidden();
       await page.getByRole("link", { name: "Add a job description", exact: true }).click();
       const input = page.getByPlaceholder("Paste the full job posting here.");
       const run = page.getByRole("button", { name: "Run simulation", exact: true });
