@@ -8,7 +8,8 @@ import { Diff } from "@/components/ui/Diff";
 import { V4Progress } from "./V4Progress";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useUsageStore } from "@/lib/store/usageStore";
-import { useTargetStore } from "@/lib/store/targetStore";
+import { useTargetStore, isIdealStale } from "@/lib/store/targetStore";
+import { StudioWorkspaceJob } from "./StudioWorkspaceJob";
 import { cvDataToText } from "@/lib/cv/cvDataToText";
 import { useHydrated } from "@/lib/v4/useHydrated";
 import { useInterview } from "@/lib/v4/useInterview";
@@ -22,7 +23,7 @@ export function V4Interview() {
   const cv = useCVStore((s) => s.cv);
   const jd = useTargetStore((s) => s.jd);
   const setJd = useTargetStore((s) => s.setJd);
-  const label = useTargetStore((s) => s.label);
+  const label = useTargetStore((s) => isIdealStale(s) ? "" : s.label);
   const [editRole, setEditRole] = useState(false);
   const plan = useUsageStore((s) => s.summary?.plan);
   const allowance = useUsageStore((s) => s.summary?.metrics.interview);
@@ -66,6 +67,7 @@ export function V4Interview() {
             <textarea rows={6} value={jd} onChange={(e) => setJd(e.target.value)} placeholder="Paste the full job posting here." />
             <span className="v4-hint">At least a few sentences, so the questions fit the role.</span>
           </label>
+          <StudioWorkspaceJob disabled={busy} />
           {roleReady && <button type="button" className="or-btn" onClick={() => setEditRole(false)}>Done</button>}
         </Card>
       )}

@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { Pill } from "@/components/ui/Pill";
 import { useCVStore } from "@/lib/store/cvStore";
-import { useTargetStore } from "@/lib/store/targetStore";
+import { useTargetStore, isIdealStale } from "@/lib/store/targetStore";
 import { useUsageStore } from "@/lib/store/usageStore";
 import { remainingNote } from "@/lib/plan/plan";
 import { useStudioRefine } from "@/lib/v4/useStudioRefine";
@@ -21,7 +21,7 @@ export function V4Refine() {
   const hydrated = useHydrated();
   const started = useCVStore((s) => s.started);
   const templateId = useCVStore((s) => s.activeTemplate);
-  const label = useTargetStore((s) => s.label);
+  const label = useTargetStore((s) => isIdealStale(s) ? "" : s.label);
   const usage = useUsageStore((s) => s.summary?.metrics.refine);
   const refine = useStudioRefine();
   const { hasJob, running, review, selectedCv, skipped, message } = refine;
@@ -46,7 +46,7 @@ export function V4Refine() {
           <h2 className="v4-h2">{hasJob ? `Refine for ${label || "this job"}` : "Refine for a job"}</h2>
           <p className="v4-muted">Rewrites your whole CV for this role in one pass. Every change is checked against your real experience, and you accept or skip each one.</p>
           <div className="v4-pills">
-            <Pill tone={hasJob ? "interview" : "neutral"}>{hasJob ? "Job description from your Simulate target" : "No job description yet"}</Pill>
+            <Pill tone={hasJob ? "interview" : "neutral"}>{hasJob ? "Job description from your Studio target" : "No job description yet"}</Pill>
             {usage && <Pill>{remainingNote("refine", usage.cap, usage.used)}</Pill>}
           </div>
         </div>
@@ -78,7 +78,7 @@ export function V4Refine() {
             </div>
             <V4ChangeList changes={review.changes} skipped={skipped} onToggle={refine.toggle} />
             <button type="button" className="or-btn gold v4-refine-apply" onClick={() => {
-              refine.apply();
+              if (!refine.apply()) return;
               setPreviewNotice(`Applied ${left} ${left === 1 ? "change" : "changes"} to your CV.`);
               previewDialog.current?.showModal();
             }} disabled={left === 0}>

@@ -1,4 +1,4 @@
-import type { SavedOccTurn } from "@/lib/occ/conversationSave";
+import type { SavedOccTurn, OccChatContext } from "@/lib/occ/conversationSave";
 import type { CopilotResume } from "./copilotResume";
 
 type Snapshot = {
@@ -8,7 +8,7 @@ type Snapshot = {
   appendKey?: string;
   title: string;
   resume: CopilotResume;
-  context: { cvDocumentId: string | null; jobDescription: string | null };
+  context: OccChatContext;
 };
 
 // Chunk an offline backlog without breaking a message or the JSON byte limit.

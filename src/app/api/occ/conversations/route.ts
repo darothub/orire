@@ -45,9 +45,14 @@ export async function POST(request: Request) {
   const ownedDoc = data.context?.cvDocumentId
     ? await prisma.document.findFirst({ where: { id: data.context.cvDocumentId, userId: access.userId }, select: { id: true } })
     : null;
+  const sourceJob = data.context?.workspaceJobRef
+    ? await prisma.workspaceJob.findFirst({ where: { id: data.context.workspaceJobRef.id, userId: access.userId }, select: { id: true } })
+    : null;
   const contextData = data.context
     ? {
         cvDocumentId: ownedDoc?.id ?? null, jobDescription: data.context.jobDescription,
+        workspaceJobId: sourceJob?.id ?? null,
+        workspaceJobRevision: sourceJob ? data.context.workspaceJobRef?.updatedAt ?? null : null,
         composerMode: data.resume?.composerMode ?? null, historyStart: data.resume?.historyStart ?? null,
         draftMissing: !!data.resume?.draftMissing || !!data.context.cvDocumentId && !ownedDoc,
         temporaryJob: !!data.resume?.temporaryJob,
@@ -127,7 +132,7 @@ export async function POST(request: Request) {
           if (!prior) return null;
           const same = prior.title === data.title && prior.primaryAgent === data.primaryAgent &&
             JSON.stringify(prior.usedAgents) === JSON.stringify(data.usedAgents) &&
-            (!data.context || (prior.cvDocumentId === ownedDoc?.id || (!prior.cvDocumentId && !ownedDoc)) && prior.jobDescription === data.context.jobDescription) &&
+            (!data.context || (prior.cvDocumentId === ownedDoc?.id || (!prior.cvDocumentId && !ownedDoc)) && prior.jobDescription === data.context.jobDescription && prior.workspaceJobId === contextData.workspaceJobId && prior.workspaceJobRevision === contextData.workspaceJobRevision) &&
             (!data.resume || prior.composerMode === data.resume.composerMode &&
               prior.historyStart === data.resume.historyStart && prior.draftMissing === contextData.draftMissing &&
               prior.temporaryJob === data.resume.temporaryJob) &&

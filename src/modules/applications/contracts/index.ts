@@ -44,3 +44,5 @@ export function validateApplicationInput(input: unknown): OccApplicationInput | 
 export function validateApplicationStatus(v: unknown): ApplicationStatus | null {
   return isStatus(v) ? v : null;
 }
+
+export * from "./workspaceJob";

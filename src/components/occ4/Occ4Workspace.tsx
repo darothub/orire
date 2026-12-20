@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeE
 import Link from "next/link";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
+import { WorkspaceJobControls } from "@/components/v4/WorkspaceJobControls";
+import { isWorkspaceJobRef, sameWorkspaceJobRef, type WorkspaceJob, type WorkspaceJobRef } from "@/modules/applications/contracts";
 import { restoreResume } from "@/lib/v4/copilotResume";
 import { detectPaste } from "@/lib/v4/copilotPaste";
 import { looksLikeCV, looksLikeJobDescription } from "@/lib/occ/document-validation";
@@ -126,6 +128,7 @@ type Checkpoint = { draft: CVData; cv: string; docId: string | null; resource: C
 type DocumentEditor = {
   temporary?: boolean; instruction?: string; kind: AttachmentKind;
   text: string; name: string; parsed?: ParsedCV | null;
+  jobRef?: WorkspaceJobRef | null; applicationId?: string | null;
 };
 type ConvSnapshot = {
   input: string; editor: DocumentEditor | null; uploadError: string;
@@ -136,7 +139,7 @@ type ConvSnapshot = {
   lastStructured: string; transcript: SavedOccTurn[]; cvDocId: string | null; resource: CvResource | null;
   feedbackRetry: InterviewAttempt | null;
   revision: symbol; grounding: symbol;
-  temporaryJob: boolean; missingDraft: boolean;
+  temporaryJob: boolean; missingDraft: boolean; jobRef: WorkspaceJobRef | null; jobApplicationId: string | null;
   sequenceOffset: number; earlier: SavedMessage[]; historyBefore: number | null;
   historyStart: number; pending: PendingTask | null; lastResult?: LastResult; interviewGuidance?: TaskGuidance;
 };
@@ -159,6 +162,8 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   // Only edits belonging to the very same review can be approved in sequence.
   const reviewSources = useRef(new WeakMap<CVData, Proposals>());
   const [description, setDescription] = useState("");
+  const [jobRef, setJobRef] = useState<WorkspaceJobRef | null>(null);
+  const [jobApplicationId, setJobApplicationId] = useState<string | null>(null);
   const [editor, setEditor] = useState<DocumentEditor | null>(null);
   const [running, setRunningState] = useState(false);
   // State disables controls on the next render. Lock immediately as well so
@@ -271,7 +276,8 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   const draftMissing = missingDraft || (!!draft && !cvDocId);
   const resume = { composerMode: agent, historyStart, draftMissing, temporaryJob };
   const savedJob = !temporaryJob && description.trim().length >= 30 ? description : "";
-  const saveSig = () => JSON.stringify([totalCount, cvDocId, savedJob, resume]);
+  const savedJobRef = savedJob ? jobRef : null;
+  const saveSig = () => JSON.stringify([totalCount, cvDocId, savedJob, resume, savedJobRef]);
 
   // Every plan can chat with its own reply allowance. Some actions need a higher plan.
   const plan = useUsageStore((st) => st.summary?.plan);
@@ -294,7 +300,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   }, []);
   const resetActiveState = useCallback(() => {
     startDraft(null);
-    setTemporaryJob(false);
+    setTemporaryJob(false); setJobRef(null); setJobApplicationId(null);
     setRevision(Symbol()); setGrounding(Symbol());
     setLoadFailed(false); setInput(""); setLastResult(undefined); setInterviewGuidance(undefined);
     setMessages([]); setAgent(DEFAULT_SPECIALIST); setCv(""); setCvDocId(null); setDraft(null); setDescription("");
@@ -445,14 +451,14 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     return () => clearTimeout(t);
     // saveActive reads the latest state through its own closure on each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, savedJob, agent, historyStart, draftMissing, temporaryJob]);
+  }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, savedJob, savedJobRef, agent, historyStart, draftMissing, temporaryJob]);
 
   function captureSnapshot(): ConvSnapshot {
-    return { input, editor, uploadError, temporaryJob, missingDraft, original, past, proposals, messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, sequenceOffset, earlier, historyBefore, cvDocId, resource, feedbackRetry, revision, grounding, historyStart, pending, lastResult, interviewGuidance };
+    return { input, editor, uploadError, temporaryJob, missingDraft, jobRef, jobApplicationId, original, past, proposals, messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, sequenceOffset, earlier, historyBefore, cvDocId, resource, feedbackRetry, revision, grounding, historyStart, pending, lastResult, interviewGuidance };
   }
 
   function applySnapshot(s: ConvSnapshot) {
-    setTemporaryJob(s.temporaryJob); setMissingDraft(s.missingDraft);
+    setTemporaryJob(s.temporaryJob); setMissingDraft(s.missingDraft); setJobRef(s.jobRef); setJobApplicationId(s.jobApplicationId);
     setOriginal(s.original); setPast(s.past); setProposals(s.proposals); setConfirmation(null);
     setRevision(s.revision); setGrounding(s.grounding);
     setLoadFailed(false); setInput(s.input);
@@ -593,7 +599,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       savedVersions.current.set(backendId, { updatedAt: data.conversation.updatedAt, count: total });
       setTranscript(msgs.map((m) => ({ role: m.sender === "you" ? "you" : "OCC", text: m.text })));
       // Bring back what the chat was about: the saved CV version and the job description.
-      const ctx = data.context as { jobDescription?: string | null; cvDocumentId?: string | null; cv?: SavedDoc | null } | undefined;
+      const ctx = data.context as { jobDescription?: string | null; cvDocumentId?: string | null; cv?: SavedDoc | null; workspaceJobRef?: WorkspaceJobRef | null; workspaceApplicationId?: string | null } | undefined;
       const job = typeof ctx?.jobDescription === "string" && ctx.jobDescription.trim().length >= 30 ? ctx.jobDescription : "";
       const deleted = !!ctx?.cvDocumentId && !ctx.cv;
       const restored = restoreResume(data.conversation, total, deleted);
@@ -604,10 +610,11 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       setTemporaryJob(restored.temporaryJob);
       setMissingDraft(restored.draftMissing || deleted);
       const doc = restored.draftMissing ? null : ctx?.cv ?? null;
-      if (job) { setDescription(job); setRoleFileName(""); }
+      const restoredJobRef = job && !restored.temporaryJob && isWorkspaceJobRef(ctx?.workspaceJobRef) ? ctx.workspaceJobRef : null;
+      if (job) { setDescription(job); setRoleFileName(""); setJobRef(restoredJobRef); setJobApplicationId(restoredJobRef ? ctx?.workspaceApplicationId ?? null : null); }
       if (doc) openVersion(doc, true);
       // Restoration notice is presentation only; never insert it into saved history.
-      savedSig.current.set(backendId, JSON.stringify([total, doc?.id ?? null, job, { ...restored, draftMissing: restored.draftMissing || deleted }]));
+      savedSig.current.set(backendId, JSON.stringify([total, doc?.id ?? null, job, { ...restored, draftMissing: restored.draftMissing || deleted }, restoredJobRef]));
 
       for (const m of msgs) {
         push(
@@ -702,7 +709,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
         const { body, end } = encodeChatSave({
           id, expectedUpdatedAt: version?.updatedAt, createKey: id ? undefined : key,
           appendKey: id ? key : undefined, title,
-          resume, context: { cvDocumentId: cvDocId, jobDescription: savedJob || null },
+          resume, context: { cvDocumentId: cvDocId, jobDescription: savedJob || null, ...(savedJobRef ? { workspaceJobRef: savedJobRef } : {}) },
         }, transcript, version?.count ?? 0, sequenceOffset);
         writer.pending = { key, body, end, sig: latest };
       }
@@ -998,14 +1005,19 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     sayBot("The attached documents have changed. Start a new request to use the current documents.");
     return true;
   }
-  async function goToStudio(view: "target" | "edit", studio: StudioSnapshot) {
+  async function goToStudio(view: "target" | "edit", studio: StudioSnapshot, target: ReturnType<typeof useTargetStore.getState>) {
     if (outdated() || requestLock.current || !draft) return;
     if (view === "target" && temporaryJob !== liveTemporaryJob.current) {
       sayBot("The job description’s retention setting changed. Run Simulate again before opening Studio.");
       return;
     }
+    const targetUnchanged = () => {
+      const current = useTargetStore.getState();
+      return view !== "target" || current.jd === target.jd && current.jobApplicationId === target.jobApplicationId &&
+        sameWorkspaceJobRef(current.workspaceJobRef, target.workspaceJobRef);
+    };
     const source = sourceRef.current;
-    if (source.templateId !== templateId || liveDraftRef.current !== draft || !studioUnchanged(studio)) {
+    if (!targetUnchanged() || source.templateId !== templateId || liveDraftRef.current !== draft || !studioUnchanged(studio)) {
       sayBot("The Studio or Copilot draft changed. Open Studio again to use the current CV.");
       return;
     }
@@ -1016,7 +1028,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     try {
       const active = await fetchCvResource();
       if (!currentScope(scope)) return;
-      if (!studioUnchanged(studio) || !studioMatches(studio, active)) {
+      if (!targetUnchanged() || !studioUnchanged(studio) || !studioMatches(studio, active)) {
         return sayBot("Studio has unsaved or newer changes. Save or reopen its CV before switching. Your Copilot draft is intact.");
       }
       const content = { data: draft, template: templateId };
@@ -1027,11 +1039,11 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       if (!currentScope(scope)) return;
       if (!result.ok) return sayBot("A saved CV changed or was deleted. Your draft is intact. Reopen the latest version or save a new one.");
       setResource(result.resource); setCvDocId(result.resource.id);
-      if (!studioUnchanged(studio)) {
+      if (!studioUnchanged(studio) || !targetUnchanged()) {
         return sayBot("Your CV was saved, but Studio changed during the switch. Its local edits have been preserved. Reopen the saved CV from your library.");
       }
       adoptStudioResource(result.resource);
-      if (view === "target" && roleReady) useTargetStore.getState().setJd(description);
+      if (view === "target" && roleReady) useTargetStore.getState().setJobContext(description, jobRef, jobApplicationId);
       onOpenStudio(view === "target" ? V4_SIMULATE_HREF : V4_STUDIO_HREF);
     } catch {
       if (currentScope(scope)) sayBot("Couldn't open Studio. Your Copilot draft is intact; please try again.");
@@ -1049,12 +1061,14 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     const sameSavedCv = !saveDraft && saved?.id === studio.cloudBinding?.id;
     const switchCv = studio.started && !sameSavedCv;
     const copyTemporaryJob = view === "target" && temporaryJob;
-    if (switchCv || copyTemporaryJob || saveDraft) {
+    const target = useTargetStore.getState();
+    const switchJob = view === "target" && !!target.jd.trim() && (target.jd.trim() !== description.trim() || target.jobApplicationId !== jobApplicationId);
+    if (switchCv || copyTemporaryJob || saveDraft || switchJob) {
       setPreviewOpen(false);
-      push(<CardRow>{renderStudioHandoff(view, switchCv, copyTemporaryJob, saveDraft, () => void goToStudio(view, studio))}</CardRow>);
+      push(<CardRow>{renderStudioHandoff(view, switchCv, copyTemporaryJob, saveDraft, switchJob, () => void goToStudio(view, studio, target))}</CardRow>);
       return;
     }
-    void goToStudio(view, studio);
+    void goToStudio(view, studio, target);
   }
 
   // Templates are an action on the draft, not a specialist: the picker restyles
@@ -1541,7 +1555,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
 
   function openDocument(kind: AttachmentKind) {
     setUploadError("");
-    setEditor(kind === "cv" ? { kind, text: cv, name: cvFileName } : { kind, text: description, name: roleFileName });
+    setEditor(kind === "cv" ? { kind, text: cv, name: cvFileName } : { kind, text: description, name: roleFileName, jobRef, applicationId: jobApplicationId });
     requestAnimationFrame(() => documentField.current?.focus());
   }
   function closeDocument() {
@@ -1581,7 +1595,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       setCv(""); setCvDocId(null); setCvFileName(""); setDraft(null);
       setPreviewOpen(false); setEditMode(false); lastStructuredRef.current = "";
     } else {
-      setTemporaryJob(false); setDescription(""); setRoleFileName("");
+      setTemporaryJob(false); setDescription(""); setRoleFileName(""); setJobRef(null); setJobApplicationId(null);
     }
     inputRef.current?.focus();
   }
@@ -1596,7 +1610,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       push(<CardRow>{renderDraftCard(built, name || "pasted CV")}</CardRow>);
     } else {
       resetDocumentResults();
-      setDescription(text); setRoleFileName(name);
+      setDescription(text); setRoleFileName(name); setJobRef(null); setJobApplicationId(null);
     }
   }
   function confirmDocument() {
@@ -1612,7 +1626,11 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       if (!isCv && !looksLikeJobDescription(text)) return setUploadError("Include the role and its requirements or responsibilities (at least 30 characters).");
       attach(kind, text, name, parsed);
     }
-    if (!isCv) setTemporaryJob(editor.temporary ?? temporaryJob);
+    if (!isCv) {
+      setTemporaryJob(editor.temporary ?? temporaryJob);
+      if (!sameWorkspaceJobRef(jobRef, editor.jobRef ?? null) || jobApplicationId !== (editor.applicationId ?? null)) resetDocumentResults();
+      setJobRef(editor.jobRef ?? null); setJobApplicationId(editor.applicationId ?? null);
+    }
     if (instruction !== undefined) {
       setInput("");
       if (task) {
@@ -1785,7 +1803,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
                       <span>Use as</span>
                       {(["cv", "job"] as const).map(kind => (
                         <button key={kind} type="button" className="occ4-chip" aria-pressed={editor.kind === kind}
-                          onClick={() => { setUploadError(""); setEditor({ ...editor, kind }); }}>
+                          onClick={() => { setUploadError(""); setEditor({ ...editor, kind, jobRef: null, applicationId: null }); }}>
                           {kind === "cv" ? "CV" : "Job description"}
                         </button>
                       ))}
@@ -1816,6 +1834,13 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
                 )}
                 {editor.name && <p className="occ4-file">{editor.name}</p>}
               </div>
+              {editor.kind === "job" && editor.instruction === undefined && (
+                <WorkspaceJobControls value={{ description: editor.text, applicationId: editor.applicationId ?? null }}
+                  binding={editor.jobRef ?? null} temporary={editor.temporary ?? temporaryJob} disabled={busy || loadFailed} compact
+                  onApplication={applicationId => setEditor(current => current?.kind === "job" ? { ...current, applicationId } : current)}
+                  onLoad={(job: WorkspaceJob) => setEditor(current => current?.kind === "job" ? { ...current, text: job.description, name: "", jobRef: { id: job.id, updatedAt: job.updatedAt }, applicationId: job.applicationId } : current)}
+                  onSaved={(job: WorkspaceJob) => setEditor(current => current?.kind === "job" ? { ...current, text: job.description, jobRef: { id: job.id, updatedAt: job.updatedAt }, applicationId: job.applicationId } : current)} />
+              )}
               {(autoSave || plan === undefined) && (editor.kind === "job" ? (
                 <label className="occ4-retention">
                   <input type="checkbox" checked={!(editor.temporary ?? temporaryJob)} disabled={busy}
@@ -1867,7 +1892,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
                   const isCv = kind === "cv";
                   if (isCv ? !cvReady : !roleReady) return null;
                   const label = isCv ? "CV" : "job description";
-                  const name = isCv ? cvFileName || "CV" : roleFileName || "Job description";
+                  const name = isCv ? cvFileName || "CV" : roleFileName || (jobRef ? "Workspace job" : "Job description");
                   return (
                     <div className="occ4-document" key={kind}>
                       <button type="button" disabled={busy || loadFailed || !!editor} title={name}
@@ -2055,13 +2080,13 @@ function renderMatch(result: MatchResult): ReactNode {
 
 // Handoff card shown when a *different* CV is already open in Studio: confirm
 // before converging on the working draft so Studio is never silently overwritten.
-function renderStudioHandoff(view: "target" | "edit", replaceCv: boolean, copyTemporaryJob: boolean, saveDraft: boolean, onConfirm: () => void): ReactNode {
+function renderStudioHandoff(view: "target" | "edit", replaceCv: boolean, copyTemporaryJob: boolean, saveDraft: boolean, switchJob: boolean, onConfirm: () => void): ReactNode {
   const where = view === "target" ? "the full simulation" : "the editor";
   return (
     <CopilotCard
       title="Open in Studio?"
       icon={<Spark />}
-      footer={<Button variant="primary" size="sm" onClick={onConfirm}>{replaceCv ? "Switch & open" : copyTemporaryJob ? "Copy & open" : "Save & open"} {where}</Button>}
+      footer={<Button variant="primary" size="sm" onClick={onConfirm}>{replaceCv || switchJob ? "Switch & open" : copyTemporaryJob ? "Copy & open" : "Save & open"} {where}</Button>}
     >
       {replaceCv && <p className="occ4-advice-summary" style={{ margin: 0 }}>
         A different CV or draft is open in Studio. Your other saved CVs are not overwritten.
@@ -2069,6 +2094,7 @@ function renderStudioHandoff(view: "target" | "edit", replaceCv: boolean, copyTe
       {saveDraft && <p className="occ4-advice-summary" style={{ margin: 0 }}>
         Opening {where} saves this unsaved draft as a new private CV in your library.
       </p>}
+      {switchJob && <p className="occ4-advice-summary" style={{ margin: 0 }}>Studio has a different job description or application selected. Opening the simulation replaces its local job context; the saved workspace job is unchanged.</p>}
       {copyTemporaryJob && <p className="occ4-advice-summary" style={{ margin: 0 }}>
         This job description is temporary in Copilot. Opening Studio copies it into Studio&rsquo;s saved settings on this device.
         Continue only if you want to keep it there.

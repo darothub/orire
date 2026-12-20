@@ -11,6 +11,8 @@ test("verified Free owner manages historical records without AI or rollout eligi
     await db.occCareerProfile.create({ data: { userId: e2eUser.id, targetRole: "Teacher" } });
     await db.occAdviceRun.create({ data: { userId: e2eUser.id, summary: "Historical advice", recommendations: [], nextSteps: [] } });
     await db.occApplication.create({ data: { userId: e2eUser.id, company: "Example employer" } });
+    const job = await db.workspaceJob.create({ data: { userId: e2eUser.id, description: "Historical workspace job with sufficient detail." } });
+    const foreignJob = await db.workspaceJob.create({ data: { userId: other.id, description: "Other private job description, not this account." } });
     expect((await page.request.get(url)).status()).toBe(403);
     await signIn(page);
     expect((await page.request.get(url)).status()).toBe(403);
@@ -19,6 +21,7 @@ test("verified Free owner manages historical records without AI or rollout eligi
     expect(response.status()).toBe(200);
     expect(response.headers()["cache-control"]).toContain("no-store");
     expect(await response.json()).toMatchObject({ profile: { targetRole: "Teacher" }, conversations: [{ id: chat.id }], advice: [{ summary: "Historical advice" }], applications: [{ company: "Example employer" }] });
+    expect((await page.request.delete(url + "?kind=workspace-job&id=" + foreignJob.id)).status()).toBe(404);
     expect((await page.request.delete(url + "?kind=conversation&id=" + foreign.id)).status()).toBe(404);
     expect((await page.request.delete(url + "?kind=snapshot&id=" + foreign.coachingSnapshots[0].id)).status()).toBe(404);
     await page.goto("/account/career-data");
@@ -39,6 +42,10 @@ test("verified Free owner manages historical records without AI or rollout eligi
     const exported = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     expect(exported.account.factLedger).toEqual({ example: "User supplied fact" });
     expect(exported.careerData.conversations[0].coachingSnapshots).toHaveLength(1);
+    expect(exported.careerData.workspaceJob).toMatchObject({ id: job.id, description: job.description });
+    expect((await page.request.delete(url + "?kind=workspace-job&id=" + job.id)).status()).toBe(200);
+    expect(await db.workspaceJob.findUnique({ where: { id: job.id } })).toBeNull();
+    expect(await db.workspaceJob.findUnique({ where: { id: foreignJob.id } })).not.toBeNull();
     expect(JSON.stringify(exported)).not.toContain("Foreign private history");
     expect(exported.account.passwordHash).toBeUndefined();
     await page.getByRole("button", { name: "Delete coaching snapshot", exact: true }).click();

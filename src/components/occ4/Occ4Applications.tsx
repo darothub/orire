@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { APPLICATION_STATUSES, APPLICATION_STATUS_LABELS, type ApplicationStatus } from "@/lib/occ/applicationSave";
 import { CopilotCard } from "@/components/ui/CopilotCard";
 import { Button } from "@/components/ui/Button";
+import { workspaceJobChanged } from "@/lib/v4/workspaceJobClient";
+import { currentScope } from "@/lib/v4/cvResourceClient";
+import { getStorageScopeState } from "@/lib/store/applyStorageScope";
 
 type App = {
   id: string; company: string; role: string; status: ApplicationStatus;
@@ -19,7 +22,7 @@ const Spark = () => (
 /**
  * Applications board — Saved → Applied → Interview → Offer. Persisted to the
  * user's account via /api/occ/applications (no CV/JD text stored). Add, move
- * across stages, and remove, with optimistic updates.
+ * across stages, and remove, committing only after the server acknowledges the change.
  */
 export function Occ4Applications({ seedRole = "" }: { seedRole?: string }) {
   const [apps, setApps] = useState<App[]>([]);
@@ -28,6 +31,7 @@ export function Occ4Applications({ seedRole = "" }: { seedRole?: string }) {
   const [company, setCompany] = useState("");
   const [role, setRole] = useState(seedRole);
   const [adding, setAdding] = useState(false);
+  const [pendingId, setPendingId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,7 +53,8 @@ export function Occ4Applications({ seedRole = "" }: { seedRole?: string }) {
 
   async function add() {
     const c = company.trim();
-    if (!c || adding) return;
+    const scope = getStorageScopeState();
+    if (!c || adding || !currentScope(scope)) return;
     setAdding(true); setErr("");
     try {
       const r = await fetch("/api/occ/applications", {
@@ -57,7 +62,8 @@ export function Occ4Applications({ seedRole = "" }: { seedRole?: string }) {
         body: JSON.stringify({ company: c, role: role.trim(), status: "saved" }),
       });
       const d = await r.json();
-      if (r.ok && d.application) { setApps((a) => [d.application as App, ...a]); setCompany(""); setRole(""); }
+      if (!currentScope(scope)) return;
+      if (r.ok && d.application) { setApps((a) => [d.application as App, ...a]); setCompany(""); setRole(""); workspaceJobChanged(); }
       else setErr(typeof d.error === "string" ? d.error : "Couldn't add that application.");
     } catch {
       setErr("Couldn't add that application.");
@@ -69,14 +75,30 @@ export function Occ4Applications({ seedRole = "" }: { seedRole?: string }) {
     const i = APPLICATION_STATUSES.indexOf(app.status) + dir;
     if (i < 0 || i >= APPLICATION_STATUSES.length) return;
     const status = APPLICATION_STATUSES[i];
-    setApps((a) => a.map((x) => (x.id === app.id ? { ...x, status } : x)));
-    try { await fetch(`/api/occ/applications/${encodeURIComponent(app.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) }); }
-    catch { /* optimistic — a reload reconciles */ }
+    const scope = getStorageScopeState();
+    if (pendingId || !currentScope(scope)) return;
+    setPendingId(app.id); setErr("");
+    try {
+      const response = await fetch(`/api/occ/applications/${encodeURIComponent(app.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+      if (!currentScope(scope)) return;
+      if (!response.ok) throw new Error("Move failed");
+      setApps(a => a.map(x => x.id === app.id ? { ...x, status } : x));
+      workspaceJobChanged();
+    } catch { if (currentScope(scope)) setErr("Could not move the application. Please retry."); }
+    finally { setPendingId(null); }
   }
   async function remove(app: App) {
-    setApps((a) => a.filter((x) => x.id !== app.id));
-    try { await fetch(`/api/occ/applications/${encodeURIComponent(app.id)}`, { method: "DELETE" }); }
-    catch { /* optimistic */ }
+    const scope = getStorageScopeState();
+    if (pendingId || !currentScope(scope)) return;
+    setPendingId(app.id); setErr("");
+    try {
+      const response = await fetch(`/api/occ/applications/${encodeURIComponent(app.id)}`, { method: "DELETE" });
+      if (!currentScope(scope)) return;
+      if (!response.ok) throw new Error("Delete failed");
+      setApps(a => a.filter(x => x.id !== app.id));
+      workspaceJobChanged();
+    } catch { if (currentScope(scope)) setErr("Could not remove the application. Please retry."); }
+    finally { setPendingId(null); }
   }
 
   return (
@@ -102,9 +124,9 @@ export function Occ4Applications({ seedRole = "" }: { seedRole?: string }) {
                     <b>{a.company}</b>
                     {a.role && <span className="occ4-apps-role">{a.role}</span>}
                     <div className="occ4-apps-ctl">
-                      <button type="button" onClick={() => void move(a, -1)} disabled={s === "saved"} aria-label="Move back">‹</button>
-                      <button type="button" onClick={() => void move(a, 1)} disabled={s === "offer"} aria-label="Move forward">›</button>
-                      <button type="button" onClick={() => void remove(a)} aria-label="Remove">✕</button>
+                      <button type="button" onClick={() => void move(a, -1)} disabled={!!pendingId || s === "saved"} aria-label="Move back">‹</button>
+                      <button type="button" onClick={() => void move(a, 1)} disabled={!!pendingId || s === "offer"} aria-label="Move forward">›</button>
+                      <button type="button" onClick={() => void remove(a)} disabled={!!pendingId} aria-label="Remove">✕</button>
                     </div>
                   </div>
                 ))}
