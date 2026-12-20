@@ -15,6 +15,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import { AutoTextarea } from "@/components/editor/AutoTextarea";
 import { V4Paper } from "./V4Paper";
 import { V4CvImport } from "./V4CvImport";
+import { V4StudioReview } from "./V4StudioReview";
 
 type MobileTab = "preview" | "blocks" | "coach";
 type PanelTab = "details" | "coach";
@@ -76,6 +77,7 @@ export function V4Studio() {
             <button type="button" className="v4-chip" onClick={openMore}>More templates</button>
           </div>
           <V4CvImport />
+          <V4StudioReview />
           <Toggle checked={previewEdit} onChange={setPreviewEdit} label="Live edit" tone="match" />
         </div>
 

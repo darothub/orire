@@ -10,7 +10,11 @@ import { restoreResume } from "@/lib/v4/copilotResume";
 import { detectPaste } from "@/lib/v4/copilotPaste";
 import { looksLikeCV, looksLikeJobDescription } from "@/lib/occ/document-validation";
 import { MAX_INTERVIEW_TURNS, type InterviewQuestion, type InterviewFeedback } from "@/lib/occ/interview";
-import type { OccAdvice } from "@/lib/occ/recommendations";
+import { runCvReview } from "@/lib/v4/reviewRun";
+import { requestIdealCandidate } from "@/lib/ai/simulationRun";
+import { targetMatch } from "@/lib/ai/simulate";
+import { rankMissingSkills, rankMissingSections } from "@/lib/ai/simulateImpact";
+import { SECTION_LABELS } from "@/lib/cv/schema";
 import type { CVData } from "@/lib/cv/schema";
 import type { ParsedCV } from "@/lib/ingest/parse";
 import { cvDataFromParsed } from "@/lib/cv/fromParsed";
@@ -932,21 +936,12 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     sayBot(roleReady ? "Reviewing your CV against the job description…" : "Reviewing your CV…");
     try {
       const cvText = draft ? cvDataToText(draft) : cv;
-      const response = await fetch("/api/occ/advise", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cv: cvText, description, general: !roleReady, guidance, saveRun: false, useSavedProfile: false }),
-        cache: "no-store",
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(typeof data.error === "string" ? data.error : data.error?.message ?? "OCC could not analyse your CV.");
-      }
-      const result: Proposals | null = draft ? { kind: "review", skipped: new Set(), before: draft, advice: data.advice } : null;
+      const advice = await runCvReview(cvText, description, guidance, "Copilot");
+      const result: Proposals | null = draft ? { kind: "review", skipped: new Set(), before: draft, advice } : null;
       setProposals(result);
-      remember("review", guidance, JSON.stringify(data.advice));
+      remember("review", guidance, JSON.stringify(advice));
       push(<CardRow>
-        <Occ4Review exclusions={result?.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} advice={data.advice as OccAdvice} draft={draft} onApply={picks => !!result && approve(result, picks)} />
+        <Occ4Review exclusions={result?.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} advice={advice} draft={draft} onApply={picks => !!result && approve(result, picks)} />
         <div className="occ4-chiprow">
           {(["refine", "simulate", "interview"] as const).map(intent =>
             <button type="button" className="occ4-chip" key={intent}
@@ -1005,7 +1000,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     sayBot("The attached documents have changed. Start a new request to use the current documents.");
     return true;
   }
-  async function goToStudio(view: "target" | "edit", studio: StudioSnapshot, target: ReturnType<typeof useTargetStore.getState>) {
+  async function goToStudio(view: "target" | "edit", studio: StudioSnapshot, target: ReturnType<typeof useTargetStore.getState>, benchmark?: CVData) {
     if (outdated() || requestLock.current || !draft) return;
     if (view === "target" && temporaryJob !== liveTemporaryJob.current) {
       sayBot("The job description’s retention setting changed. Run Simulate again before opening Studio.");
@@ -1014,7 +1009,8 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     const targetUnchanged = () => {
       const current = useTargetStore.getState();
       return view !== "target" || current.jd === target.jd && current.jobApplicationId === target.jobApplicationId &&
-        sameWorkspaceJobRef(current.workspaceJobRef, target.workspaceJobRef);
+        sameWorkspaceJobRef(current.workspaceJobRef, target.workspaceJobRef) &&
+        current.ideal === target.ideal && current.idealJd === target.idealJd && current.createdAt === target.createdAt;
     };
     const source = sourceRef.current;
     if (!targetUnchanged() || source.templateId !== templateId || liveDraftRef.current !== draft || !studioUnchanged(studio)) {
@@ -1043,13 +1039,21 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
         return sayBot("Your CV was saved, but Studio changed during the switch. Its local edits have been preserved. Reopen the saved CV from your library.");
       }
       adoptStudioResource(result.resource);
-      if (view === "target" && roleReady) useTargetStore.getState().setJobContext(description, jobRef, jobApplicationId);
+      if (view === "target" && roleReady) {
+        const store = useTargetStore.getState();
+        store.setJobContext(description, jobRef, jobApplicationId);
+        if (benchmark && (store.ideal !== benchmark || store.idealJd !== description)) {
+          const match = targetMatch(result.resource.data, benchmark, description);
+          store.setTarget(benchmark, description, match.score);
+          useCVStore.getState().setSkillSuggestions(match.gap.missingSkills, benchmark.skills);
+        }
+      }
       onOpenStudio(view === "target" ? V4_SIMULATE_HREF : V4_STUDIO_HREF);
     } catch {
       if (currentScope(scope)) sayBot("Couldn't open Studio. Your Copilot draft is intact; please try again.");
     } finally { setRunning(false); }
   }
-  function openInStudio(view: "target" | "edit") {
+  function openInStudio(view: "target" | "edit", benchmark?: CVData) {
     if (outdated() || !draft || requestLock.current) return;
     if (view === "target" && temporaryJob !== liveTemporaryJob.current) {
       sayBot("The job description’s retention setting changed. Run Simulate again before opening Studio.");
@@ -1063,12 +1067,13 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     const copyTemporaryJob = view === "target" && temporaryJob;
     const target = useTargetStore.getState();
     const switchJob = view === "target" && !!target.jd.trim() && (target.jd.trim() !== description.trim() || target.jobApplicationId !== jobApplicationId);
-    if (switchCv || copyTemporaryJob || saveDraft || switchJob) {
+    const switchBenchmark = !!benchmark && !!target.ideal && benchmark !== target.ideal;
+    if (switchCv || copyTemporaryJob || saveDraft || switchJob || switchBenchmark) {
       setPreviewOpen(false);
-      push(<CardRow>{renderStudioHandoff(view, switchCv, copyTemporaryJob, saveDraft, switchJob, () => void goToStudio(view, studio, target))}</CardRow>);
+      push(<CardRow>{renderStudioHandoff(view, switchCv, copyTemporaryJob, saveDraft, switchJob, switchBenchmark, () => void goToStudio(view, studio, target, benchmark))}</CardRow>);
       return;
     }
-    void goToStudio(view, studio, target);
+    void goToStudio(view, studio, target, benchmark);
   }
 
   // Templates are an action on the draft, not a specialist: the picker restyles
@@ -1110,7 +1115,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       if (!response.ok) return sayBot(typeof data?.error === "string" ? data.error : "Couldn't run the simulation — try again in a moment.");
       const result = data as MatchResult;
       setCoverage(result.coverage);
-      push(<CardRow>{renderSimulate(result, () => openInStudio("target"))}</CardRow>);
+      push(<CardRow>{renderSimulate(result, () => openInStudio("target"), () => void runFullSimulation(), useStudioBenchmark)}</CardRow>);
       remember("simulate", guidance, JSON.stringify(result));
       if (guidance) {
         try {
@@ -1131,6 +1136,39 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     } finally {
       setRunning(false);
     }
+  }
+
+  function showBenchmark(ideal: CVData) {
+    if (!draft) return;
+    const match = targetMatch(draft, ideal, description);
+    push(<CardRow>{renderFullBenchmark(draft, ideal, description, () => openInStudio("target", ideal))}</CardRow>);
+    remember("simulate", undefined, JSON.stringify({ score: match.score, metrics: match.metrics, gaps: match.gap.missingSkills }));
+  }
+
+  function useStudioBenchmark() {
+    if (outdated() || requestLock.current || !draft) return;
+    const scope = getStorageScopeState();
+    if (!currentScope(scope)) return;
+    const target = useTargetStore.getState();
+    if (!target.ideal || target.idealJd.trim() !== description.trim() || target.jd.trim() !== description.trim()) {
+      return sayBot("Studio has no current benchmark for this job description. Run a full simulation or load the matching job first.");
+    }
+    showBenchmark(target.ideal);
+  }
+
+  async function runFullSimulation() {
+    if (outdated() || requestLock.current || !draft || !roleReady) return;
+    const scope = getStorageScopeState();
+    if (!currentScope(scope)) return;
+    setRunning(true);
+    sayBot("Building an example ideal candidate. This uses your Studio simulation allowance.");
+    try {
+      const result = await requestIdealCandidate(description, "Copilot");
+      if (!currentScope(scope) || liveGrounding.current !== grounding || liveRevision.current !== revision) return;
+      if (!result.ok) return sayBot(`${result.title}: ${result.body}`);
+      showBenchmark(result.ideal);
+      void useUsageStore.getState().refresh();
+    } finally { setRunning(false); }
   }
 
   async function runCover(guidance?: TaskGuidance) {
@@ -1437,12 +1475,11 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     // The v4 Copilot follows the CV Studio's plan rules, however the action was asked for.
     const lock = intent in CHAT_ACTION_LABEL ? actionLock(plan, intent as ChatIntent) : null;
     if (lock) return push(<CardRow>{renderActionLock(CHAT_ACTION_LABEL[intent as ChatIntent], lock)}</CardRow>);
-    if (intent === "simulate" && plan !== "career") return push(<CardRow>{renderSimulateHandoff()}</CardRow>);
     if (intent in CHAT_ACTION_LABEL) {
       if (!ensureContext(intent, text)) return;
       setPending(null);
     }
-    if (intent === "simulate") return void runSimulate(guidanceFor(intent, text, previous));
+    if (intent === "simulate") return plan === "career" ? void runSimulate(guidanceFor(intent, text, previous)) : void runFullSimulation();
     if (intent === "review") return void runReview(guidanceFor(intent, text, previous));
     if (intent === "refine") return void runRefine(guidanceFor(intent, text, previous));
     if (intent === "match") return void runMatch();
@@ -2080,13 +2117,13 @@ function renderMatch(result: MatchResult): ReactNode {
 
 // Handoff card shown when a *different* CV is already open in Studio: confirm
 // before converging on the working draft so Studio is never silently overwritten.
-function renderStudioHandoff(view: "target" | "edit", replaceCv: boolean, copyTemporaryJob: boolean, saveDraft: boolean, switchJob: boolean, onConfirm: () => void): ReactNode {
+function renderStudioHandoff(view: "target" | "edit", replaceCv: boolean, copyTemporaryJob: boolean, saveDraft: boolean, switchJob: boolean, switchBenchmark: boolean, onConfirm: () => void): ReactNode {
   const where = view === "target" ? "the full simulation" : "the editor";
   return (
     <CopilotCard
       title="Open in Studio?"
       icon={<Spark />}
-      footer={<Button variant="primary" size="sm" onClick={onConfirm}>{replaceCv || switchJob ? "Switch & open" : copyTemporaryJob ? "Copy & open" : "Save & open"} {where}</Button>}
+      footer={<Button variant="primary" size="sm" onClick={onConfirm}>{replaceCv || switchJob || switchBenchmark ? "Switch & open" : copyTemporaryJob ? "Copy & open" : "Save & open"} {where}</Button>}
     >
       {replaceCv && <p className="occ4-advice-summary" style={{ margin: 0 }}>
         A different CV or draft is open in Studio. Your other saved CVs are not overwritten.
@@ -2095,6 +2132,7 @@ function renderStudioHandoff(view: "target" | "edit", replaceCv: boolean, copyTe
         Opening {where} saves this unsaved draft as a new private CV in your library.
       </p>}
       {switchJob && <p className="occ4-advice-summary" style={{ margin: 0 }}>Studio has a different job description or application selected. Opening the simulation replaces its local job context; the saved workspace job is unchanged.</p>}
+      {switchBenchmark && <p className="occ4-advice-summary" style={{ margin: 0 }}>Studio has another simulation. Opening this benchmark replaces the active simulation; no new run is charged.</p>}
       {copyTemporaryJob && <p className="occ4-advice-summary" style={{ margin: 0 }}>
         This job description is temporary in Copilot. Opening Studio copies it into Studio&rsquo;s saved settings on this device.
         Continue only if you want to keep it there.
@@ -2103,14 +2141,18 @@ function renderStudioHandoff(view: "target" | "edit", replaceCv: boolean, copyTe
   );
 }
 
-function renderSimulate(result: MatchResult, onStudio?: () => void): ReactNode {
+function renderSimulate(result: MatchResult, onStudio?: () => void, onFull?: () => void, onReuse?: () => void): ReactNode {
   const gaps = result.unverifiedTerms;
   return (
     <CopilotCard
       title="Simulate the gap"
       icon={<Spark />}
       tag={`${result.coverage}% covered`}
-      footer={onStudio && <Button variant="ghost" size="sm" onClick={onStudio}>See the full simulation in Studio →</Button>}
+      footer={<div className="occ4-chiprow">
+        {onFull && <Button variant="primary" size="sm" onClick={onFull}>Run full simulation</Button>}
+        {onReuse && <Button variant="ghost" size="sm" onClick={onReuse}>Use Studio benchmark</Button>}
+        {onStudio && <Button variant="ghost" size="sm" onClick={onStudio}>See the full simulation in Studio →</Button>}
+      </div>}
     >
       <div className="occ4-cov">
         <MatchRing value={result.coverage} tone="gold" size={96} label="coverage" />
@@ -2132,6 +2174,7 @@ function renderSimulate(result: MatchResult, onStudio?: () => void): ReactNode {
           </div>
         </div>
       )}
+      {onFull && <p className="occ4-disclaimer">Full simulation uses your plan allowance. Reusing the matching Studio benchmark does not start another run.</p>}
       <p className="occ4-disclaimer">
         A deterministic keyword model of the role, not an AI hiring prediction. A missing term is a prompt
         to add evidence, not proof you lack the skill.
@@ -2219,11 +2262,22 @@ function renderNoReplies(cap: number | null, monthly: boolean): ReactNode {
   );
 }
 
-function renderSimulateHandoff(): ReactNode {
+function renderFullBenchmark(cv: CVData, ideal: CVData, jd: string, openStudio: () => void): ReactNode {
+  const match = targetMatch(cv, ideal, jd);
+  const skills = rankMissingSkills(cv, ideal, jd);
+  const sections = rankMissingSections(cv, ideal, jd);
   return (
-    <CopilotCard title="Simulate runs in the CV Studio" icon={<Spark />}>
-      <p className="occ4-advice-summary">Simulate compares your CV with an ideal candidate for the role, and uses your plan&apos;s simulations. Open it in the Studio to run it.</p>
-      <div className="occ4-rec-apply"><Link className="occ4-pv-toggle" href={V4_SIMULATE_HREF}>Open Simulate</Link></div>
+    <CopilotCard title="Full simulation benchmark" icon={<Spark />} footer={<Button variant="primary" size="sm" onClick={openStudio}>Open benchmark in Studio</Button>}>
+      <div className="occ4-cov"><MatchRing value={match.score} tone="gold" size={96} label="match" />
+        <p>Compared with a synthetic ideal candidate for {ideal.basics.title || "this role"}.</p></div>
+      <div className="occ4-terms">{match.metrics.map(metric => <div key={metric.key}><b>{metric.label}</b> {metric.score}% <small>{metric.hint}</small></div>)}</div>
+      <div className="occ4-terms"><b>Highest-impact gaps</b>
+        {!skills.length && !sections.length ? <p>No gaps found against this benchmark.</p> : <ul>
+          {skills.map(item => <li key={item.skill}>{item.skill}{item.impact > 0 ? ` (+${item.impact} pts)` : ""}</li>)}
+          {sections.map(item => <li key={item.key}>{SECTION_LABELS[item.key]} section{item.impact > 0 ? ` (+${item.impact} pts)` : ""}</li>)}
+        </ul>}
+      </div>
+      <p className="occ4-disclaimer">Orire guidance, not an employer or ATS assessment or hiring probability. The benchmark is synthetic; add only evidence from your own experience. Your CV has not changed.</p>
     </CopilotCard>
   );
 }
