@@ -1,5 +1,7 @@
 import type { Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { test, expect, signIn } from "./fixtures";
+import { sampleCV } from "../src/lib/cv/sample";
 
 function nextSave(page: Page) {
   return page.waitForResponse(response => response.url().endsWith("/api/occ/conversations")
@@ -38,20 +40,332 @@ test.describe("v4 Copilot", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  test("the Copilot is its own menu item and the header switch moves between it and the Studio", async ({ page }) => {
+  test("Copilot stays mounted across dock, expansion, navigation and close", async ({ page }, testInfo) => {
     await openCopilot(page);
-    const menu = page.getByRole("navigation", { name: "Orire" });
-    await expect(menu.getByRole("link", { name: "Copilot" })).toHaveAttribute("aria-current", "page");
-    const toggle = page.getByRole("switch", { name: "Copilot" });
-    await expect(toggle).toHaveAttribute("aria-checked", "true");
-
-    await toggle.click();
+    const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await expect(page.getByRole("dialog", { name: "Career Copilot" })).toBeVisible();
+    await composer.fill("Continue this draft later");
+    await page.getByRole("button", { name: "Dock Copilot" }).click();
     await expect(page).toHaveURL(/\/app\/studio$/);
+    const dock = page.getByRole("complementary", { name: "Career Copilot" });
+    const launcher = page.getByRole("button", { name: "Copilot", exact: true });
+    const menu = page.getByRole("navigation", { name: "Orire", exact: true });
+    await expect(dock).toBeVisible();
+    await expect(launcher).toHaveAttribute("aria-expanded", "true");
+    await expect(composer).toHaveValue("Continue this draft later");
     await expect(menu.getByRole("link", { name: "CV Studio" })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("switch", { name: "Copilot" })).toHaveAttribute("aria-checked", "false");
+    await testInfo.attach("standalone-copilot-docked-studio", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    for (const [label, path] of [["Home", "/app"], ["Version library", "/app/library"], ["Export", "/app/export"]]) {
+      await menu.getByRole("link", { name: label, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(path + "$"));
+      await expect(dock).toBeVisible();
+      await expect(composer).toHaveValue("Continue this draft later");
+    }
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await expect(page.getByRole("dialog", { name: "Career Copilot" })).toBeVisible();
+    await expect(page).toHaveURL(/\/app\/export$/);
+    await testInfo.attach("standalone-copilot-expanded", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(composer).toBeHidden();
+    await expect(launcher).toBeFocused();
+    await launcher.click();
+    await expect(composer).toHaveValue("Continue this draft later");
+    await expect(dock).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("dialog", { name: "Career Copilot" })).toBeVisible();
+    await expect(composer).toHaveValue("Continue this draft later");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await testInfo.attach("standalone-copilot-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(launcher).toBeFocused();
+    await expect(page).toHaveURL(/\/app\/export$/);
+  });
 
-    await page.getByRole("switch", { name: "Copilot" }).click();
-    await expect(page).toHaveURL(/\/app\/copilot$/);
+  test("Studio and Copilot keep separate PDF render targets when both are mounted", async ({ page, db, e2eUser }) => {
+    const document = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Studio CV", data: JSON.parse(JSON.stringify(sampleCV)),
+    } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: document.id } });
+    await openCopilot(page);
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    const copilotPaper = page.locator("#copilot-cv-paper");
+    await expect(copilotPaper).toContainText("Jane Example");
+    await page.getByRole("button", { name: "Dock Copilot" }).click();
+    await page.getByRole("navigation", { name: "Orire", exact: true }).getByRole("link", { name: "Export", exact: true }).click();
+    const studioPaper = page.locator("#cv-paper");
+    await expect(studioPaper).toHaveCount(1);
+    await expect(copilotPaper).toHaveCount(1);
+    await expect(studioPaper).toContainText(sampleCV.basics.fullName);
+    await expect(copilotPaper).toContainText("Jane Example");
+    await expect(studioPaper).not.toContainText("Jane Example");
+  });
+
+  test("Studio and Copilot read and update the very same saved CV", async ({ page, db, e2eUser }, testInfo) => {
+    const cv = { ...sampleCV, basics: { ...sampleCV.basics, summary: "Original Studio summary for shared CV" } };
+    const doc = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Shared Studio CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)),
+    } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    // Start in Studio to observe cloud hydration, then open the full Copilot.
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(cv.basics.summary);
+    const liveEdit = page.getByRole("switch", { name: "Live edit" });
+    await liveEdit.click();
+    await expect(liveEdit).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    const useStudio = async () => {
+      await page.getByRole("button", { name: "Tools and attachments" }).click();
+      await page.getByRole("menuitem", { name: "Use saved Studio CV" }).click();
+    };
+    await useStudio();
+    const preview = page.getByRole("complementary", { name: "Working CV preview" });
+    await expect(preview).toContainText("Shared Studio CV");
+    await expect(preview).toContainText("Saved CV");
+    await expect(page.locator("#copilot-cv-paper")).toContainText(cv.basics.summary);
+    await expect(preview.locator("[contenteditable=true]")).toHaveCount(0);
+    await expect(page.locator("#copilot-cv-paper [contenteditable=true]")).toHaveCount(0);
+    await preview.getByRole("button", { name: "Edit", exact: true }).click();
+    const summary = preview.getByRole("textbox", { name: "Professional summary", exact: true });
+    const updated = "Updated in Copilot without duplicating the Studio CV.";
+    await summary.fill(updated);
+    await summary.blur();
+    await expect(preview).toContainText("Unsaved changes");
+    await testInfo.attach("shared-cv-update-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(preview.getByRole("button", { name: "Update saved CV" })).toBeInViewport();
+    await testInfo.attach("shared-cv-update-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await preview.getByRole("button", { name: "Update saved CV" }).click();
+    await expect(preview).toContainText("Saved CV");
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: updated } });
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+    await preview.getByRole("button", { name: "Studio →" }).click();
+    await expect(page.getByRole("complementary", { name: "Career Copilot" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(updated);
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await page.getByRole("group", { name: "Template" }).getByRole("button", { name: "Noir", exact: true }).click();
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).template).toBe("noir");
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await useStudio();
+    await expect(preview).toContainText("Saved CV");
+    await expect(page.locator("#copilot-cv-paper")).toContainText(updated);
+    await expect(page.locator("#copilot-cv-paper .nr-summary")).toContainText(updated);
+    const latest = await db.document.findUniqueOrThrow({ where: { id: doc.id } });
+    expect(latest.template).toBe("noir");
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(doc.id);
+  });
+
+  test("Studio and Copilot share the current job and linked application both ways", async ({ page, db, e2eUser }, testInfo) => {
+    const app = await db.occApplication.create({ data: { userId: e2eUser.id, company: "Example Payments", role: "Backend Engineer" } });
+    const first = "Backend engineer experienced with Java, Kotlin, SQL and secure payment services.";
+    const second = first + " Experience with distributed systems is preferred.";
+    await page.goto("/app/studio/simulate");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Prepare a job description" })).toBeVisible();
+    const studio = page.getByRole("region", { name: "Workspace job" });
+    const job = page.getByPlaceholder("Paste the full job posting here.");
+    await job.fill(first);
+    await studio.getByLabel("Linked application (optional)").selectOption(app.id);
+    await studio.getByRole("button", { name: "Save to workspace" }).click();
+    await expect(studio.getByText("Saved to your workspace.", { exact: true })).toBeVisible();
+    const initial = await db.workspaceJob.findUniqueOrThrow({ where: { userId: e2eUser.id } });
+    expect(initial.description).toBe(first);
+    expect(initial.applicationId).toBe(app.id);
+    await testInfo.attach("shared-job-studio-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await openJob(page);
+    const editor = page.getByRole("group", { name: "Job attachment" });
+    const panel = editor.getByRole("region", { name: "Workspace job" });
+    await panel.getByRole("button", { name: "Workspace job options" }).click();
+    await panel.getByRole("button", { name: "Use saved workspace job" }).click();
+    const field = editor.getByPlaceholder("…or paste the role's job description");
+    await expect(field).toHaveValue(first);
+    await expect(panel.getByLabel("Linked application (optional)")).toHaveValue(app.id);
+    await field.fill(second);
+    await testInfo.attach("shared-job-copilot-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await panel.getByRole("button", { name: "Update workspace job" }).scrollIntoViewIfNeeded();
+    await expect(panel.getByRole("button", { name: "Update workspace job" })).toBeInViewport();
+    await testInfo.attach("shared-job-copilot-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await panel.getByRole("button", { name: "Update workspace job" }).click();
+    await expect(panel.getByText("Saved to your workspace.", { exact: true })).toBeVisible();
+    const updated = await db.workspaceJob.findUniqueOrThrow({ where: { userId: e2eUser.id } });
+    expect(updated.id).toBe(initial.id);
+    expect(updated.description).toBe(second);
+    expect(updated.applicationId).toBe(app.id);
+    await editor.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(job).toHaveValue(first);
+    await studio.getByRole("button", { name: "Use saved workspace job" }).click();
+    await studio.getByRole("button", { name: "Replace local job" }).click();
+    await expect(job).toHaveValue(second);
+    await expect(studio.getByLabel("Linked application (optional)")).toHaveValue(app.id);
+    expect(await db.workspaceJob.count({ where: { userId: e2eUser.id } })).toBe(1);
+  });
+
+  test("workspace job rejects stale writes and foreign applications and detaches removed applications", async ({ page, db, e2eUser }) => {
+    const foreign = await db.user.create({ data: { name: "Other workspace owner" } });
+    try {
+      const theirApp = await db.occApplication.create({ data: { userId: foreign.id, company: "Private employer" } });
+      const app = await db.occApplication.create({ data: { userId: e2eUser.id, company: "My employer" } });
+      const url = "/api/v4/workspace-job";
+      const headers = { "X-Orire-Actor": e2eUser.id };
+      const content = { description: "Senior engineer responsible for distributed application services.", applicationId: app.id };
+      expect((await page.request.put(url, { data: { expected: null, content } })).status()).toBe(403);
+      expect((await page.request.put(url, { headers, data: { expected: null, content: { ...content, applicationId: theirApp.id } } })).status()).toBe(404);
+      const writes = await Promise.all([page.request.put(url, { headers, data: { expected: null, content } }), page.request.put(url, { headers, data: { expected: null, content } })]);
+      expect(writes.map(r => r.status()).sort()).toEqual([200, 409]);
+      const read = await page.request.get(url);
+      expect(read.headers()["cache-control"]).toContain("no-store");
+      const view = await read.json();
+      expect(view.applications.map((a: { id: string }) => a.id)).toEqual([app.id]);
+      const expected = { id: view.job.id, updatedAt: view.job.updatedAt };
+      expect((await page.request.put(url, { headers, data: { expected, content: { ...content, applicationId: theirApp.id } } })).status()).toBe(404);
+      expect((await page.request.delete("/api/occ/applications/" + app.id)).status()).toBe(200);
+      const detached = (await (await page.request.get(url)).json()).job;
+      expect(detached).toMatchObject({ id: expected.id, description: content.description, applicationId: null });
+      expect(detached.updatedAt).not.toBe(expected.updatedAt);
+      expect((await page.request.put(url, { headers, data: { expected, content: { ...content, applicationId: null } } })).status()).toBe(409);
+      expect(await db.workspaceJob.count({ where: { userId: foreign.id } })).toBe(0);
+    } finally { await db.user.delete({ where: { id: foreign.id } }); }
+  });
+
+  test("saving a temporary chat job to the workspace requires separate consent", async ({ page, db, e2eUser }) => {
+    await openCopilot(page);
+    await openJob(page);
+    const editor = page.getByRole("group", { name: "Job attachment" });
+    await editor.getByPlaceholder("…or paste the role's job description").fill("Software engineer responsible for designing secure payment services.");
+    const retention = editor.getByLabel("Save this job description with the chat");
+    await retention.uncheck();
+    const panel = editor.getByRole("region", { name: "Workspace job" });
+    await panel.getByRole("button", { name: "Workspace job options" }).click();
+    await panel.getByRole("button", { name: "Save to workspace" }).click();
+    await expect(panel.getByRole("group", { name: "Confirm workspace job action" })).toContainText("separately");
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(await db.workspaceJob.count({ where: { userId: e2eUser.id } })).toBe(0);
+    await panel.getByRole("button", { name: "Save to workspace" }).click();
+    await panel.getByRole("button", { name: "Confirm workspace save" }).click();
+    await expect(panel.getByText("Saved to your workspace.", { exact: true })).toBeVisible();
+    await expect(retention).not.toBeChecked();
+    expect(await db.workspaceJob.count({ where: { userId: e2eUser.id } })).toBe(1);
+    await editor.getByRole("button", { name: "Done", exact: true }).click();
+  });
+
+  test("opening an unsaved Copilot CV switches Studio without overwriting its saved CV", async ({ page, db, e2eUser }, testInfo) => {
+    const keep = { ...sampleCV, basics: { ...sampleCV.basics, summary: "Unique saved Studio content to preserve" } };
+    const doc = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Keep this Studio CV", data: JSON.parse(JSON.stringify(keep)),
+    } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(keep.basics.summary);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.locator(".occ4-head .occ4-pv-toggle").click();
+    await page.getByRole("button", { name: "Studio →" }).click();
+    await expect(page.getByText("Open in Studio?", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Your other saved CVs are not overwritten/)).toBeVisible();
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+    await testInfo.attach("shared-cv-handoff-confirmation", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Switch & open the editor" }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText("Jane Example");
+    await expect.poll(async () => await db.document.count({ where: { userId: e2eUser.id } })).toBe(2);
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(keep);
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).not.toBe(doc.id);
+  });
+
+  test("an earlier library card cannot discard a later unsaved CV without consent", async ({ page, db, e2eUser }) => {
+    await db.document.create({ data: {
+      userId: e2eUser.id, title: "Saved library CV", data: JSON.parse(JSON.stringify(sampleCV)),
+    } });
+    await openCopilot(page);
+    await page.getByRole("button", { name: "Tools and attachments" }).click();
+    await page.getByRole("menuitem", { name: "Choose from library" }).click();
+    const saved = page.locator(".occ4-lib-row").filter({ hasText: "Saved library CV" });
+    await expect(saved).toBeVisible();
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText("Jane Example");
+    await saved.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(page.getByText("Replace the Copilot draft?", { exact: true })).toBeVisible();
+    await expect(page.locator("#copilot-cv-paper")).toContainText("Jane Example");
+    await page.getByRole("button", { name: "Open saved CV", exact: true }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(sampleCV.basics.fullName);
+  });
+
+  test("shared CV writes are revision checked, owner scoped and never overwrite on activation", async ({ page, db, e2eUser }) => {
+    const url = "/api/v4/cv-resources";
+    const headers = { "X-Orire-Actor": e2eUser.id };
+    expect((await page.request.post(url, { data: {}, headers: { "X-Orire-Actor": "other" } })).status()).toBe(403);
+    const content = { data: sampleCV, template: "aurora" };
+    const created = await page.request.post(url, { headers, data: { content, title: "Original", activate: true, expectedActive: null } });
+    expect(created.status()).toBe(201);
+    const first = (await created.json()).resource;
+    const expected = { id: first.id, updatedAt: first.updatedAt };
+    const next = { data: { ...sampleCV, basics: { ...sampleCV.basics, summary: "Updated from Copilot" } }, template: "noir" };
+    const write = await page.request.patch(url, { headers, data: { expected, content: next } });
+    expect(write.status()).toBe(200);
+    const current = (await write.json()).resource;
+    expect(current).toMatchObject({ id: first.id, title: "Original", ...next });
+    expect((await page.request.patch(url, { headers, data: { expected, content } })).status()).toBe(409);
+    expect((await page.request.post(url, { headers, data: { content, title: "Stale switch", activate: true, expectedActive: expected } })).status()).toBe(409);
+    expect((await page.request.patch(url, { headers, data: { expected, content: { ...content, template: "unknown" } } })).status()).toBe(400);
+    const createdCopy = await page.request.post(url, { headers, data: { content, title: "Independent version" } });
+    const copy = (await createdCopy.json()).resource;
+    expect(createdCopy.status()).toBe(201);
+    expect((await page.request.get(url).then(r => r.json())).resource.id).toBe(first.id);
+    expect((await page.request.put(url, { headers, data: { expected: { id: copy.id, updatedAt: copy.updatedAt }, expectedActive: { id: current.id, updatedAt: current.updatedAt } } })).status()).toBe(200);
+    expect((await page.request.get(url).then(r => r.json())).resource.id).toBe(copy.id);
+    expect((await page.request.get(url + "?id=" + first.id).then(r => r.json())).resource.data).toEqual(next.data);
+    const stranger = await db.user.create({ data: { name: "Separate CV owner" } });
+    try {
+      const other = await db.document.create({ data: { userId: stranger.id, title: "Private", data: JSON.parse(JSON.stringify(sampleCV)) } });
+      const foreign = { id: other.id, updatedAt: other.updatedAt.toISOString() };
+      expect((await page.request.get(url + "?id=" + other.id)).status()).toBe(404);
+      expect((await page.request.patch(url, { headers, data: { expected: foreign, content: next } })).status()).toBe(404);
+      expect((await page.request.put(url, { headers, data: { expected: foreign, expectedActive: null } })).status()).toBe(404);
+      expect((await db.document.findUniqueOrThrow({ where: { id: other.id } })).data).toEqual(sampleCV);
+      expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(2);
+    } finally { await db.user.delete({ where: { id: stranger.id } }); }
+  });
+
+  test("an in-flight reply survives close and reopen without a duplicate request", async ({ page }) => {
+    let requests = 0;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/occ/chat", async route => {
+      requests++;
+      await pending;
+      await route.fulfill({ json: { intent: null, reply: "Your conversation is still here." } });
+    });
+    try {
+      await openCopilot(page);
+      await page.getByRole("button", { name: "Dock Copilot" }).click();
+      const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+      await composer.fill("What should I focus on this week?");
+      await composer.press("Enter");
+      await expect.poll(() => requests).toBe(1);
+      await page.getByRole("button", { name: "Expand Copilot" }).click();
+      await page.getByRole("button", { name: "Close Copilot" }).click();
+      await expect(composer).toBeHidden();
+      release();
+      await page.getByRole("button", { name: "Copilot", exact: true }).click();
+      await expect(page.getByText("Your conversation is still here.", { exact: true })).toBeVisible();
+      expect(requests).toBe(1);
+    } finally { release(); }
   });
 
   test("a message with no keyword gets a model reply and a button for the action it suggests", async ({ page }) => {
@@ -226,10 +540,12 @@ test.describe("v4 Copilot", () => {
     const field = page.getByRole("textbox", { name: "CV text" });
     const role = page.getByRole("textbox", { name: "Job description" });
     await input.fill("Keep this draft");
+    await expect(input).toHaveValue("Keep this draft");
     await openJob(page);
     await expect(field).toHaveCount(0);
     await role.fill(job);
     await button("Done").click();
+    await expect(input).toHaveValue("Keep this draft");
     await expect(button("Preview CV")).toHaveCount(0);
     await openContext(page);
     await expect(role).toHaveCount(0);
@@ -286,6 +602,113 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByText("Refine — suggested edits")).toBeVisible();
     expect(calls).toBe(1);
     expect(matches).toBe(0);
+  });
+
+  test("explicit specialist switching cancels the previous pending action and respects job-only context", async ({ page }, testInfo) => {
+    const job = "We are hiring a backend engineer. Responsibilities include Java services and database development.";
+    const cv = "Jane Example\nSoftware Engineer\nSummary\nDeveloped Java payment services for clients.\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL";
+    const reviews: Array<{ cv: string; description: string; general: boolean; guidance: unknown }> = [];
+    let letters = 0;
+    await page.route("**/api/occ/advise", async route => {
+      reviews.push(route.request().postDataJSON());
+      await route.fulfill({ json: { advice: { summary: "Review result " + reviews.length, recommendations: [], nextSteps: [] } } });
+    });
+    await page.route("**/api/ai/cover-letter", async route => {
+      letters++;
+      expect(route.request().postDataJSON()).toMatchObject({ jobDescription: job });
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ opening: "New cover letter", body: ["I build Java services."], closing: "Thank you.", signoff: "Regards," }) } });
+    });
+    await openCopilot(page);
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    const mode = async (label: string) => {
+      await page.getByRole("button", { name: /^Agent: / }).click();
+      await page.getByRole("menuitemradio", { name: new RegExp("^" + label) }).click();
+    };
+    await openJob(page);
+    await page.getByPlaceholder("…or paste the role's job description").fill(job);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await mode("Cover Letter");
+    await input.fill("Write a concise application letter.");
+    await send.click();
+    await expect(page.getByRole("button", { name: "Add CV", exact: true })).toBeVisible();
+    await mode("CV Review");
+    await expect(page.getByRole("button", { name: "Cancel request" })).toHaveCount(0);
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill(cv);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    // Selecting a mode or attaching a CV never launches a specialist on its own.
+    expect(letters).toBe(0);
+    expect(reviews).toHaveLength(0);
+    await input.fill("Focus on backend skills.");
+    await send.click();
+    await expect(page.getByText("Review result 1", { exact: true })).toBeVisible();
+    expect(reviews[0]).toMatchObject({ description: job, general: false, guidance: { instruction: "Focus on backend skills." } });
+    await page.getByRole("button", { name: "Remove job description" }).click();
+    await input.fill("Make it shorter");
+    await send.click();
+    await expect(page.getByText("Review result 2", { exact: true })).toBeVisible();
+    expect(reviews[1]).toMatchObject({ description: "", general: true, guidance: { instruction: "Make it shorter" } });
+    expect(reviews[1].guidance).toEqual({ instruction: "Make it shorter" });
+    await mode("Cover Letter");
+    await send.click();
+    await expect(page.getByRole("button", { name: "Add job description", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel request" }).click();
+    await openJob(page);
+    await page.getByPlaceholder("…or paste the role's job description").fill(job);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    expect(letters).toBe(0);
+    await send.click();
+    await expect(page.getByText("New cover letter", { exact: true })).toBeVisible();
+    expect(letters).toBe(1);
+    await testInfo.attach("specialist-context-matrix", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
+  test("editing and undoing a working CV isolate Auto history from previous evidence", async ({ page, db, e2eUser }, testInfo) => {
+    const original = "Developed payment services in Java for Alpha clients.";
+    const edited = "Developed payment services in Kotlin for Beta clients.";
+    const requests: Array<{ cv?: string; history: Array<{ text: string }> }> = [];
+    await page.route("**/api/occ/chat", async route => {
+      requests.push(route.request().postDataJSON());
+      await route.fulfill({ json: { intent: requests.length === 1 ? "review" : null, reply: "Context response " + requests.length } });
+    });
+    await openCopilot(page);
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nSummary\n" + original + "\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    async function ask(text: string, n: number) {
+      await box.fill(text);
+      await box.press("Enter");
+      await expect(page.getByText("Context response " + n, { exact: true })).toBeVisible();
+    }
+    await ask("What should I focus on?", 1);
+    await expect(page.getByText("Context response 1", { exact: true })).toBeVisible();
+    await page.locator(".occ4-head .occ4-pv-toggle").click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const field = page.getByRole("textbox", { name: "Professional summary", exact: true });
+    await expect(field).toHaveValue(original);
+    await field.fill(edited);
+    await field.blur();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(edited);
+    await ask("What should I focus on now?", 2);
+    expect(requests[1].history).toEqual([]);
+    expect(requests[1].cv).toContain(edited);
+    expect(requests[1].cv).not.toContain(original);
+    await expect(page.getByText("Context response 1", { exact: true })).toHaveCount(1);
+    await page.locator(".occ4-thread").getByRole("button", { name: "Review my CV", exact: true }).click();
+    await expect(page.getByText("The attached documents have changed. Start a new request to use the current documents.", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(original);
+    await ask("What should I focus on after undo?", 3);
+    expect(requests[2].cv).toContain(original);
+    expect(requests[2].cv).not.toContain(edited);
+    expect(requests[2].history.map(m => m.text)).not.toContain("Context response 2");
+    await expect.poll(async () => {
+      const row = await db.occConversation.findFirst({ where: { userId: e2eUser.id }, select: { historyStart: true } });
+      return row?.historyStart ?? 0;
+    }).toBeGreaterThanOrEqual(4);
+    await testInfo.attach("edited-context-boundary", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
   test("interview practice can start with neither document", async ({ page }) => {
@@ -417,6 +840,67 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("reduced-motion-keyboard-focus", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  test("mobile history drawer keeps keyboard focus and delete confirmation defaults to keeping the chat", async ({ page, db, e2eUser }, testInfo) => {
+    await db.occConversation.create({ data: {
+      userId: e2eUser.id, title: "Keyboard delete fixture",
+      messages: { create: { sequence: 0, sender: "OCC", text: "Synthetic history" } },
+    } });
+    await openCopilot(page);
+    const log = page.getByRole("log", { name: "Conversation messages" });
+    await expect(log).toHaveAttribute("aria-live", "polite");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const opener = page.getByRole("button", { name: "Conversations", exact: true });
+    await opener.press("Enter");
+    const drawer = page.getByRole("dialog", { name: "Conversations" });
+    const close = drawer.getByRole("button", { name: "Close conversations" });
+    const remove = drawer.getByRole("button", { name: "Delete Keyboard delete fixture" });
+    await expect(close).toBeFocused();
+    await expect(drawer).toHaveAttribute("aria-modal", "true");
+    await expect(page.locator(".v4-cop-content")).toHaveAttribute("inert", "");
+    await expect(remove).toBeVisible();
+    await close.press("Shift+Tab");
+    await expect(drawer.locator(":focus")).toHaveCount(1);
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await remove.press("Enter");
+    const keep = drawer.getByRole("button", { name: "Keep chat" });
+    await expect(keep).toBeFocused();
+    const audit = await new AxeBuilder({ page }).include(".v4-cop-panel")
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    await testInfo.attach("mobile-history-wcag.json", { body: JSON.stringify(audit, null, 2), contentType: "application/json" });
+    expect(audit.violations, JSON.stringify(audit.violations, null, 2)).toEqual([]);
+    await testInfo.attach("mobile-history-delete-keyboard", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await keep.press("Enter");
+    await expect(remove).toBeFocused();
+    await expect(drawer.getByRole("button", { name: "Keyboard delete fixture", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+    await expect(page.locator(".v4-cop-content")).not.toHaveAttribute("inert", "");
+    await opener.press("Enter");
+    await drawer.getByRole("button", { name: "Keyboard delete fixture", exact: true }).click();
+    await expect(opener).toBeFocused();
+    await expect(log).toContainText("Synthetic history");
+    // A mobile-to-desktop resize must not leave the conversation inert.
+    await opener.press("Enter");
+    await expect(close).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.getByRole("navigation", { name: "Copilot", exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message the Career Copilot" })).toBeFocused();
+    await testInfo.attach("desktop-history-keyboard-restored", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.route("**/api/occ/chat", route => route.fulfill({ json: { intent: null, reply: "Focus on one clear example." } }));
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await input.fill("What should I focus on?");
+    await input.press("Enter");
+    await expect(log).toContainText("Focus on one clear example.");
+    await page.getByRole("button", { name: "Agent: Auto" }).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    const desktopAudit = await new AxeBuilder({ page }).include(".v4-cop-body")
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    await testInfo.attach("desktop-copilot-wcag.json", { body: JSON.stringify(desktopAudit, null, 2), contentType: "application/json" });
+    expect(desktopAudit.violations, JSON.stringify(desktopAudit.violations, null, 2)).toEqual([]);
+    await testInfo.attach("desktop-copilot-contrast", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
   test("custom instructions survive document collection and follow-ups", async ({ page }, testInfo) => {
     const brief = "Write a friendly letter under 150 words";
     const requests: { guidance: { instruction: string; previousResult?: string } }[] = [];
@@ -454,7 +938,7 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByText("Letter version 2", { exact: true })).toHaveCount(0);
   });
 
-  test("Simulate answers a custom perspective alongside measured coverage", async ({ page }) => {
+  test("Simulate answers a custom perspective alongside measured coverage", async ({ page }, testInfo) => {
     const instruction = "What would a technical recruiter notice?";
     await page.route("**/api/occ/advise", async route => {
       expect(route.request().postDataJSON()).toMatchObject({ guidance: { instruction }, perspective: "simulation" });
@@ -466,6 +950,7 @@ test.describe("v4 Copilot", () => {
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await openJob(page);
     await page.getByPlaceholder("…or paste the role's job description").fill("We are hiring a backend engineer. Responsibilities include Java services and database development.");
+    await page.getByLabel("Save this job description with the chat").uncheck();
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await page.getByRole("button", { name: "Agent: Auto" }).click();
     await page.getByRole("menuitemradio", { name: /^Simulate/ }).click();
@@ -474,6 +959,269 @@ test.describe("v4 Copilot", () => {
     await box.press("Enter");
     await expect(page.getByText("The CV mentions Java services.", { exact: true })).toBeVisible();
     await expect(page.locator(".occ4-thread").getByText(/% covered/)).toBeVisible();
+    await page.getByRole("button", { name: "See the full simulation in Studio →" }).click();
+    await expect(page.getByText(/This job description is temporary in Copilot/)).toBeVisible();
+    await expect(page.getByText(/saves this unsaved draft as a new private CV/)).toBeVisible();
+    await expect(page).toHaveURL(/\/app\/copilot$/);
+    await expect(page.getByRole("button", { name: /(?:Copy|Switch) & open the full simulation/ })).toBeVisible();
+    await testInfo.attach("temporary-job-studio-consent", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
+  test("full simulation can be reused and transferred across Studio and Copilot without a second paid request", async ({ page, db, e2eUser }, testInfo) => {
+    const cv = { ...sampleCV, basics: { ...sampleCV.basics, summary: "My real experience in product design." } };
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Benchmark CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const posting = "Senior product designer with research, accessibility and Kubernetes experience.";
+    let requests = 0;
+    await page.route("**/api/ai/simulate", async route => {
+      expect(route.request().postDataJSON().jobDescription).toBe(posting);
+      requests++;
+      const ideal = { ...sampleCV, basics: { ...sampleCV.basics, fullName: "Ideal Candidate", title: `Benchmark ${requests}` }, skills: [...sampleCV.skills, { id: "new-skill", category: "Tools", items: ["Kubernetes"] }] };
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify(ideal) } });
+    });
+    await page.goto("/app/studio/simulate");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(consent).toBeHidden();
+    await expect(page.getByText("Using: Benchmark CV", { exact: true })).toBeVisible();
+    await page.getByPlaceholder("Paste the full job posting here.").fill(posting);
+    await page.getByRole("button", { name: "Run simulation", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Biggest wins" })).toBeVisible();
+    expect(requests).toBe(1);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await page.getByRole("button", { name: "Tools and attachments" }).click();
+    await page.getByRole("menuitem", { name: "Use saved Studio CV" }).click();
+    await expect(page.getByRole("complementary", { name: "Working CV preview" })).toContainText("Benchmark CV");
+    await page.getByRole("button", { name: "Close preview", exact: true }).click();
+    await openJob(page);
+    await page.getByPlaceholder("…or paste the role's job description").fill(posting);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await composer.fill("Simulate fit");
+    await composer.press("Enter");
+    await expect(page.getByRole("button", { name: "Use Studio benchmark", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Use Studio benchmark", exact: true }).click();
+    await expect(page.getByText("Full simulation benchmark", { exact: true })).toHaveCount(1);
+    await expect(page.getByText(/synthetic ideal candidate for Benchmark 1/)).toBeVisible();
+    expect(requests).toBe(1);
+    await page.getByRole("button", { name: "Run full simulation", exact: true }).click();
+    await expect(page.getByText(/synthetic ideal candidate for Benchmark 2/)).toBeVisible();
+    expect(requests).toBe(2);
+    const benchmarkRing = page.getByRole("img", { name: "80% match", exact: true }).last();
+    await expect(benchmarkRing).toContainText("80%");
+    await page.getByText("Full simulation benchmark", { exact: true }).last().scrollIntoViewIfNeeded();
+    await testInfo.attach("copilot-full-benchmark-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const open = page.getByRole("button", { name: "Open benchmark in Studio", exact: true }).last();
+    await open.scrollIntoViewIfNeeded();
+    await expect(open).toBeInViewport();
+    await testInfo.attach("copilot-full-benchmark-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open.click();
+    await expect(page.getByText(/Opening this benchmark replaces the active simulation/)).toBeVisible();
+    await page.getByRole("button", { name: "Switch & open the full simulation", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Biggest wins" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Benchmark 2", exact: true })).toBeVisible();
+    expect(requests).toBe(2);
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: cv.basics.summary, fullName: cv.basics.fullName } });
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+  });
+
+  test("Copilot exports the benchmark and previews a voice rewrite without replacing the CV", async ({ page, db, e2eUser }, testInfo) => {
+    const original = "Developed Java payment services for clients.";
+    const wording = "Developed payment services using Java for clients.";
+    const cv = { ...sampleCV, basics: { ...sampleCV.basics, summary: original } };
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Voice rewrite CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    let simulations = 0, rewrites = 0;
+    await page.route("**/api/ai/simulate", async route => {
+      simulations++;
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ ...sampleCV, basics: { ...sampleCV.basics, title: "Payment Engineer" } }) } });
+    });
+    await page.route("**/api/ai/retone", async route => {
+      rewrites++;
+      expect(route.request().postDataJSON()).toMatchObject({ cv: { basics: { summary: original } }, tone: { label: "Technical" } });
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ title: "Unapproved headline", summary: wording, skills: [{ category: "Other", items: ["Invented skill"] }] }) } });
+    });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(original);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await page.getByRole("button", { name: "Tools and attachments" }).click();
+    await page.getByRole("menuitem", { name: "Use saved Studio CV" }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(original);
+    await page.getByRole("button", { name: "Close preview", exact: true }).click();
+    await openJob(page);
+    await page.getByPlaceholder("…or paste the role's job description").fill("Backend engineer with Java payment services and relational database experience.");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await composer.fill("Simulate fit");
+    await composer.press("Enter");
+    await page.getByRole("button", { name: "Run full simulation", exact: true }).click();
+    const benchmark = page.locator(".or-rcard").filter({ has: page.getByText("Full simulation benchmark", { exact: true }) });
+    await expect(benchmark.getByRole("button", { name: "Preview Technical rewrite" })).toBeVisible();
+    await benchmark.getByRole("button", { name: "Gap report (PDF)", exact: true }).scrollIntoViewIfNeeded();
+    await testInfo.attach("batch5-benchmark-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await benchmark.getByRole("button", { name: "Gap report (PDF)", exact: true }).scrollIntoViewIfNeeded();
+    await expect(benchmark.getByRole("button", { name: "Gap report (PDF)", exact: true })).toBeInViewport();
+    await testInfo.attach("batch5-benchmark-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Capture the real print-ready document without invoking the system print dialog.
+    await page.evaluate(() => {
+      const open = window.open.bind(window);
+      window.open = (...args) => { const popup = open(...args); if (popup) popup.print = () => undefined; return popup; };
+    });
+    const [report] = await Promise.all([page.waitForEvent("popup"), benchmark.getByRole("button", { name: "Gap report (PDF)", exact: true }).click()]);
+    await expect(report.getByRole("heading", { name: "Gap report: Payment Engineer" })).toBeVisible();
+    await expect(report.getByText(/not an employer or ATS assessment/)).toBeVisible();
+    await report.close();
+    expect(simulations).toBe(1);
+    expect(rewrites).toBe(0);
+    await benchmark.getByRole("button", { name: "Preview Technical rewrite" }).click();
+    const preview = page.locator(".or-rcard").filter({ has: page.getByText("Tone rewrite — suggested edits", { exact: false }) });
+    await expect(preview.getByRole("button", { name: "Apply 1 change", exact: true })).toBeVisible();
+    await expect(page.locator(".occ4-head .occ4-pv-toggle")).toHaveAttribute("aria-pressed", "false");
+    await page.locator(".occ4-head .occ4-pv-toggle").click();
+    await expect(page.getByRole("complementary", { name: "Working CV preview" })).toBeVisible();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(original);
+    await expect(preview).not.toContainText("Unapproved headline");
+    await expect(preview).not.toContainText("Invented skill");
+    await preview.getByRole("button", { name: "Apply 1 change", exact: true }).scrollIntoViewIfNeeded();
+    await testInfo.attach("batch5-voice-review", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await preview.getByRole("button", { name: "Apply 1 change", exact: true }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(wording);
+    await expect(preview.locator(".occ4-applied")).toBeVisible();
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+    expect(rewrites).toBe(1);
+    expect(simulations).toBe(1);
+  });
+
+  test("benchmark handoff rejects a stale linked job before saving an unsaved CV", async ({ page, db, e2eUser }, testInfo) => {
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Keep Studio CV", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const first = "Backend engineer experienced with Java, Kotlin, SQL and secure payment services.";
+    const latest = first + " Experience with distributed systems is preferred.";
+    const job = await db.workspaceJob.create({ data: { userId: e2eUser.id, description: first } });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(sampleCV.basics.fullName);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await openJob(page);
+    const editor = page.getByRole("group", { name: "Job attachment" });
+    const panel = editor.getByRole("region", { name: "Workspace job" });
+    await panel.getByRole("button", { name: "Workspace job options" }).click();
+    await panel.getByRole("button", { name: "Use saved workspace job" }).click();
+    await expect(editor.getByPlaceholder("…or paste the role's job description")).toHaveValue(first);
+    await editor.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(editor).toBeHidden();
+    const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await composer.fill("Simulate fit");
+    await composer.press("Enter");
+    await page.getByRole("button", { name: "See the full simulation in Studio →", exact: true }).click();
+    await expect(page.getByText("Open in Studio?", { exact: true })).toBeVisible();
+    // Simulate another tab updating the canonical job after the consent card.
+    await db.workspaceJob.update({ where: { id: job.id }, data: { description: latest, updatedAt: new Date(job.updatedAt.getTime() + 1000) } });
+    await page.getByRole("button", { name: "Switch & open the full simulation", exact: true }).click();
+    await expect(page.getByText(/The saved workspace job or linked application changed/)).toBeVisible();
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(doc.id);
+    await expect(page.locator(".occ4-head .occ4-pv-toggle")).toHaveAttribute("aria-pressed", "false");
+    await page.locator(".occ4-head .occ4-pv-toggle").click();
+    await expect(page.getByRole("complementary", { name: "Working CV preview" })).toBeVisible();
+    await expect(page.locator("#copilot-cv-paper")).toContainText("Jane Example");
+    await page.getByText(/The saved workspace job or linked application changed/).scrollIntoViewIfNeeded();
+    await testInfo.attach("batch5-stale-job-handoff", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+
+    await openJob(page);
+    await editor.getByRole("button", { name: "Workspace job options" }).click();
+    await panel.getByRole("button", { name: "Use saved workspace job" }).click();
+    await panel.getByRole("button", { name: "Replace local job" }).click();
+    await expect(editor.getByPlaceholder("…or paste the role's job description")).toHaveValue(latest);
+    await editor.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(editor).toBeHidden();
+    await composer.fill("Simulate fit");
+    await composer.press("Enter");
+    const simulationActions = page.getByRole("button", { name: "See the full simulation in Studio →", exact: true });
+    await expect(simulationActions).toHaveCount(2);
+    await simulationActions.nth(1).click();
+    const handoffActions = page.getByRole("button", { name: "Switch & open the full simulation", exact: true });
+    await expect(handoffActions).toHaveCount(2);
+    await handoffActions.nth(1).click();
+    await expect(page).toHaveURL(/\/app\/studio\/simulate$/);
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(page.getByPlaceholder("Paste the full job posting here.")).toHaveValue(latest);
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(2);
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(sampleCV);
+  });
+
+  test("Studio general CV review uses evidence-only approvals on the saved working CV", async ({ page, db, e2eUser }, testInfo) => {
+    const original = "Developed Java payment services for clients.";
+    const replacement = "Developed payment services using Java for clients.";
+    const cv = { ...sampleCV, basics: { ...sampleCV.basics, summary: original } };
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Review CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await page.route("**/api/occ/advise", async route => {
+      expect(route.request().postDataJSON()).toMatchObject({ general: true, description: "", saveRun: false, useSavedProfile: false, guidance: { instruction: "Focus on clarity" } });
+      await route.fulfill({ json: { advice: { summary: "Review fixture", nextSteps: [], disclaimer: "Verify recommendations.", recommendations: [{ requirement: "Clarity", assessment: "supported", cvEvidence: original, sampleWording: replacement, suggestion: "Rephrase the evidence.", question: null }] } } });
+    });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    const preview = page.getByRole("region", { name: "CV preview", exact: true });
+    await expect(preview).toContainText(original);
+    await page.getByRole("button", { name: "Review CV", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Review Studio CV" });
+    await dialog.getByLabel("Instructions (optional)").fill("Focus on clarity");
+    await dialog.getByRole("button", { name: "Run CV review", exact: true }).click();
+    await expect(dialog.getByText("Review fixture", { exact: true })).toBeVisible();
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: original } });
+    await expect(dialog.getByText("You can also ask to apply edits by number.")).toHaveCount(0);
+    const modalBounds = await dialog.boundingBox();
+    expect(modalBounds).not.toBeNull();
+    expect(Math.abs(modalBounds!.x + modalBounds!.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(3);
+    await testInfo.attach("studio-full-review-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(dialog.getByRole("button", { name: "Apply to my CV", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Apply to my CV", exact: true }).scrollIntoViewIfNeeded();
+    await testInfo.attach("studio-full-review-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dialog.getByRole("button", { name: "Apply to my CV", exact: true }).click();
+    await expect(dialog.getByText("Approved changes applied to your Studio CV.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(preview).toContainText(replacement);
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: replacement } });
+  });
+
+  test("Studio Refine supports general scoped instructions and only applies approved changes", async ({ page, db, e2eUser }, testInfo) => {
+    const original = "Developed Java payment services for clients.";
+    const replacement = "Developed payment services using Java for clients.";
+    const cv = { ...sampleCV, basics: { ...sampleCV.basics, summary: original } };
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "General refine CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await page.route("**/api/ai/refine", async route => {
+      expect(route.request().postDataJSON()).toMatchObject({ general: true, jobDescription: "", guidance: { instruction: "Refine only the summary" }, cv: { basics: { summary: original } } });
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: replacement }) } });
+    });
+    await page.goto("/app/studio/refine");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Refine your CV", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Preview CV", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Current CV preview" })).toContainText(original);
+    await page.getByRole("button", { name: "Close CV preview", exact: true }).click();
+    await page.getByLabel("Instructions (optional)").fill("Refine only the summary");
+    await page.getByRole("button", { name: "Run Refine", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "1 change proposed", exact: true })).toBeVisible();
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: original } });
+    await testInfo.attach("studio-general-refine-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Apply 1 change", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Current CV preview" })).toContainText(replacement);
   });
 
   test("in-chat interview retries exactly the failed feedback payload without another answer bubble", async ({ page }, testInfo) => {
@@ -521,6 +1269,62 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
   });
 
+  test("Interview Coach validates answers and cannot replay a stale next-question card", async ({ page }, testInfo) => {
+    const job = "We are hiring a backend engineer. Responsibilities include Java services and database development.";
+    const calls: Array<{ mode: string; turnIndex: number; description: string; cv?: string; general?: boolean }> = [];
+    await page.route("**/api/occ/interview", async route => {
+      const data = route.request().postDataJSON();
+      calls.push(data);
+      if (data.mode === "question") {
+        await route.fulfill({ json: { question: { question: "Practice question " + calls.length, focus: "Engineering", answerStarters: ["Give an example.", "Describe your approach."] } } });
+      } else {
+        await route.fulfill({ json: { feedback: { strength: "Good evidence", improvement: "Add an outcome.", example: null, followUp: "What changed?", betterWording: null, whyBetter: null } } });
+      }
+    });
+    await openCopilot(page);
+    await openJob(page);
+    await page.getByPlaceholder("…or paste the role's job description").fill(job);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: "Agent: Auto" }).click();
+    await page.getByRole("menuitemradio", { name: /Interview Coach/ }).click();
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    await send.click();
+    await expect(page.getByText("Practice question 1", { exact: true })).toBeVisible();
+    expect(calls[0]).toMatchObject({ mode: "question", description: job, turnIndex: 0 });
+    expect(calls[0].cv).toBeUndefined();
+    await input.fill("Too short");
+    await expect(send).toBeDisabled();
+    await expect(page.getByText("Write an answer of 20–4000 characters.", { exact: true })).toBeVisible();
+    await input.press("Enter");
+    await expect(input).toHaveValue("Too short");
+    expect(calls).toHaveLength(1);
+    await testInfo.attach("desktop-interview-answer-validation", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await input.fill("I developed Java services and worked with my team to test the changes.");
+    await send.click();
+    await expect(page.getByText("Good evidence", { exact: false })).toBeVisible();
+    await expect(input).toHaveAttribute("placeholder", "Type Next question…");
+    const previous = page.getByRole("button", { name: "Next question", exact: true }).first();
+    await input.fill("A new unrelated instruction");
+    await expect(send).toBeDisabled();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(input).toBeInViewport();
+    await testInfo.attach("mobile-interview-continuation", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await input.fill("Next question");
+    await send.click();
+    await expect(page.getByText("Practice question 3", { exact: true })).toBeVisible();
+    expect(calls[2]).toMatchObject({ mode: "question", turnIndex: 1, description: job });
+    await previous.click();
+    await expect(page.getByText("This interview step is no longer active.", { exact: false })).toBeVisible();
+    expect(calls).toHaveLength(3);
+    await page.getByRole("button", { name: "Remove job description" }).click();
+    await expect(input).toHaveAttribute("placeholder", "Practise an interview");
+    await send.click();
+    await expect(page.getByText("Practice question 4", { exact: true })).toBeVisible();
+    expect(calls[3]).toMatchObject({ mode: "question", turnIndex: 0, description: "", general: true });
+    expect(calls[3].cv).toBeUndefined();
+  });
+
   test("numbered edits require approval and undo leaves both saved versions intact", async ({ page }, testInfo) => {
     const original = "Developed Java payment services for clients.";
     const replacement = "Developed payment services using Java for clients.";
@@ -563,14 +1367,14 @@ test.describe("v4 Copilot", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await send("Apply 1 and 3");
     await button("Apply to draft").click();
-    await expect(page.locator("#cv-paper")).toContainText(replacement);
+    await expect(page.locator("#copilot-cv-paper")).toContainText(replacement);
     await expect(page.locator(".occ4-applied")).toHaveCount(2);
     await button("Save as new version").click();
     await expect(saved).toHaveCount(2);
     await send("Compare versions");
     await expect(page.getByText("Original and working draft")).toBeVisible();
     await send("Undo");
-    await expect(page.locator("#cv-paper")).toContainText(original);
+    await expect(page.locator("#copilot-cv-paper")).toContainText(original);
     await expect(page.locator(".occ4-applied")).toHaveCount(0);
     await button("Close preview").click();
     await button("Tools and attachments").click();
@@ -662,8 +1466,8 @@ test.describe("v4 Copilot", () => {
     await expect(headline.getByRole("button", { name: "Skipped", exact: true })).toHaveAttribute("aria-pressed", "false");
     await first.getByRole("button", { name: /^Apply 1 change$/ }).click();
     await expect(first.locator(".occ4-applied")).toBeVisible();
-    await expect(page.locator("#cv-paper")).toContainText(replacement);
-    await expect(page.locator("#cv-paper")).not.toContainText("Java Software Engineer");
+    await expect(page.locator("#copilot-cv-paper")).toContainText(replacement);
+    await expect(page.locator("#copilot-cv-paper")).not.toContainText("Java Software Engineer");
     await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("Only rewrite my summary");
     await refine.click();
     const second = cards.nth(1);
@@ -679,7 +1483,7 @@ test.describe("v4 Copilot", () => {
     await expect(second.getByRole("alert")).toContainText("Your draft has changed");
     await expect(second.locator(".occ4-applied")).toHaveCount(0);
     await expect(field).toHaveValue(edited);
-    await expect(page.locator("#cv-paper")).toContainText(edited);
+    await expect(page.locator("#copilot-cv-paper")).toContainText(edited);
     expect(runs).toBe(2);
     await testInfo.attach("refine-stale-approval", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
@@ -796,6 +1600,77 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("first-save-recovery", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  test("lost append acknowledgement recovers on reconnect and flushes queued work without repeating AI", async ({ page, db, e2eUser }, testInfo) => {
+    const chat = await db.occConversation.create({ data: {
+      userId: e2eUser.id, title: "Reconnect recovery chat", composerMode: "auto", historyStart: 0,
+      messages: { create: [{ sequence: 0, sender: "you", text: "Original question" }, { sequence: 1, sender: "OCC", text: "Original reply" }] },
+    } });
+    let calls = 0;
+    await page.route("**/api/occ/chat", route => route.fulfill({ json: { intent: null, reply: "Recovery reply " + (++calls) } }));
+    const attempts: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/occ/conversations", async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      attempts.push(route.request().postData()!);
+      if (attempts.length === 1) {
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        return route.fulfill({ status: 503, json: { error: "Acknowledgement lost" } });
+      }
+      if (attempts.length === 2) await gate;
+      await route.continue();
+    });
+    try {
+      await openCopilot(page);
+      await page.getByRole("button", { name: "Reconnect recovery chat", exact: true }).click();
+      await expect(page.getByText("Original reply", { exact: true })).toBeVisible();
+      const box = page.getByRole("textbox", { name: "Message the Career Copilot" });
+      await box.fill("First follow-up");
+      await box.press("Enter");
+      await expect(page.getByText("Recovery reply 1", { exact: true })).toBeVisible();
+      const retry = page.getByRole("button", { name: "Retry save", exact: true });
+      await expect(retry).toBeVisible({ timeout: 10000 });
+      await page.context().setOffline(true);
+      expect(await db.occMessage.count({ where: { conversationId: chat.id } })).toBe(4);
+      await box.fill("Second follow-up");
+      for (const [device, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]] as const) {
+        await page.setViewportSize({ width, height });
+        await expect(retry).toBeInViewport();
+        await expect(box).toBeInViewport();
+        await expect(box).toHaveValue("Second follow-up");
+        await testInfo.attach(device + "-append-recovery", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.context().setOffline(false);
+      await expect.poll(() => attempts.length).toBe(2);
+      expect(attempts[1]).toBe(attempts[0]);
+      await box.press("Enter");
+      await expect(page.getByText("Recovery reply 2", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "New chat", exact: true }).click();
+      await box.fill("Draft in another chat");
+      release();
+      await expect.poll(() => db.occMessage.findMany({
+        where: { conversationId: chat.id }, orderBy: { sequence: "asc" }, select: { text: true },
+      }), { timeout: 10000 }).toEqual([
+        { text: "Original question" }, { text: "Original reply" },
+        { text: "First follow-up" }, { text: "Recovery reply 1" },
+        { text: "Second follow-up" }, { text: "Recovery reply 2" },
+      ]);
+      expect(attempts).toHaveLength(3);
+      expect(calls).toBe(2);
+      expect(JSON.parse(attempts[2]).appendFrom).toBe(4);
+      expect(JSON.parse(attempts[2]).appendKey).not.toBe(JSON.parse(attempts[0]).appendKey);
+      await expect(box).toHaveValue("Draft in another chat");
+      await expect(page.getByText("Recovery reply 2", { exact: true })).toHaveCount(0);
+      expect(await db.occConversationAppendReceipt.count({ where: { conversationId: chat.id } })).toBe(2);
+      // A receipt cannot advance a stale writer past a later successful append.
+      expect((await page.request.post("/api/occ/conversations", { data: JSON.parse(attempts[0]) })).status()).toBe(409);
+      expect((await page.request.delete("/api/occ/conversations/" + chat.id)).status()).toBe(200);
+      expect(await db.occConversationAppendReceipt.count({ where: { conversationId: chat.id } })).toBe(0);
+    } finally { release(); await page.context().setOffline(false); }
+  });
+
   test("privacy deletion in another tab hides cached history and blocks an in-flight save", async ({ page, db, e2eUser }, testInfo) => {
     const chat = await db.occConversation.create({ data: { userId: e2eUser.id, title: "Cross-tab privacy fixture", messages: { create: { sequence: 0, sender: "OCC", text: "Private cross-tab history" } } } });
     const other = await page.context().newPage();
@@ -875,9 +1750,14 @@ test.describe("v4 Copilot", () => {
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     const expectedUpdatedAt = (await response.json()).updatedAt;
-    expect((await page.request.post(url, { data: payload })).status()).toBe(409);
+    // Exact keyed replay is acknowledged without inserting any new messages.
+    const replay = await page.request.post(url, { data: payload });
+    expect(replay.status()).toBe(200);
+    expect(await replay.json()).toMatchObject({ id: chat.id, updatedAt: expectedUpdatedAt, saved: true });
+    expect((await page.request.post(url, { data: { ...payload, title: "Tampered replay" } })).status()).toBe(409);
+    expect((await page.request.post(url, { data: { ...payload, appendKey: undefined } })).status()).toBe(409);
     expect((await page.request.post(url, { data: { ...payload, expectedUpdatedAt } })).status()).toBe(409);
-    expect((await page.request.post(url, { data: { ...payload, expectedUpdatedAt, appendFrom: undefined } })).status()).toBe(409);
+    expect((await page.request.post(url, { data: { ...payload, expectedUpdatedAt, appendFrom: undefined, appendKey: undefined } })).status()).toBe(409);
     expect(await db.occMessage.count({ where: { conversationId: chat.id } })).toBe(102);
     const historyUrl = url + "/" + chat.id;
     const stale = await page.request.get(historyUrl, { params: { before: "60", version: chat.updatedAt.toISOString() } });

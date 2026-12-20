@@ -37,10 +37,10 @@
 // which accounts are removed):
 //   SEED_TEST_EMAIL='orireapp@gmail.com' node scripts/seed-testdata.mjs --clean
 
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/lib/db/client.mjs";
 import bcrypt from "bcryptjs";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const ok = (s) => `\x1b[32m✓\x1b[0m ${s}`;
 const bad = (s) => `\x1b[31m✗\x1b[0m ${s}`;

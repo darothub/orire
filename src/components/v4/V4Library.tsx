@@ -9,7 +9,6 @@ import { timeAgo, tileInitial } from "@/lib/home/homeStats";
 import { LIBRARY_FILTERS, filterCounts, filterVersions, versionTags, type LibraryFilter } from "@/lib/v4/library";
 import { useHydrated } from "@/lib/v4/useHydrated";
 import { Button } from "@/components/ui/Button";
-import { V4Shell } from "./V4Shell";
 import { V4Paper } from "./V4Paper";
 import { V4CvImport } from "./V4CvImport";
 import { V4_STUDIO_HREF } from "@/lib/v4/nav";
@@ -70,7 +69,7 @@ export function V4Library() {
   );
 
   return (
-    <V4Shell active="library" label="Version library">
+    <>
       <div className="v4-scroll v4-lib">
         <header className="v4-head">
           <h1>Version library</h1>
@@ -147,7 +146,7 @@ export function V4Library() {
           </div>
         )}
       </div>
-    </V4Shell>
+    </>
   );
 }
 

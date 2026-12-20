@@ -6,7 +6,7 @@
 // webhook route, asserts HTTP 200 + the entitlement flips free→pro, then
 // tests that a tampered signature is rejected (400). Cleans up after itself.
 import Stripe from "stripe";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/lib/db/client.mjs";
 
 const ok = (s) => console.log(`\x1b[32m✓\x1b[0m ${s}`);
 const bad = (s) => console.log(`\x1b[31m✗\x1b[0m ${s}`);
@@ -22,7 +22,7 @@ if (!secret || !whSecret || !proPrice) {
 }
 
 const stripe = new Stripe(secret);
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const customerId = `cus_verify_${Date.now()}`;
 const subId = `sub_verify_${Date.now()}`;
 let userId;

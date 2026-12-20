@@ -10,7 +10,6 @@ import { useTargetStore } from "@/lib/store/targetStore";
 import { useTargetMatch } from "@/components/home/MatchRing";
 import { getTemplateInfo } from "@/lib/templates/catalog";
 import { V4_COPILOT_HREF, V4_EXPORT_HREF, V4_SIMULATE_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
-import { V4Shell } from "./V4Shell";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { MatchRing } from "@/components/ui/MatchRing";
@@ -95,7 +94,7 @@ export function V4Home() {
   }
 
   return (
-    <V4Shell active="home" label="Home">
+    <>
         <div className="v4-scroll">
           <header className="v4-head">
             <h1>{greeting(now)}.</h1>
@@ -207,6 +206,6 @@ export function V4Home() {
             </Card>
           </div>
         </div>
-    </V4Shell>
+    </>
   );
 }

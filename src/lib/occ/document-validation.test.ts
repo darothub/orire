@@ -16,6 +16,7 @@ describe("OCC document-purpose validation", () => {
   });
   it("recognizes role descriptions independently of CVs", () => {
     expect(looksLikeJobDescription("We are looking for a backend engineer. Responsibilities include building Java services and APIs.")).toBe(true);
+    expect(looksLikeJobDescription("Backend engineer experienced with Java, Kotlin, SQL and secure payment services.")).toBe(true);
     expect(looksLikeJobDescription("Meeting notes about annual goals and upcoming milestones.")).toBe(false);
   });
 });

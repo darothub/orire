@@ -28,6 +28,60 @@ describe("serializable transaction retry", () => {
     await expect(retrySerializable(invalid)).rejects.toMatchObject({ code: "P2010" });
     expect(invalid).toHaveBeenCalledTimes(1);
   });
+  it("recognizes the driver adapter's nested SQLSTATE without retrying unrelated raw errors", async () => {
+    const raw = (originalCode: string) => new Prisma.PrismaClientKnownRequestError("Raw query failed", {
+      code: "P2010", clientVersion: "test", meta: { driverAdapterError: { cause: { originalCode } } },
+    });
+    for (const code of ["40001", "40P01"]) {
+      const operation = vi.fn().mockRejectedValueOnce(raw(code)).mockResolvedValueOnce("committed");
+      await expect(retrySerializable(operation)).resolves.toBe("committed");
+      expect(operation).toHaveBeenCalledTimes(2);
+    }
+    for (const code of ["42601", "23505", "08006"]) {
+      const operation = vi.fn().mockRejectedValue(raw(code));
+      await expect(retrySerializable(operation)).rejects.toMatchObject({ code: "P2010" });
+      expect(operation).toHaveBeenCalledTimes(1);
+    }
+  });
+  it("retries a raw Prisma driver adapter conflict thrown at commit", async () => {
+    for (const originalCode of ["40001", "40P01", undefined]) {
+      const conflict = Object.assign(new Error("TransactionWriteConflict"), {
+        name: "DriverAdapterError",
+        cause: { kind: "TransactionWriteConflict", originalCode },
+      });
+      const operation = vi.fn().mockRejectedValueOnce(conflict).mockResolvedValueOnce("committed");
+      await expect(retrySerializable(operation)).resolves.toBe("committed");
+      expect(operation).toHaveBeenCalledTimes(2);
+    }
+  });
+  it("does not replay ambiguous raw adapter or message-only errors", async () => {
+    for (const failure of [
+      Object.assign(new Error("TransactionWriteConflict"), { name: "DriverAdapterError" }),
+      Object.assign(new Error("ConnectionClosed"), {
+        name: "DriverAdapterError", cause: { kind: "ConnectionClosed", originalCode: "08006" },
+      }),
+      Object.assign(new Error("TransactionWriteConflict"), {
+        name: "DriverAdapterError", cause: { kind: "TransactionWriteConflict", originalCode: "08006" },
+      }),
+      new Error("TransactionWriteConflict"),
+      { name: "DriverAdapterError", cause: { kind: "TransactionWriteConflict" } },
+    ]) {
+      const operation = vi.fn().mockRejectedValue(failure);
+      await expect(retrySerializable(operation)).rejects.toBe(failure);
+      expect(operation).toHaveBeenCalledTimes(1);
+    }
+  });
+  it("retries a wrapped commit abort only when a rollback SQLSTATE is present", async () => {
+    const commit = (originalCode: string) => new Prisma.PrismaClientKnownRequestError("Commit failed", {
+      code: "P2028", clientVersion: "test", meta: { driverAdapterError: { cause: { originalCode } } },
+    });
+    const abort = vi.fn().mockRejectedValueOnce(commit("40001")).mockResolvedValueOnce(true);
+    await expect(retrySerializable(abort)).resolves.toBe(true);
+    expect(abort).toHaveBeenCalledTimes(2);
+    const unknown = vi.fn().mockRejectedValue(commit("08006"));
+    await expect(retrySerializable(unknown)).rejects.toMatchObject({ code: "P2028" });
+    expect(unknown).toHaveBeenCalledTimes(1);
+  });
   it("stops after three attempts and propagates the final conflict", async () => {
     const conflict = error("P2034");
     const operation = vi.fn().mockRejectedValue(conflict);

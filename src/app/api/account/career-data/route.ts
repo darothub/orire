@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { identity } from "@/composition/identity";
+import { applications as applicationService } from "@/composition/applications";
 import { prisma } from "@/lib/db/prisma";
 
 export const runtime = "nodejs";
@@ -11,15 +12,16 @@ export async function GET() {
   const actor = await identity.requireCanonicalUser();
   if (!actor) return send({ error: "Sign in with a verified email." }, 403);
   const { userId } = actor;
-  const [profile, advice, conversations, versions, applications] = await Promise.all([
+  const [profile, advice, conversations, versions, applications, workspaceJob] = await Promise.all([
     prisma.occCareerProfile.findUnique({ where: { userId } }),
     prisma.occAdviceRun.findMany({ where: { userId }, orderBy: { createdAt: "desc" } }),
     prisma.occConversation.findMany({ where: { userId }, orderBy: { updatedAt: "desc" },
       include: { messages: { orderBy: { sequence: "asc" } }, coachingSnapshots: { orderBy: { messageSequence: "asc" } } } }),
     prisma.occCvVersion.findMany({ where: { userId }, orderBy: { createdAt: "desc" } }),
     prisma.occApplication.findMany({ where: { userId }, orderBy: { updatedAt: "desc" } }),
+    prisma.workspaceJob.findUnique({ where: { userId } }),
   ]);
-  return send({ profile, advice, conversations, versions, applications });
+  return send({ profile, advice, conversations, versions, applications, workspaceJob });
 }
 
 /** Delete only the explicitly named owned record. No CV/document deletion here. */
@@ -48,7 +50,10 @@ export async function DELETE(request: Request) {
       count = (await prisma.occCoachingSnapshot.deleteMany({ where: { id, conversation: { userId } } })).count;
       break;
     case "application":
-      count = (await prisma.occApplication.deleteMany({ where: { id, userId } })).count;
+      count = await applicationService.deleteApplication(userId, id) ? 1 : 0;
+      break;
+    case "workspace-job":
+      count = (await prisma.workspaceJob.deleteMany({ where: { id, userId } })).count;
       break;
     default:
       return send({ error: "Invalid record type." }, 400);

@@ -28,8 +28,9 @@ const ASSESSMENT: Record<OccAdvice["recommendations"][number]["assessment"], { l
  * approved wording into the draft (via onApply) and the preview + coverage move.
  * No draft (text-only paste) → suggestions render without Apply.
  */
-export function Occ4Review({ advice, draft, onApply, exclusions, onToggle }: {
+export function Occ4Review({ advice, draft, onApply, exclusions, onToggle, conversation = true }: {
   advice: OccAdvice;
+  conversation?: boolean;
   draft: CVData | null;
   exclusions?: Set<number>;
   onToggle: (n: number, skip: boolean) => void;
@@ -58,7 +59,7 @@ export function Occ4Review({ advice, draft, onApply, exclusions, onToggle }: {
   return (
     <CopilotCard title="CV review" icon={<Spark />}>
       <p className="occ4-advice-summary">{advice.summary}</p>
-      {appliable.length > 0 && <p className="occ4-disclaimer">You can also ask to apply edits by number.</p>}
+      {conversation && appliable.length > 0 && <p className="occ4-disclaimer">You can also ask to apply edits by number.</p>}
       <div className="occ4-recs">
         {advice.recommendations.map((r, i) => (
           <div className="occ4-rec" key={i}>

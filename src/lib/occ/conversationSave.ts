@@ -1,9 +1,10 @@
 import { parseResume, type CopilotResume } from "@/lib/v4/copilotResume";
+import { isWorkspaceJobRef, type WorkspaceJobRef } from "@/modules/applications/contracts";
 import { DEFAULT_OCC_AGENT, OCC_AGENTS, type OccAgentId } from "./agents";
 
 export type SavedOccTurn = { role: "you" | "OCC"; text: string };
 /** What a chat was about. The CV is a saved library version, never CV text. */
-export type OccChatContext = { cvDocumentId: string | null; jobDescription: string | null };
+export type OccChatContext = { cvDocumentId: string | null; jobDescription: string | null; workspaceJobRef?: WorkspaceJobRef };
 export const CHAT_JD_MAX = 15000;
 export const isConversationCreateKey = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
 
@@ -13,6 +14,8 @@ export type SaveOccConversation = {
   /** Existing message count. Present only for versioned, append-only updates. */
   appendFrom?: number;
   createKey?: string;
+  /** Optional idempotency key for versioned appends, including context-only writes. */
+  appendKey?: string;
   /** Present only when the client sent it; absent leaves the stored context alone. */
   context?: OccChatContext;
   resume?: CopilotResume;
@@ -34,6 +37,7 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
   const offset = x.appendFrom;
   if (offset !== undefined && (!x.id || !x.expectedUpdatedAt || typeof offset !== "number" ||
       !Number.isSafeInteger(offset) || offset < 0 || offset > 2147483547)) return null;
+  if (x.appendKey !== undefined && (offset === undefined || !isConversationCreateKey(x.appendKey))) return null;
   if (typeof x.title !== "string" || x.title.trim().length < 1 || x.title.length > 120 ||
       typeof x.primaryAgent !== "string" || !ids.has(x.primaryAgent) ||
       !Array.isArray(x.usedAgents) || x.usedAgents.length > 4 ||
@@ -47,7 +51,10 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
     const jd = c.jobDescription ?? null;
     if (doc !== null && (typeof doc !== "string" || doc.length > 100 || !/^c[a-z0-9]+$/i.test(doc))) return null;
     if (jd !== null && (typeof jd !== "string" || jd.length > CHAT_JD_MAX)) return null;
-    context = { cvDocumentId: doc as string | null, jobDescription: typeof jd === "string" && jd.trim() ? jd.trim() : null };
+    const jobRef = c.workspaceJobRef;
+    if (jobRef !== undefined && (!isWorkspaceJobRef(jobRef) || typeof jd !== "string" || jd.trim().length < 30)) return null;
+    context = { cvDocumentId: doc as string | null, jobDescription: typeof jd === "string" && jd.trim() ? jd.trim() : null,
+      ...(isWorkspaceJobRef(jobRef) ? { workspaceJobRef: { id: jobRef.id, updatedAt: jobRef.updatedAt } } : {}) };
   }
   const resume = parseResume(x.resume, (offset ?? 0) + x.turns.length);
   if (x.resume !== undefined && (!resume || !context ||
@@ -67,6 +74,7 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
   return { ...(x.id ? { id: x.id as string } : {}),
     ...(offset !== undefined ? { appendFrom: offset } : {}),
     ...(x.expectedUpdatedAt ? { expectedUpdatedAt: x.expectedUpdatedAt as string } : {}),
+    ...(typeof x.appendKey === "string" ? { appendKey: x.appendKey } : {}),
     ...(typeof x.createKey === "string" ? { createKey: x.createKey } : {}),
     ...(context ? { context } : {}),
     ...(resume ? { resume } : {}),

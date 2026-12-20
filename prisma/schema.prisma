@@ -7,8 +7,6 @@ generator client {
 
 datasource db {
   provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
 }
 
 // ---------- Auth.js (next-auth) adapter models ----------
@@ -42,6 +40,7 @@ model User {
   occConversations OccConversation[]
   occConversationCreateKeys OccConversationCreateKey[]
   occApplications OccApplication[]
+  workspaceJob WorkspaceJob?
   lifecycleEmails LifecycleEmail[]
   passwordResetTokens PasswordResetToken[]
   emailVerificationTokens EmailVerificationToken[]
@@ -323,8 +322,23 @@ model OccApplication {
   updatedAt  DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceJobs WorkspaceJob[]
 
   @@index([userId, updatedAt])
+}
+
+/// One explicitly saved current career target per account. Chat attachments
+/// and local Studio benchmarks remain independent historical snapshots.
+model WorkspaceJob {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  description   String   @db.Text
+  applicationId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  application   OccApplication? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  @@index([applicationId])
 }
 
 model OccConversation {
@@ -338,6 +352,8 @@ model OccConversation {
   // never deletes the chat); the job description is stored as written.
   cvDocumentId   String?
   jobDescription String? @db.Text
+  workspaceJobId String?
+  workspaceJobRevision String?
   // Safe composer state only. Never persist draft text or replay instructions.
   composerMode String?
   historyStart Int?
@@ -349,6 +365,7 @@ model OccConversation {
   user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages OccMessage[]
   coachingSnapshots OccCoachingSnapshot[]
+  appendReceipts OccConversationAppendReceipt[]
 
   @@index([userId, updatedAt])
 }
@@ -411,4 +428,15 @@ model OccConversationCreateKey {
   conversationId String?
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@id([userId, key])
+}
+
+// An opaque append receipt binds the request to its committed version.
+// It contains no duplicate transcript and is deleted with the conversation.
+model OccConversationAppendReceipt {
+  conversationId String
+  key String
+  requestHash String
+  savedAt DateTime
+  conversation OccConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  @@id([conversationId, key])
 }

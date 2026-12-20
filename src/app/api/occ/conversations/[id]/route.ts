@@ -35,7 +35,7 @@ export async function GET(request: Request, { params }: Params) {
   }
   const conversation = await prisma.$transaction(tx => tx.occConversation.findFirst({
     where: { id, userId: access.userId },
-    select: { id: true, updatedAt: true, title: true, primaryAgent: true, usedAgents: true, cvDocumentId: true, jobDescription: true,
+    select: { id: true, updatedAt: true, title: true, primaryAgent: true, usedAgents: true, cvDocumentId: true, jobDescription: true, workspaceJobId: true, workspaceJobRevision: true,
       composerMode: true, historyStart: true, draftMissing: true, temporaryJob: true,
       messages: { orderBy: { sequence: latest ? "desc" : "asc" }, ...(latest ? { take: MESSAGE_PAGE_SIZE + 1 } : {}), select: { id: true, sender: true, text: true, sequence: true } },
       coachingSnapshots: { orderBy: { messageSequence: "asc" }, take: 40, select: { messageSequence: true, schemaVersion: true, kind: true, payload: true, consentedAt: true } },
@@ -53,15 +53,21 @@ export async function GET(request: Request, { params }: Params) {
   const cv = conversation.cvDocumentId
     ? await prisma.document.findFirst({
         where: { id: conversation.cvDocumentId, userId: access.userId },
-        select: { id: true, title: true, company: true, template: true, data: true, updatedAt: true },
+        select: { id: true, title: true, company: true, template: true, data: true, baseline: true, shareToken: true, updatedAt: true },
       })
     : null;
-  const { cvDocumentId, jobDescription, ...rest } = conversation;
+  const { cvDocumentId, jobDescription, workspaceJobId, workspaceJobRevision, ...rest } = conversation;
+  const ownedJob = !conversation.temporaryJob && workspaceJobId && workspaceJobRevision
+    ? await prisma.workspaceJob.findUnique({ where: { id: workspaceJobId, userId: access.userId }, select: { id: true, updatedAt: true, applicationId: true } })
+    : null;
+  const workspaceJobRef = ownedJob && workspaceJobRevision ? { id: ownedJob.id, updatedAt: workspaceJobRevision } : null;
+  const workspaceApplicationId = ownedJob?.updatedAt.toISOString() === workspaceJobRevision ? ownedJob?.applicationId ?? null : null;
+  const cvContext = cv ? (({ shareToken, ...fields }) => ({ ...fields, shared: !!shareToken, updatedAt: fields.updatedAt.toISOString() }))(cv) : null;
   const page = latest ? messagePage(rest.messages) : null;
   return send({
     conversation: { ...rest, messages: page?.messages ?? rest.messages, coachingSnapshots: snapshots },
     ...(page ? { window: { start: page.start, total: page.total, nextBefore: page.nextBefore } } : {}),
-    context: { jobDescription, cvDocumentId, cv: cv ? { ...cv, updatedAt: cv.updatedAt.toISOString() } : null },
+    context: { jobDescription, cvDocumentId, cv: cvContext, ...(workspaceJobRef ? { workspaceJobRef, workspaceApplicationId } : {}) },
   });
 }
 

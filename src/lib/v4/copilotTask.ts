@@ -92,3 +92,11 @@ export function refineScope(cv: CVData, guidance?: TaskGuidance): Set<string> | 
   for (const id of deny) allow.delete(id);
   return allow;
 }
+
+
+// A Studio handoff must not treat a matching name, summary and job count as
+// equality. Conservative structural comparison also protects skills, dates,
+// bullets and every other field the user could have edited.
+export function sameWorkingCv(a: CVData, b: CVData): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}

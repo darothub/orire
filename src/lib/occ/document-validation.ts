@@ -19,5 +19,5 @@ export function looksLikeCV(text: string): boolean {
   return (structured && (role || sectionSignals >= 2)) || (role && skill && sectionSignals >= 1);
 }
 export function looksLikeJobDescription(text: string): boolean {
-  return text.trim().length >= 30 && /\b(?:requirements?|responsibilities|qualifications|experience|we(?: are|['’]re) (?:looking|hiring|seeking)|job|position|role|candidate|you will|must have|duties)\b/i.test(text);
+  return text.trim().length >= 30 && /\b(?:requirements?|responsibilities|qualifications|experienced?|we(?: are|['’]re) (?:looking|hiring|seeking)|job|position|role|candidate|you will|must have|duties)\b/i.test(text);
 }

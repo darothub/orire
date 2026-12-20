@@ -36,7 +36,7 @@ export async function exportAccountData(): Promise<ExportAccountResult> {
   if (!gate) return { ok: false, error: "Sign in with a verified email to export your account data." };
   const userId = gate.userId;
 
-  const [user, accounts, entitlement, documents, refineRuns, exportEvents, usage, careerProfile, adviceRuns, cvVersions, applications, conversations] =
+  const [user, accounts, entitlement, documents, refineRuns, exportEvents, usage, careerProfile, adviceRuns, cvVersions, applications, conversations, workspaceJob] =
     await Promise.all([
       prisma.user.findUnique({
         where: { id: userId },
@@ -57,6 +57,7 @@ export async function exportAccountData(): Promise<ExportAccountResult> {
       prisma.occCvVersion.findMany({ where: { userId } }),
       prisma.occApplication.findMany({ where: { userId } }),
       prisma.occConversation.findMany({ where: { userId }, include: { messages: { orderBy: { sequence: "asc" } }, coachingSnapshots: true } }),
+      prisma.workspaceJob.findUnique({ where: { userId } }),
     ]);
 
   if (!user) return { ok: false, error: "Account not found." };
@@ -73,7 +74,7 @@ export async function exportAccountData(): Promise<ExportAccountResult> {
       documents,
       refineRuns,
       exportEvents,
-      careerData: { careerProfile, adviceRuns, cvVersions, applications, conversations },
+      careerData: { careerProfile, adviceRuns, cvVersions, applications, conversations, workspaceJob },
     },
   };
 }

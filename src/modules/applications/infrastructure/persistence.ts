@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { retrySerializable } from "@/lib/db/serializableRetry";
 import type { OccApplicationInput } from "../contracts";
+import { deleteApplicationWithWorkspaceJob } from "./workspaceJob";
 
 const SELECT = {
   id: true, company: true, role: true, status: true, link: true, notes: true, documentId: true, updatedAt: true,
@@ -27,5 +28,5 @@ export async function updateApplication(userId: string, id: string, patch: { sta
 }
 
 export async function deleteApplication(userId: string, id: string) {
-  return (await prisma.occApplication.deleteMany({ where: { id, userId } })).count === 1;
+  return deleteApplicationWithWorkspaceJob(userId, id);
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { retrySerializableConflict } from "@/lib/db/retrySerializableConflict";
 import { requireV4Career } from "@/lib/v4/access";
 import { validateOccCoachingHistory } from "@/lib/occ/coachingHistory";
 
@@ -28,7 +29,9 @@ export async function POST(request: Request, { params }: Params) {
   if (!input) return send({ error: "Invalid or non-consented coaching history" }, 400);
 
   try {
-    const saved = await prisma.$transaction(async tx => {
+    // A database-confirmed serialization abort guarantees rollback. Recheck owner and transcript anchors in
+    // a fresh transaction rather than failing an otherwise valid consented save.
+    const saved = await retrySerializableConflict(() => prisma.$transaction(async tx => {
       const conversation = await tx.occConversation.findFirst({
         where: { id, userId: access.userId },
         select: { id: true, messages: { select: { sequence: true, sender: true, text: true } } },
@@ -60,11 +63,13 @@ export async function POST(request: Request, { params }: Params) {
         })),
       });
       return true;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
     if (saved === null) return send({ error: "Conversation not found" }, 404);
     if (saved === false) return send({ error: "Transcript changed; save it before saving results" }, 409);
     return send({ saved: input.snapshots.length, consented: true });
-  } catch {
+  } catch (error) {
+    // Record only the failure category, never transcript or snapshot content.
+    console.error("Coaching snapshot transaction failed", { type: error instanceof Error ? error.name : "Unknown", code: error instanceof Prisma.PrismaClientKnownRequestError ? error.code : undefined });
     return send({ error: "Could not save coaching history" }, 503);
   }
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { guidancePrompt, validGuidance, wordCeiling } from "@/lib/ai/taskGuidance";
+import { sampleCV } from "@/lib/cv/sample";
 import type { CVData } from "@/lib/cv/schema";
-import { classify, guidanceFor, missingDocument, refineScope } from "./copilotTask";
+import { classify, guidanceFor, missingDocument, refineScope, sameWorkingCv } from "./copilotTask";
 import { feedbackRequest, questionRequest } from "./interview";
 
 const cv = { experience: [{ company: "Mastercard" }, { company: "Acme Ltd" }], projects: [{ name: "Orire" }] } as unknown as CVData;
@@ -81,4 +82,14 @@ describe("Copilot document requirements", () => {
     expect(questionRequest(ctx, 0)).toMatchObject({ general: true, cv: "CV only" });
     expect(feedbackRequest(ctx, 0, "Question", "Answer")).toMatchObject({ general: true, cv: "CV only" });
   });
+});
+
+it("requires a Studio replacement decision for changes outside name, summary and job count", () => {
+  const draft: CVData = structuredClone(sampleCV);
+  expect(sameWorkingCv(sampleCV, draft)).toBe(true);
+  draft.skills[0].items.push("New skill");
+  expect(sameWorkingCv(sampleCV, draft)).toBe(false);
+  const updated: CVData = structuredClone(sampleCV);
+  updated.experience[0].highlights.push("New evidence");
+  expect(sameWorkingCv(sampleCV, updated)).toBe(false);
 });

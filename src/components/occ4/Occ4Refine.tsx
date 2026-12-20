@@ -19,9 +19,10 @@ const Spark = () => (
  * accepted or rejected; applying writes the accepted set into the working draft
  * (via onApply). Fact-grounded: changes only rephrase evidence already in the CV.
  */
-export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, targeted = true }: {
+export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, targeted = true, voice = false }: {
   before: CVData;
   targeted?: boolean;
+  voice?: boolean;
   changes: CvChange[];
   exclusions?: Set<number>;
   onToggle: (n: number, skip: boolean) => void;
@@ -48,7 +49,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
   }
 
   return (
-    <CopilotCard title={targeted ? "Refine — tailored to the JD" : "Refine — suggested edits"} icon={<Spark />} tag={`${changes.length} change${changes.length === 1 ? "" : "s"}`}>
+    <CopilotCard title={voice ? "Tone rewrite — suggested edits" : targeted ? "Refine — tailored to the JD" : "Refine — suggested edits"} icon={<Spark />} tag={`${changes.length} change${changes.length === 1 ? "" : "s"}`}>
       <p className="occ4-advice-summary">
         Review each change, drop any you don&rsquo;t want, then apply the
         rest to your working draft.
@@ -79,10 +80,10 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
           </Button>
         )}
       </div>
-      {conflict && <p role="alert">Your draft has changed. Run Refine again before applying these changes.</p>}
+      {conflict && <p role="alert">{voice ? "Your CV or job has changed. Preview the tone rewrite again before applying these changes." : "Your draft has changed. Run Refine again before applying these changes."}</p>}
       <p className="occ4-disclaimer">
-        Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
-        already in your CV. Verify before saving.
+        {voice ? "Tone rewrite is intended to change wording only. Verify each claim before saving." : <>Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
+        already in your CV. Verify before saving.</>}
       </p>
     </CopilotCard>
   );

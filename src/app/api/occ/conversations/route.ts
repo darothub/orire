@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { requireV4Career } from "@/lib/v4/access";
@@ -39,13 +40,19 @@ export async function POST(request: Request) {
   try { raw = JSON.parse(rawText); } catch { return send({ error: "Invalid JSON" }, 400); }
   const data = validateOccConversationSave(raw);
   if (!data) return send({ error: "Invalid conversation" }, 400);
+  const appendHash = data.appendKey ? createHash("sha256").update(JSON.stringify(data)).digest("hex") : null;
   // A reference to someone else's document must never be stored: keep it only if it is theirs.
   const ownedDoc = data.context?.cvDocumentId
     ? await prisma.document.findFirst({ where: { id: data.context.cvDocumentId, userId: access.userId }, select: { id: true } })
     : null;
+  const sourceJob = data.context?.workspaceJobRef
+    ? await prisma.workspaceJob.findFirst({ where: { id: data.context.workspaceJobRef.id, userId: access.userId }, select: { id: true } })
+    : null;
   const contextData = data.context
     ? {
         cvDocumentId: ownedDoc?.id ?? null, jobDescription: data.context.jobDescription,
+        workspaceJobId: sourceJob?.id ?? null,
+        workspaceJobRevision: sourceJob ? data.context.workspaceJobRef?.updatedAt ?? null : null,
         composerMode: data.resume?.composerMode ?? null, historyStart: data.resume?.historyStart ?? null,
         draftMissing: !!data.resume?.draftMissing || !!data.context.cvDocumentId && !ownedDoc,
         temporaryJob: !!data.resume?.temporaryJob,
@@ -67,6 +74,17 @@ export async function POST(request: Request) {
           },
         });
         if (!existing) return null;
+        if (data.appendKey) {
+          const receipt = await tx.occConversationAppendReceipt.findUnique({
+            where: { conversationId_key: { conversationId: existing.id, key: data.appendKey } },
+          });
+          if (receipt) {
+            // An exact replay is safe only while its acknowledged version is
+            // still current. Never grant another writer's newer version.
+            return receipt.requestHash === appendHash && receipt.savedAt.getTime() === existing.updatedAt.getTime()
+              ? { id: existing.id, updatedAt: receipt.savedAt, replayed: true } : "version-conflict" as const;
+          }
+        }
         if (data.expectedUpdatedAt !== existing.updatedAt.toISOString()) return "version-conflict" as const;
         let offset: number;
         let additions = data.turns;
@@ -96,6 +114,9 @@ export async function POST(request: Request) {
           conversationId: existing.id, sender: t.role, text: t.text,
           sequence: offset + i, agentId: t.role === "OCC" ? data.primaryAgent : null,
         })) });
+        if (data.appendKey && appendHash) await tx.occConversationAppendReceipt.create({
+          data: { conversationId: existing.id, key: data.appendKey, requestHash: appendHash, savedAt: updated.updatedAt },
+        });
         return updated;
       }
       if (data.createKey) {
@@ -111,7 +132,7 @@ export async function POST(request: Request) {
           if (!prior) return null;
           const same = prior.title === data.title && prior.primaryAgent === data.primaryAgent &&
             JSON.stringify(prior.usedAgents) === JSON.stringify(data.usedAgents) &&
-            (!data.context || (prior.cvDocumentId === ownedDoc?.id || (!prior.cvDocumentId && !ownedDoc)) && prior.jobDescription === data.context.jobDescription) &&
+            (!data.context || (prior.cvDocumentId === ownedDoc?.id || (!prior.cvDocumentId && !ownedDoc)) && prior.jobDescription === data.context.jobDescription && prior.workspaceJobId === contextData.workspaceJobId && prior.workspaceJobRevision === contextData.workspaceJobRevision) &&
             (!data.resume || prior.composerMode === data.resume.composerMode &&
               prior.historyStart === data.resume.historyStart && prior.draftMissing === contextData.draftMissing &&
               prior.temporaryJob === data.resume.temporaryJob) &&
@@ -137,7 +158,7 @@ export async function POST(request: Request) {
     if (conversation === "snapshot-conflict") return send({ error: "This conversation contains saved coaching results. Start a new conversation or explicitly delete its coaching history before rewriting it." }, 409);
     return send({ id: conversation.id, updatedAt: conversation.updatedAt.toISOString(), saved: true }, data.id || "replayed" in conversation ? 200 : 201);
   } catch (error) {
-    if (!data.id && data.createKey && error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034")) return send({ error: "First save is being resolved. Retry the same request." }, 503);
+    if ((data.createKey || data.appendKey) && error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034")) return send({ error: "Save is being resolved. Retry the same request." }, 503);
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") return send({ error: "Concurrent conversation change. Reload before saving.", code: "version-conflict" }, 409);
     return send({ error: "Could not save the conversation" }, 503);
   }
