@@ -29,3 +29,5 @@ Commands: `npm audit --json` and `npm audit --omit=dev --json`. A clean install 
 Four high severity findings remain in the Prisma 6 CLI/config dependency chain, in both full and production-only audit output. These are tracked for batch 3 (Prisma 7 migration, generated client, configuration and driver-adapter compatibility, disposable database and migration/rollback validation). Do not use blanket forced upgrades or declare the application security-cleared on audit counts alone. Production activation and all other operational gates in [final acceptance](OCC_FINAL_ACCEPTANCE.md) remain pending. No production settings or live services were changed.
 
 See [batch 1](DEPENDENCY_SECURITY_REMEDIATION.md) for the prior production dependency remediation.
+
+See [batch 3](PRISMA7_SECURITY_REMEDIATION.md) for the Prisma upgrade and updated audit evidence.

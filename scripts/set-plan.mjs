@@ -18,9 +18,9 @@
 // Show an account's current plan without changing it:
 //   node --env-file=.env scripts/set-plan.mjs <email> --show
 
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/lib/db/client.mjs";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const ok = (s) => `\x1b[32m✓\x1b[0m ${s}`;
 const bad = (s) => `\x1b[31m✗\x1b[0m ${s}`;

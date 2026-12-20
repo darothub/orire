@@ -28,6 +28,21 @@ describe("serializable transaction retry", () => {
     await expect(retrySerializable(invalid)).rejects.toMatchObject({ code: "P2010" });
     expect(invalid).toHaveBeenCalledTimes(1);
   });
+  it("recognizes the driver adapter's nested SQLSTATE without retrying unrelated raw errors", async () => {
+    const raw = (originalCode: string) => new Prisma.PrismaClientKnownRequestError("Raw query failed", {
+      code: "P2010", clientVersion: "test", meta: { driverAdapterError: { cause: { originalCode } } },
+    });
+    for (const code of ["40001", "40P01"]) {
+      const operation = vi.fn().mockRejectedValueOnce(raw(code)).mockResolvedValueOnce("committed");
+      await expect(retrySerializable(operation)).resolves.toBe("committed");
+      expect(operation).toHaveBeenCalledTimes(2);
+    }
+    for (const code of ["42601", "23505", "08006"]) {
+      const operation = vi.fn().mockRejectedValue(raw(code));
+      await expect(retrySerializable(operation)).rejects.toMatchObject({ code: "P2010" });
+      expect(operation).toHaveBeenCalledTimes(1);
+    }
+  });
   it("stops after three attempts and propagates the final conflict", async () => {
     const conflict = error("P2034");
     const operation = vi.fn().mockRejectedValue(conflict);
