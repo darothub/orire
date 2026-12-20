@@ -306,6 +306,49 @@ test.describe("v4 Copilot", () => {
     await expect(page.locator("#copilot-cv-paper")).toContainText(sampleCV.basics.fullName);
   });
 
+  test("Copilot library filters and exports a private copy without changing Studio's active CV", async ({ page, db, e2eUser }, testInfo) => {
+    const original = await db.document.create({ data: { userId: e2eUser.id, title: "Active CV", company: "Original Company", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)) } });
+    const saved = await db.document.create({ data: { userId: e2eUser.id, title: "Archived CV", company: "Acme", template: "aurora", lastExportedAt: new Date(), data: JSON.parse(JSON.stringify({ ...sampleCV, basics: { ...sampleCV.basics, fullName: "Export Example" } })) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: original.id } });
+    await openCopilot(page);
+    await page.getByRole("button", { name: "Tools and attachments" }).click();
+    await page.getByRole("menuitem", { name: "Choose from library" }).click();
+    const lib = page.locator(".or-rcard").filter({ has: page.getByText("Your CV library", { exact: true }) });
+    await expect(lib.getByRole("button", { name: "Exported 1", exact: true })).toBeVisible();
+    await lib.getByRole("button", { name: "Exported 1", exact: true }).click();
+    await expect(lib.locator(".occ4-lib-row")).toHaveCount(1);
+    await lib.getByRole("searchbox", { name: "Search versions or companies" }).fill("not found");
+    await expect(lib.getByText("No matching versions.")).toBeVisible();
+    await lib.getByRole("searchbox", { name: "Search versions or companies" }).fill("Acme");
+    await expect(lib.locator(".occ4-lib-row")).toContainText("Archived CV");
+    await testInfo.attach("copilot-library-filter-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await lib.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(page.getByRole("complementary", { name: "Working CV preview" })).toContainText("Export Example");
+    await page.getByRole("button", { name: "Close preview", exact: true }).click();
+    const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await composer.fill("Export my CV"); await composer.press("Enter");
+    const card = page.locator(".or-rcard").filter({ has: page.getByText("Export", { exact: true }) });
+    await card.getByLabel("File name").fill("Private export fixture");
+    await card.getByLabel("Save a private copy in my library").check();
+    await card.getByLabel("Company (optional)").fill("Acme export");
+    await expect(card.getByLabel("Include re-import data in PDF")).not.toBeChecked();
+    await card.getByRole("button", { name: "Text (.txt)", exact: true }).scrollIntoViewIfNeeded();
+    await testInfo.attach("copilot-export-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await card.getByRole("button", { name: "Text (.txt)", exact: true }).scrollIntoViewIfNeeded();
+    await testInfo.attach("copilot-export-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    const download = page.waitForEvent("download");
+    await card.getByRole("button", { name: "Text (.txt)", exact: true }).click();
+    expect((await download).suggestedFilename()).toBe("Private export fixture.txt");
+    await expect(card.getByRole("status")).toContainText("Filed in your version library.");
+    const copy = await db.document.findFirstOrThrow({ where: { userId: e2eUser.id, title: "Private export fixture" } });
+    expect(copy).toMatchObject({ company: "Acme export", shareToken: null });
+    expect(copy.lastExportedAt).not.toBeNull();
+    expect(copy.data).toEqual(saved.data);
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(original.id);
+    await expect.poll(() => db.exportEvent.count({ where: { userId: e2eUser.id, format: "txt" } })).toBe(1);
+  });
+
   test("shared CV writes are revision checked, owner scoped and never overwrite on activation", async ({ page, db, e2eUser }) => {
     const url = "/api/v4/cv-resources";
     const headers = { "X-Orire-Actor": e2eUser.id };
@@ -1946,6 +1989,30 @@ test.describe("v4 Copilot", () => {
 test.describe("v4 Interview page", () => {
   test.skip(process.env.ORIRE_OCC_ENABLED !== "true" || process.env.ORIRE_V4_ROLLOUT_MODE !== "public", "Run with ORIRE_OCC_ENABLED=true");
   const jd = "We are hiring a secondary teacher. Responsibilities include curriculum development, lesson planning, and helping students with mathematics.";
+
+  test("general Studio interview uses focused context and retries the failed next question", async ({ page, db, e2eUser }, testInfo) => {
+    await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
+    await db.entitlement.create({ data: { userId: e2eUser.id, plan: "career" } });
+    await signIn(page);
+    const requests: unknown[] = [];
+    await page.route("**/api/occ/interview", async route => {
+      const body = route.request().postDataJSON(); requests.push(body);
+      if (requests.length === 2) return route.fulfill({ status: 503, json: { error: "Next question unavailable." } });
+      await route.fulfill({ json: { question: { question: `General question ${body.turnIndex + 1}`, focus: "Leadership", answerStarters: ["Use a real example.", "Describe your actions."] } } });
+    });
+    await page.goto("/app/studio/interview");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByLabel("Instructions (optional)").fill("Focus on leadership");
+    await page.getByRole("button", { name: "Start the interview" }).click();
+    await expect(page.getByRole("heading", { name: "General question 1" })).toBeVisible();
+    expect(requests[0]).toMatchObject({ mode: "question", description: "", general: true, turnIndex: 0, guidance: { instruction: "Focus on leadership" } });
+    await page.getByRole("button", { name: "Skip question" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Next question unavailable." })).toBeVisible();
+    await page.getByRole("button", { name: "Retry question" }).click();
+    await expect(page.getByRole("heading", { name: "General question 2" })).toBeVisible();
+    expect(requests[2]).toEqual(requests[1]);
+    await testInfo.attach("studio-general-interview-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
 
   test("practice preserves the question and answer after a feedback failure", async ({ page, db, e2eUser }) => {
     await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });

@@ -1,41 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { funnel } from "@/lib/analytics/funnel";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
-import { useUsageStore } from "@/lib/store/usageStore";
 import { useWriteGate } from "@/lib/store/accountStore";
-import { exportCVtoPDF } from "@/lib/export/pdf";
-import { exportCVtoDocx } from "@/lib/export/docx";
 import { cvToPlainText } from "@/lib/export/plaintext";
-import { recordExport, authorizeExport } from "@/app/actions/activity";
-import { remainingNote } from "@/lib/plan/plan";
+import { runCvExport, type ExportFormat, type ExportMessage } from "./runCvExport";
+import { getStorageScopeState } from "@/lib/store/applyStorageScope";
 import type { PageMode } from "@/lib/cv/page";
-
-export type ExportFormat = "pdf" | "docx" | "txt";
-export type ExportMessage = { kind: "ok" | "err"; text: string };
-
-/** Trigger a client-side download of plain text as a .txt file. Returns true. */
-function downloadTextFile(fileName: string, text: string): boolean {
-  const safe = fileName.trim().replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ") || "cv";
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${safe}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return true;
-}
-
-const BUILD_FAILURE: Record<ExportFormat, string> = {
-  pdf: "Couldn’t find the live CV to export. Try again.",
-  docx: "Couldn’t build the Word file. Try again.",
-  txt: "Couldn’t build the text file. Try again.",
-};
+export type { ExportFormat, ExportMessage } from "./runCvExport";
 
 /**
  * Everything an export screen needs besides its layout: file name and company,
@@ -82,55 +55,21 @@ export function useCvExport() {
       setMsg({ kind: "err", text: gate.reason ?? "Verify your email to download." });
       return;
     }
-    // PDF rasterises the live DOM, so pre-check it exists before spending a
-    // download. DOCX is built from data, so it has no such dependency.
-    if (format === "pdf" && typeof document !== "undefined" && !document.getElementById("cv-paper")) {
-      setMsg({ kind: "err", text: BUILD_FAILURE.pdf });
-      return;
-    }
-    setBusyFormat(format);
-    setMsg(null);
+    if (busyFormat) return;
+    const scope = getStorageScopeState();
+    const activeId = useLibraryStore.getState().activeId;
+    const binding = useCVStore.getState().cloudBinding;
+    const current = () => {
+      const now = getStorageScopeState();
+      return scope.ready && now.ready && now.generation === scope.generation && now.userId === scope.userId && useCVStore.getState().cv === cv && useCVStore.getState().activeTemplate === active && useCVStore.getState().cloudBinding === binding && useLibraryStore.getState().activeId === activeId;
+    };
+    const name = fileName.trim() || defaultName;
+    setBusyFormat(format); setMsg(null);
     try {
-      // Server-authorized download gate (Free is capped; paid unlimited). This
-      // consumes the credit atomically before we build, so the cap can't be
-      // bypassed; over the limit returns an upgrade prompt.
-      const authz = await authorizeExport();
-      if (!authz.ok) {
-        setMsg({
-          kind: "err",
-          text: authz.block ? `${authz.block.title}, ${authz.block.body}` : "Downloads aren’t available right now.",
-        });
-        return;
-      }
-      const name = fileName.trim() || defaultName;
-      const ok =
-        format === "pdf"
-          ? await exportCVtoPDF(mode, name, cv, { embedData })
-          : format === "docx"
-            ? await exportCVtoDocx(name, cv)
-            : downloadTextFile(name, cvToPlainText(cv));
-      if (!ok) {
-        setMsg({ kind: "err", text: BUILD_FAILURE[format] });
-        return;
-      }
-      funnel.firstExport(format);
-      // File the export in the library: stamps the active version exported, or
-      // snapshots a new one if nothing is active yet — so nothing downloaded is
-      // ever lost and the user can reopen exactly what they saved.
-      void fileExport({ name, company: company.trim(), person, template: active, cv, baseline });
-      void recordExport({ format, template: active, company: company.trim() || null });
-      const left = remainingNote("download", authz.cap, authz.used);
-      setMsg({
-        kind: "ok",
-        text: `Saved “${name}.${format}” · filed under ${company.trim() || "Unfiled"} in History.${left ? ` ${left}` : ""}`,
-      });
-      // Keep the ambient usage mirror current so Export greys out on the last one.
-      void useUsageStore.getState().refresh();
-    } catch (e) {
-      setMsg({ kind: "err", text: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setBusyFormat(null);
-    }
+      setMsg(await runCvExport({ cv, template: active, name, company, format, mode, embedData, paperId: "cv-paper", actor: scope.userId ?? undefined, current,
+        file: () => fileExport({ name, company: company.trim(), person, template: active, cv, baseline }),
+      }));
+    } finally { setBusyFormat(null); }
   };
 
   return {

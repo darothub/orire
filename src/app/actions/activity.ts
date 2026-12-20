@@ -140,11 +140,11 @@ export interface ExportAuthz {
  * the only realistic failure from ever spending a credit. Consumption is atomic
  * here so the cap can't be bypassed.
  */
-export async function authorizeExport(): Promise<ExportAuthz> {
+export async function authorizeExport(expectedActor?: string): Promise<ExportAuthz> {
   const freeCap = meterFor("free", "download").cap;
   const session = await auth();
   const userId = session?.user?.id ?? null;
-  if (!userId) {
+  if (!userId || (expectedActor !== undefined && expectedActor !== userId)) {
     return {
       ok: false,
       plan: "free",
@@ -193,11 +193,11 @@ export interface RecordExportInput {
  * Record one successful export. Best-effort and silent: a signed-out user or a
  * transient write failure must never block the actual download.
  */
-export async function recordExport(input: RecordExportInput = {}): Promise<{ ok: boolean }> {
+export async function recordExport(input: RecordExportInput = {}, expectedActor?: string): Promise<{ ok: boolean }> {
   try {
     const session = await auth();
     const userId = session?.user?.id;
-    if (!userId) return { ok: false };
+    if (!userId || (expectedActor !== undefined && expectedActor !== userId)) return { ok: false };
     await prisma.exportEvent.create({
       data: {
         userId,

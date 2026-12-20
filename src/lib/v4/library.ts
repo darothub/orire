@@ -22,7 +22,9 @@ export function versionTags(v: Pick<CvVersion, "id" | "shareToken" | "lastExport
   return tags;
 }
 
-function matchesFilter(v: CvVersion, filter: LibraryFilter, activeId: string | null): boolean {
+type FilterableVersion = Pick<CvVersion, "id" | "name" | "company" | "template" | "shareToken" | "lastExportedAt">;
+
+function matchesFilter(v: FilterableVersion, filter: LibraryFilter, activeId: string | null): boolean {
   switch (filter) {
     case "active": return v.id === activeId;
     case "shared": return !!v.shareToken;
@@ -32,10 +34,10 @@ function matchesFilter(v: CvVersion, filter: LibraryFilter, activeId: string | n
 }
 
 /** Filter by status chip and a free-text query over name, company and template. */
-export function filterVersions(
-  versions: CvVersion[],
+export function filterVersions<T extends FilterableVersion>(
+  versions: T[],
   opts: { filter: LibraryFilter; query: string; activeId: string | null; templateName: (id: string) => string },
-): CvVersion[] {
+): T[] {
   const q = opts.query.trim().toLowerCase();
   return versions.filter((v) => {
     if (!matchesFilter(v, opts.filter, opts.activeId)) return false;
@@ -45,7 +47,7 @@ export function filterVersions(
 }
 
 /** Counts for the filter chips, computed over the unfiltered list. */
-export function filterCounts(versions: CvVersion[], activeId: string | null): Record<LibraryFilter, number> {
+export function filterCounts(versions: FilterableVersion[], activeId: string | null): Record<LibraryFilter, number> {
   const count = (f: LibraryFilter) => versions.filter((v) => matchesFilter(v, f, activeId)).length;
   return { all: versions.length, active: count("active"), shared: count("shared"), exported: count("exported") };
 }

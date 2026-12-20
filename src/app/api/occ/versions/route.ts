@@ -11,7 +11,8 @@ const send = (data: unknown, status = 200) => NextResponse.json(data, {
 export async function GET() {
   const access = await requireV4User();
   if (!access) return send({ error: "Not available" }, 403);
-  return send({ documents: await documents.listRevisionSources(access.userId) });
+  const library = await documents.listLibrary(access.userId);
+  return send({ activeId: library.activeId, documents: library.versions.map(({ shareToken, lastExportedAt, id, title, company, template, data, updatedAt }) => ({ id, title, company, template, data, updatedAt, shared: !!shareToken, lastExportedAt })) });
 }
 
 export async function POST(request: Request) {

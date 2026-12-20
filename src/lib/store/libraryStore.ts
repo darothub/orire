@@ -82,7 +82,7 @@ interface LibraryState {
   activate: (id: string) => Promise<void>;
   /** Called from the export flow: mark the active version exported, or file a
    *  new one when there's no active version yet. */
-  recordExport: (input: SaveVersionInput) => Promise<void>;
+  recordExport: (input: SaveVersionInput) => Promise<boolean>;
   /** Create/reuse a public share link for a version (cloud only). Returns the token. */
   share: (id: string) => Promise<string | null>;
   /** Revoke a version's public share link (cloud only). */
@@ -273,11 +273,11 @@ export const useLibraryStore = create<LibraryState>()(
         // stamp it exported. Otherwise (local, or cloud with nothing active yet)
         // file a fresh version snapshot.
         if (cloud && activeId) {
-          await markVersionExported(activeId);
+          const result = await markVersionExported(activeId);
           await get().refreshFromCloud();
-          return;
+          return result.ok;
         }
-        await get().saveVersion({ ...input, exported: true });
+        return !!await get().saveVersion({ ...input, exported: true });
       },
 
       share: async (id) => {

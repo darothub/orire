@@ -14,6 +14,7 @@ import { cvDataToText } from "@/lib/cv/cvDataToText";
 import { useHydrated } from "@/lib/v4/useHydrated";
 import { useInterview } from "@/lib/v4/useInterview";
 import { answerReady, hasRole, stepLabel, TOPICS, ANSWER_MAX } from "@/lib/v4/interview";
+import { INSTRUCTION_MAX } from "@/lib/ai/taskGuidance";
 import { V4_REFINE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
 
 /** Practise answers for a role, one question at a time, with feedback on each. */
@@ -25,15 +26,16 @@ export function V4Interview() {
   const setJd = useTargetStore((s) => s.setJd);
   const label = useTargetStore((s) => isIdealStale(s) ? "" : s.label);
   const [editRole, setEditRole] = useState(false);
+  const [instruction, setInstruction] = useState("");
   const plan = useUsageStore((s) => s.summary?.plan);
   const allowance = useUsageStore((s) => s.summary?.metrics.interview);
   const cvText = useMemo(() => (started ? cvDataToText(cv) : ""), [started, cv]);
-  const run = useInterview({ description: jd, cv: cvText });
+  const run = useInterview({ description: hasRole(jd) ? jd : "", cv: cvText, guidance: instruction.trim() ? { instruction: instruction.trim() } : undefined });
   const { phase, index, question, feedback, answer, error } = run;
   const busy = phase === "asking" || phase === "reviewing";
 
   if (!hydrated) return null;
-  const roleReady = hasRole(jd);
+  const roleReady = phase === "idle" ? hasRole(jd) : hasRole(run.practiceRole);
 
   if (plan === "free") {
     return (
@@ -52,33 +54,34 @@ export function V4Interview() {
     <div className="v4-stack">
       <Card pad className="v4-int-role">
         <div>
-          <b>{roleReady ? `Practising for ${label || "this role"}` : "Choose the role to practise for"}</b>
-          <div className="v4-hint">Questions come from this job description{started ? " and your CV" : ""}.</div>
+          <b>{roleReady ? `Practising for ${phase === "idle" ? label || "this role" : "the selected role"}` : "General interview practice"}</b>
+          <div className="v4-hint">{roleReady ? `Questions come from the selected job description${started ? " and your CV" : ""}.` : `Practise without a job description${started ? ", using your CV" : ""}.`}</div>
         </div>
-        {roleReady && phase === "idle" && !editRole && (
+        {phase === "idle" && !editRole && roleReady && (
           <button type="button" className="or-btn" onClick={() => setEditRole(true)}>Change role</button>
         )}
       </Card>
 
-      {(!roleReady || editRole) && phase === "idle" && (
+      {(editRole || !roleReady) && phase === "idle" && (
         <Card pad>
           <label className="v4-form v4-int-jd">
             <span>Job description</span>
             <textarea rows={6} value={jd} onChange={(e) => setJd(e.target.value)} placeholder="Paste the full job posting here." />
-            <span className="v4-hint">At least a few sentences, so the questions fit the role.</span>
+            <span className="v4-hint">Optional: leave blank for general practice, or add at least a few sentences for role-specific questions.</span>
           </label>
           <StudioWorkspaceJob disabled={busy} />
-          {roleReady && <button type="button" className="or-btn" onClick={() => setEditRole(false)}>Done</button>}
+          {editRole && <button type="button" className="or-btn" onClick={() => setEditRole(false)}>Done</button>}
         </Card>
       )}
 
-      {phase !== "idle" && phase !== "done" && <Stepper index={index} />}
+      {phase !== "idle" && phase !== "done" && phase !== "question-error" && <Stepper index={index} />}
 
-      {phase === "idle" && roleReady && !editRole && (
+      {phase === "idle" && !editRole && (
         <Card pad className="v4-int-start">
           <h2 className="v4-h2">Five questions, one at a time</h2>
-          <p className="v4-muted">You get a question on each of five topics, write your answer, and get feedback you can act on. Your answers are not saved.</p>
-          <button type="button" className="or-btn or-btn--primary v4-int-cta" onClick={() => void run.start()}>Start the interview</button>
+          <p className="v4-muted">You get a question on each of five topics, write your answer, and get feedback you can act on. This practice does not save your answers.</p>
+          <label className="v4-form">Instructions (optional)<textarea rows={2} maxLength={INSTRUCTION_MAX} value={instruction} onChange={e => setInstruction(e.target.value)} placeholder="For example, focus on leadership." /></label>
+          <button type="button" className="or-btn or-btn--primary v4-int-cta" disabled={jd.trim().length > 0 && !hasRole(jd)} onClick={() => void run.start()}>Start the interview</button>
           <span className="v4-hint">{left === null ? "Each question and review uses part of your daily Copilot allowance." : `${left} of ${allowance?.cap} interview questions left this month. Reviewing an answer is included.`}</span>
         </Card>
       )}
@@ -144,6 +147,7 @@ export function V4Interview() {
         </Card>
       )}
 
+      {phase === "question-error" && <div className="v4-int-actions"><button type="button" className="or-btn or-btn--primary" onClick={() => void run.retryQuestion()}>Retry question</button><button type="button" className="or-btn" onClick={run.restart}>Start again</button></div>}
       {error && <p className="v4-err" role="alert">{error}</p>}
     </div>
   );

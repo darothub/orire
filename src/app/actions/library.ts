@@ -50,9 +50,11 @@ export async function createVersion(input: {
   baseline: CVData | null;
   exported?: boolean;
   makeActive?: boolean;
+  expectedActor?: string;
 }): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
   const gate = await requireVerifiedAction("save a library version");
   if (!gate.ok) return { ok: false, reason: gate.reason };
+  if (input.expectedActor !== undefined && input.expectedActor !== gate.userId) return { ok: false, reason: "Account changed" };
   return { ok: true, id: await documents.createLibraryVersion(gate.userId, input) };
 }
 

@@ -1,75 +1,69 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { InterviewFeedback, InterviewQuestion } from "@/lib/occ/interview";
-import { TURNS } from "./interview";
+import { answerReady, TURNS, type InterviewContext } from "./interview";
 import { fetchFeedback, fetchQuestion } from "./interviewApi";
+import { getStorageScopeState, type StorageScopeState } from "@/lib/store/applyStorageScope";
+import { currentScope } from "./cvResourceClient";
 
-export type InterviewPhase = "idle" | "asking" | "question" | "reviewing" | "feedback" | "done";
+export type InterviewPhase = "idle" | "asking" | "question" | "reviewing" | "feedback" | "question-error" | "done";
 
-interface Context { description: string; cv: string }
-
-/**
- * One practice run: five topics, one question at a time, feedback on each
- * answer. Same API and allowance as the Copilot's Interview Coach.
- */
-export function useInterview(ctx: Context) {
+/** A practice stays grounded in the context chosen at start, including retries. */
+export function useInterview(ctx: InterviewContext) {
   const [phase, setPhase] = useState<InterviewPhase>("idle");
   const [index, setIndex] = useState(0);
   const [question, setQuestion] = useState<InterviewQuestion | null>(null);
   const [feedback, setFeedback] = useState<InterviewFeedback | null>(null);
   const [answer, setAnswer] = useState("");
   const [error, setError] = useState("");
-
+  const [practiceRole, setPracticeRole] = useState("");
+  const session = useRef<{ context: InterviewContext; scope: StorageScopeState } | null>(null);
+  const lock = useRef(false);
+  const pending = useRef(0);
   async function ask(turn: number) {
-    setError("");
-    setPhase("asking");
-    setFeedback(null);
-    setAnswer("");
-    try {
-      setQuestion(await fetchQuestion(ctx, turn));
-      setIndex(turn);
-      setPhase("question");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Interview coaching failed. Try again.");
-      // Stay where we were: a failed first question returns to the start.
-      setPhase(question ? "question" : "idle");
+    if (lock.current) return;
+    if (!session.current) {
+      session.current = { context: { ...ctx }, scope: getStorageScopeState() };
+      setPracticeRole(ctx.description);
     }
+    const run = session.current;
+    if (!currentScope(run.scope)) return restart();
+    lock.current = true; pending.current = turn;
+    setError(""); setPhase("asking");
+    try {
+      const next = await fetchQuestion(run.context, turn);
+      if (!currentScope(run.scope)) return restart();
+      setQuestion(next); setIndex(turn); setFeedback(null); setAnswer(""); setPhase("question");
+    } catch (e) {
+      if (!currentScope(run.scope)) return restart();
+      setError(e instanceof Error ? e.message : "Interview coaching failed. Try again.");
+      setPhase("question-error");
+    } finally { lock.current = false; }
   }
-
   async function submit() {
-    if (!question) return;
-    setError("");
-    setPhase("reviewing");
+    const run = session.current;
+    if (!run || lock.current || !question || !answerReady(answer)) return;
+    if (!currentScope(run.scope)) return restart();
+    lock.current = true; setError(""); setPhase("reviewing");
     try {
-      setFeedback(await fetchFeedback(ctx, index, question.question, answer));
-      setPhase("feedback");
+      const result = await fetchFeedback(run.context, index, question.question, answer);
+      if (!currentScope(run.scope)) return restart();
+      setFeedback(result); setPhase("feedback");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Interview coaching failed. Try again.");
-      setPhase("question");
-    }
+      if (!currentScope(run.scope)) return restart();
+      setError(e instanceof Error ? e.message : "Interview coaching failed. Try again."); setPhase("question");
+    } finally { lock.current = false; }
   }
-
   function next() {
+    if (lock.current) return;
     if (index + 1 >= TURNS) return setPhase("done");
     void ask(index + 1);
   }
-
-  /** Back to the same question with the answer kept, to improve it. */
-  function retry() {
-    setFeedback(null);
-    setError("");
-    setPhase("question");
-  }
-
+  function retry() { setFeedback(null); setError(""); setPhase("question"); }
   function restart() {
-    setQuestion(null);
-    setFeedback(null);
-    setAnswer("");
-    setError("");
-    setIndex(0);
-    setPhase("idle");
+    session.current = null;
+    setQuestion(null); setFeedback(null); setAnswer(""); setError(""); setPracticeRole(""); setIndex(0); setPhase("idle");
   }
-
-  return { phase, index, question, feedback, answer, error, setAnswer, start: () => ask(0), submit, next, retry, skip: next, restart };
+  return { phase, index, question, feedback, answer, error, practiceRole, setAnswer, start: () => ask(0), retryQuestion: () => ask(pending.current), submit, next, retry, skip: next, restart };
 }

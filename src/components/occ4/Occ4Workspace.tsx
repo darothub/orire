@@ -22,8 +22,8 @@ import { cvDataToText } from "@/lib/cv/cvDataToText";
 import { parseCVText } from "@/lib/ingest/parse";
 import { editRequest, selectedDraft, type Proposals, type Selection } from "@/lib/v4/copilotEdits";
 import { LiveDraft, VersionDiff, type SavedDoc } from "./Occ4Versions";
-import { exportCVtoPDF } from "@/lib/export/pdf";
-import { exportCVtoDocx } from "@/lib/export/docx";
+import { runCvExport, type ExportMessage } from "@/lib/export/runCvExport";
+import { createVersion } from "@/app/actions/library";
 import { cvToPlainText } from "@/lib/export/plaintext";
 import { coerceCoverLetter } from "@/lib/ai/coverLetter";
 import type { CoverLetter } from "@/lib/cv/coverLetter";
@@ -45,7 +45,7 @@ import { Occ4Review } from "./Occ4Review";
 import { Occ4Templates } from "./Occ4Templates";
 import { Occ4Library } from "./Occ4Library";
 import { Occ4Refine } from "./Occ4Refine";
-import { Occ4Export } from "./Occ4Export";
+import { Occ4Export, type DraftExportOptions } from "./Occ4Export";
 import { Occ4Editor } from "./Occ4Editor";
 import { Occ4Applications } from "./Occ4Applications";
 import { runRefine as refineCv } from "@/lib/v4/refineRun";
@@ -1201,19 +1201,26 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   // PDF rasterises the hidden off-screen #copilot-cv-paper render; Word and text are
   // built from the CVData directly.
   const exportFileName = (c: CVData) => `${c.basics.fullName.trim() || "cv"} CV`;
-  async function exportPdf() {
+  async function downloadDraft(options: DraftExportOptions): Promise<ExportMessage> {
     const c = liveDraftRef.current;
-    if (!c) return false;
-    return exportCVtoPDF("continuous", exportFileName(c), c, { paperId: "copilot-cv-paper" });
-  }
-  async function exportDocx() {
-    const c = liveDraftRef.current;
-    if (!c) return false;
-    return exportCVtoDocx(exportFileName(c), c);
+    const scope = getStorageScopeState();
+    const template = sourceRef.current.templateId;
+    const current = () => currentScope(scope) && liveDraftRef.current === c && sourceRef.current.templateId === template && liveRevision.current === revision && liveGrounding.current === grounding;
+    if (!c || !current() || actionBlocked.current || requestLock.current) return { kind: "err", text: "Your working CV changed. Start a new export." };
+    setRunning(true);
+    try {
+      return await runCvExport({ ...options, cv: c, template, paperId: "copilot-cv-paper", actor: scope.userId!, current,
+        file: options.saveCopy ? async () => {
+          const result = await createVersion({ title: options.name, company: options.company, template, data: c, baseline: null, exported: true, makeActive: false, expectedActor: scope.userId! });
+          if (currentScope(scope)) void useLibraryStore.getState().refreshFromCloud();
+          return result.ok;
+        } : undefined,
+      });
+    } finally { setRunning(false); }
   }
   async function copyDraftText() {
     const c = liveDraftRef.current;
-    if (!c) return false;
+    if (!c || outdated() || requestLock.current) return false;
     try { await navigator.clipboard.writeText(cvToPlainText(c)); return true; } catch { return false; }
   }
   function runApplications() {
@@ -1221,20 +1228,22 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   }
   function runExport() {
     if (!draft) return sayBot("Nothing to export yet — add or open a CV first.");
-    push(<CardRow><Occ4Export onPdf={exportPdf} onDocx={exportDocx} onCopy={copyDraftText} /></CardRow>);
+    push(<CardRow><Occ4Export name={exportFileName(draft)} onDownload={downloadDraft} onCopy={copyDraftText} /></CardRow>);
   }
 
   // Library — browse saved CV versions and open one as the working draft,
   // closing the Save → retrieve loop.
   async function runLibrary() {
     setRunning(true);
+    const scope = getStorageScopeState();
     sayBot("Fetching your saved CVs…");
     try {
       const response = await fetch("/api/occ/versions", { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) return sayBot(typeof data?.error === "string" ? data.error : "Couldn't load your library — try again in a moment.");
+      if (!currentScope(scope)) return;
       const docs = (Array.isArray(data.documents) ? data.documents : []) as SavedDoc[];
-      push(<CardRow><Occ4Library docs={docs} onOpen={(d) => { if (!actionBlocked.current) void openSavedResource(d.id); }} /></CardRow>);
+      push(<CardRow><Occ4Library docs={docs} activeId={data.activeId ?? null} onOpen={(d) => { if (!actionBlocked.current) void openSavedResource(d.id); }} /></CardRow>);
     } catch {
       sayBot("Couldn't reach your library. Try again in a moment.");
     } finally {
@@ -1350,6 +1359,8 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
 
   async function askQuestion(index: number, guidance?: TaskGuidance) {
     if (busy || interviewLock.current || !ensureContext("interview", guidance?.instruction ?? "")) return;
+    const scope = getStorageScopeState();
+    if (!currentScope(scope)) return;
     interviewLock.current = true;
     setFeedbackRetry(null);
     if (index === 0) {
@@ -1360,6 +1371,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     sayBot(index === 0 ? "Let's practise — here's your first question." : "Next question coming up.");
     try {
       const q = await fetchQuestion({ ...interviewCtx, guidance }, index);
+      if (!currentScope(scope) || liveGrounding.current !== grounding || liveRevision.current !== revision) return;
       setInterviewGuidance(guidance);
       setIntQuestion(q);
       setIntIndex(index);
@@ -1376,6 +1388,8 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   async function submitAnswer(answer: string, retry?: InterviewAttempt) {
     const q = intQuestion;
     if (!q || busy || interviewLock.current || !answerReady(answer)) return;
+    const scope = getStorageScopeState();
+    if (!currentScope(scope)) return;
     const attempt = retry ?? { context: interviewCtx, index: intIndex, question: q.question, answer };
     interviewLock.current = true;
     setFeedbackRetry(null);
@@ -1383,9 +1397,11 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     setRunning(true);
     try {
       const feedback = await fetchFeedback(attempt.context, attempt.index, attempt.question, attempt.answer);
+      if (!currentScope(scope) || liveGrounding.current !== grounding || liveRevision.current !== revision) return;
       setIntPhase("feedback");
       push(<CardRow>{feedbackCard(feedback, attempt.index, attempt.answer, q)}</CardRow>);
     } catch (e) {
+      if (!currentScope(scope) || liveGrounding.current !== grounding || liveRevision.current !== revision) return;
       sayBot(e instanceof Error ? e.message : "Interview coaching failed. Please try again.");
       setFeedbackRetry(attempt);
       setInput(attempt.answer);
@@ -1395,10 +1411,10 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     }
   }
 
-  function nextQuestion(index: number, question: InterviewQuestion | null) {
+  function nextQuestion(index: number, question: InterviewQuestion | null, skip = false) {
     if (outdated() || interviewLock.current || requestLock.current) return;
     const current = liveInterview.current;
-    if (current.agent !== "interview" || current.phase !== "feedback" ||
+    if (current.agent !== "interview" || current.phase !== (skip ? "question" : "feedback") ||
         current.index !== index || current.question !== question) {
       push(<ChatMessage role="bot">This interview step is no longer active. Continue from the current question or feedback.</ChatMessage>);
       return;
@@ -1414,7 +1430,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
 
   function questionCard(q: InterviewQuestion, index: number): ReactNode {
     return (
-      <CopilotCard title={`Interview question ${index + 1} of ${MAX_INTERVIEW_TURNS}`} icon={<Spark />}>
+      <CopilotCard title={`Interview question ${index + 1} of ${MAX_INTERVIEW_TURNS}`} icon={<Spark />} footer={<Button variant="ghost" size="sm" onClick={() => nextQuestion(index, q, true)}>Skip question</Button>}>
         <p className="occ4-advice-summary">{q.question}</p>
         <p className="occ4-int-focus">Focus · {q.focus}</p>
         {q.answerStarters && (
@@ -1437,11 +1453,14 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       <CopilotCard
         title="Feedback"
         icon={<Spark />}
-        footer={
-          <Button variant="primary" size="sm" onClick={() => nextQuestion(index, question)}>
-            {last ? "Finish" : "Next question"}
-          </Button>
-        }
+        footer={<div className="occ4-export-actions">
+          <Button variant="primary" size="sm" onClick={() => nextQuestion(index, question)}>{last ? "Finish" : "Next question"}</Button>
+          <Button variant="ghost" size="sm" onClick={() => {
+            const current = liveInterview.current;
+            if (outdated() || requestLock.current || interviewLock.current || current.agent !== "interview" || current.phase !== "feedback" || current.index !== index || current.question !== question) return;
+            liveInterview.current = { ...current, phase: "question" }; setIntPhase("question"); setInput(answer); inputRef.current?.focus();
+          }}>Try this answer again</Button>
+        </div>}
       >
         <div className="occ4-fb">
           <p>
@@ -1452,7 +1471,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
           </p>
           {fb.example && (
             <p>
-              <b className="occ4-fb-mute">Example</b> {fb.example}
+              <b className="occ4-fb-mute">Example</b> {fb.example} Illustrative only, not facts about you.
             </p>
           )}
         </div>

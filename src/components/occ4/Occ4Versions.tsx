@@ -13,6 +13,7 @@ export type SavedDoc = {
   data: CVData;
   baseline?: CVData | null;
   shared?: boolean;
+  lastExportedAt?: string | null;
   updatedAt: string;
 };
 

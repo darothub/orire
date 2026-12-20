@@ -510,3 +510,7 @@
 .occ4-resource-text span { font-size: 11px; color: var(--or-muted); }
 .occ4-resource-status button { flex-shrink: 0; white-space: nowrap; }
 .occ4-resource-notice { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--or-line); font-size: 12px; line-height: 1.5; color: var(--or-ink); background: var(--or-violet-ghost); }
+.occ4-versions input:not([type="checkbox"]) { width: 100%; min-width: 0; color: var(--or-ink); background: var(--or-surface-2); border: 1px solid var(--or-line); border-radius: 10px; padding: 10px; }
+.occ4-versions input[type="checkbox"] { accent-color: var(--or-violet); margin-right: 6px; }
+.occ4-versions .occ4-chip[aria-pressed="true"] { background: var(--or-violet-ghost); border-color: var(--or-violet); }
+.occ4-export-actions { flex-wrap: wrap; }
