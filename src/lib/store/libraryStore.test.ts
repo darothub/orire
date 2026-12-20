@@ -179,6 +179,18 @@ describe("libraryStore — migrateLocalToCloud", () => {
     expect(useLibraryStore.getState().migrationNote).toMatch(/moved 1 of 2/i);
   });
 
+  it("stops a migration after the original account is rejected, retaining unsaved local versions", async () => {
+    await save({ name: "private version one" });
+    await save({ name: "private version two" });
+    (server.createVersion as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, reason: "account-changed" });
+    await useLibraryStore.getState().migrateLocalToCloud("account-a");
+    expect(server.createVersion).toHaveBeenCalledTimes(1);
+    expect(server.createVersion).toHaveBeenCalledWith(expect.objectContaining({ makeActive: false }), "account-a");
+    expect(server.listVersions).not.toHaveBeenCalled();
+    expect(useLibraryStore.getState().cloud).toBe(false);
+    expect(useLibraryStore.getState().versions).toHaveLength(2);
+  });
+
   it("is a no-op when already in cloud mode", async () => {
     useLibraryStore.setState({ cloud: true });
     await useLibraryStore.getState().migrateLocalToCloud();

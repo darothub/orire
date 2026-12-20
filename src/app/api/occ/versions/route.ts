@@ -1,3 +1,4 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 import { NextResponse } from "next/server";
 import { documents } from "@/composition/documents";
 import { requireV4User } from "@/lib/v4/access";
@@ -8,15 +9,15 @@ const send = (data: unknown, status = 200) => NextResponse.json(data, {
   status, headers: { "Cache-Control": "private, no-store" },
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   const access = await requireV4User();
-  if (!access) return send({ error: "Not available" }, 403);
+  if (!access || !expectedActorMatches(request, access.userId)) return send({ error: "Not available" }, 403);
   return send({ documents: await documents.listRevisionSources(access.userId) });
 }
 
 export async function POST(request: Request) {
   const access = await requireV4User();
-  if (!access) return send({ error: "Not available" }, 403);
+  if (!access || !expectedActorMatches(request, access.userId)) return send({ error: "Not available" }, 403);
   if (Number(request.headers.get("content-length") || "0") > 7000) return send({ error: "Request too large" }, 413);
   let raw: unknown;
   try { raw = await request.json(); } catch { return send({ error: "Invalid JSON" }, 400); }

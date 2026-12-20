@@ -107,7 +107,7 @@ interface LibraryState {
    * is unavoidable, so migration is best-effort: it tries every version once,
    * then reports how many made it over via `migrationNote`.
    */
-  migrateLocalToCloud: () => Promise<void>;
+  migrateLocalToCloud: (expectedActorId?: string) => Promise<void>;
   dismissMigrationNote: () => void;
 }
 
@@ -133,6 +133,16 @@ function fromServer(v: LibraryVersion): CvVersion {
 
 let refreshSequence = 0;
 
+/** Capture the account from the existing scoped persist key, without
+ * importing the storage orchestrator (which itself owns this store). */
+function libraryScope(): { actorId: string | undefined; current: () => boolean } {
+  const name = useLibraryStore.persist?.getOptions().name;
+  const encoded = name?.match(/^orire-library:u:(.+):v1$/)?.[1];
+  let actorId: string | undefined;
+  try { actorId = encoded ? decodeURIComponent(encoded) : undefined; } catch { actorId = undefined; }
+  return { actorId, current: () => name === useLibraryStore.persist?.getOptions().name };
+}
+
 export const useLibraryStore = create<LibraryState>()(
   persist(
     (set, get) => ({
@@ -145,11 +155,11 @@ export const useLibraryStore = create<LibraryState>()(
 
       refreshFromCloud: async () => {
         const token = ++refreshSequence;
-        const scope = useLibraryStore.persist?.getOptions().name;
-        const current = () => token === refreshSequence && scope === useLibraryStore.persist?.getOptions().name;
+        const scope = libraryScope();
+        const current = () => token === refreshSequence && scope.current();
         set({ loading: true, cloud: true });
         try {
-          const { versions, activeId } = await listVersions();
+          const { versions, activeId } = await listVersions(scope.actorId);
           if (current()) set({ versions: versions.map(fromServer), activeId, loading: false });
         } catch {
           if (current()) set({ loading: false });
@@ -160,6 +170,7 @@ export const useLibraryStore = create<LibraryState>()(
 
       saveVersion: async (input) => {
         if (get().cloud) {
+          const scope = libraryScope();
           const res = await createVersion({
             title: input.name,
             company: input.company,
@@ -168,10 +179,11 @@ export const useLibraryStore = create<LibraryState>()(
             baseline: input.baseline,
             exported: input.exported,
             makeActive: true,
-          });
-          if (!res.ok) return null;
+          }, scope.actorId);
+          if (!res.ok || !scope.current()) return null;
           set({ lastCompany: input.company.trim() || get().lastCompany });
           await get().refreshFromCloud();
+          if (!scope.current()) return null;
           const saved = get().versions.find(v => v.id === res.id);
           if (saved && get().activeId === res.id) useCVStore.setState({ cloudBinding: { id: saved.id, updatedAt: new Date(saved.updatedAt).toISOString() } });
           return res.id;
@@ -255,13 +267,14 @@ export const useLibraryStore = create<LibraryState>()(
       },
 
       activate: async (id) => {
+        const scope = libraryScope();
         const v = get().versions.find((x) => x.id === id);
         if (!v) return;
         // Set the server autosave pointer BEFORE loading the CV, so the
         // debounced save can't write this CV back onto the old active row.
         if (get().cloud) {
           const result = await setActiveVersion(id);
-          if (!result.ok) return;
+          if (!result.ok || !scope.current()) return;
         }
         useCVStore.getState().hydrateFromCloud({ cv: v.cv, template: v.template, baseline: v.baseline, binding: get().cloud ? { id, updatedAt: new Date(v.updatedAt).toISOString() } : undefined });
         set({ activeId: id });
@@ -295,7 +308,10 @@ export const useLibraryStore = create<LibraryState>()(
 
       clear: () => { ++refreshSequence; set({ versions: [], activeId: null, cloud: false, loading: false, migrationNote: null }); },
 
-      migrateLocalToCloud: async () => {
+      migrateLocalToCloud: async (expectedActorId) => {
+        const scope = libraryScope();
+        const actorId = expectedActorId ?? scope.actorId;
+        if (expectedActorId && scope.actorId && expectedActorId !== scope.actorId) return;
         if (get().cloud) return; // already in cloud mode — nothing local left to move
         const toMigrate = get().versions;
         if (toMigrate.length === 0) {
@@ -304,6 +320,7 @@ export const useLibraryStore = create<LibraryState>()(
         }
         let migrated = 0;
         for (const v of toMigrate) {
+          if (!scope.current()) return;
           const res = await createVersion({
             title: v.name,
             company: v.company || null,
@@ -312,10 +329,12 @@ export const useLibraryStore = create<LibraryState>()(
             baseline: v.baseline,
             exported: Boolean(v.lastExportedAt),
             makeActive: false,
-          });
+          }, actorId);
+          if (!scope.current() || (!res.ok && res.reason === "account-changed")) return;
           if (res.ok) migrated++;
         }
         await get().refreshFromCloud();
+        if (!scope.current()) return;
         const total = toMigrate.length;
         const note =
           migrated === total

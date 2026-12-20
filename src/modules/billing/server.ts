@@ -5,12 +5,12 @@ import { readCurrentUsage, type UsageReadPorts } from "./application/readUsage";
 export type { UsageReadPorts } from "./application/readUsage";
 
 export interface BillingService {
-  readUsage(): Promise<UsageSummary | null>;
+  readUsage(expectedActorId?: string): Promise<UsageSummary | null>;
 }
 
 /** Host-only factory. No concrete infrastructure dependency or captured actor. */
 export function createBillingService(ports: UsageReadPorts): BillingService {
-  return Object.freeze({ readUsage: () => readCurrentUsage(ports) });
+  return Object.freeze({ readUsage: (expectedActorId?: string) => readCurrentUsage(ports, expectedActorId) });
 }
 
 export { createReservationService } from "./infrastructure/reservations";

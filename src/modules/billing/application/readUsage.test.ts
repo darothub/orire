@@ -20,6 +20,11 @@ describe("billing usage query", () => {
     expect(usageFor).toHaveBeenCalledTimes(1);
     expect(usageFor).toHaveBeenCalledWith("actor");
   });
+  it("rejects a request bound to a previous authenticated account before reading usage", async () => {
+    const usageFor = vi.fn(async () => summary);
+    expect(await readCurrentUsage({ currentUserId: async () => "new-actor", usageFor }, "old-actor")).toBeNull();
+    expect(usageFor).not.toHaveBeenCalled();
+  });
   it("keeps the display mirror null when usage storage fails", async () => {
     expect(await readCurrentUsage({
       currentUserId: async () => "actor",

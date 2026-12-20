@@ -1,3 +1,4 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 /**
  * orire — cover letter proxy route (Node runtime, CL-1).
  *
@@ -60,6 +61,7 @@ export async function POST(req: Request) {
 
   // Verified account first (browse-only until email confirmed), then plan gate.
   const gate = await requireVerifiedUser("generate a cover letter");
+  if (gate.ok && !expectedActorMatches(req, gate.userId)) return NextResponse.json(fail(provider, "Account changed.", 403), { status: 403 });
   const limited = await aiRateLimit(req, provider, gate.ok ? gate.userId : null);
   if (limited) return limited;
   if (!gate.ok) {

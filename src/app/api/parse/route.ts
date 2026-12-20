@@ -6,6 +6,7 @@ import { parseLinkedInZip } from "@/lib/ingest/linkedin";
 import { decodeOrireKeywords, parsedFromCVData } from "@/lib/export/orireEmbed";
 import type { CVData } from "@/lib/cv/schema";
 import { requireVerifiedUser } from "@/lib/auth/guard";
+import { expectedActorMatches } from "@/shared/requestActor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -64,6 +65,8 @@ export async function POST(req: Request) {
       { status: gate.status },
     );
   }
+
+  if (!expectedActorMatches(req, gate.userId)) return NextResponse.json({ error: "Account changed." }, { status: 403 });
 
   let form: FormData;
   try {

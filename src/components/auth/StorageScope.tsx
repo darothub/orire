@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
+import { useUsageStore } from "@/lib/store/usageStore";
 import {
   applyStorageScope,
   getStorageScopeState,
@@ -24,6 +25,7 @@ export function StorageScope() {
     const userId = status === "authenticated" ? (data?.user?.id ?? null) : null;
     // No id on an "authenticated" session is treated as anonymous binding; the
     // next session update with a real id will rebind.
+    useUsageStore.getState().bindAccount(userId);
     void applyStorageScope(userId);
   }, [status, data?.user?.id]);
 

@@ -1,3 +1,4 @@
+import { expectedActorMatches } from "@/shared/requestActor";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
@@ -14,7 +15,7 @@ const send = (body: unknown, status = 200) => NextResponse.json(body, {
 /** Only user-owned transcript metadata; never return other users' conversations. */
 export async function GET(request: Request) {
   const access = await requireV4Career();
-  if (!access) return send({ error: "Not available" }, 403);
+  if (!access || !expectedActorMatches(request, access.userId)) return send({ error: "Not available" }, 403);
   const cursor = new URL(request.url).searchParams.get("cursor");
   const boundary = cursor === null ? {} : historyBoundary(cursor);
   if (!boundary) return send({ error: "Invalid history cursor" }, 400);
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
 /** The transcript, plus (v4) a reference to the CV version and the job description the chat used. CV text is never stored here. */
 export async function POST(request: Request) {
   const access = await requireV4Career();
-  if (!access) return send({ error: "Not available" }, 403);
+  if (!access || !expectedActorMatches(request, access.userId)) return send({ error: "Not available" }, 403);
   if (Number(request.headers.get("content-length") || "0") > 80000)
     return send({ error: "Request too large" }, 413);
   const rawText = await request.text();
@@ -167,7 +168,7 @@ export async function POST(request: Request) {
 /** Cancel a first save whose response was lost, even if creation never committed. */
 export async function DELETE(request: Request) {
   const access = await requireV4Career();
-  if (!access) return send({ error: "Not available" }, 403);
+  if (!access || !expectedActorMatches(request, access.userId)) return send({ error: "Not available" }, 403);
   const key = new URL(request.url).searchParams.get("createKey");
   if (!isConversationCreateKey(key)) return send({ error: "Invalid creation key" }, 400);
   try {
