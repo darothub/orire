@@ -42,7 +42,7 @@ export type ActionLock = "pro" | "career";
  * Which actions each plan can run in chat. Review and
  * match call the Career Copilot services (Career); interview practice and the cover
  * letter are paid (Pro has an interview allowance, Career is unlimited); Refine is open and metered by the Studio's own
- * limits. Career gets inline keyword gaps. Full simulation is metered in Studio.
+ * limits. Career gets inline keyword gaps. Both surfaces use the same full simulation allowance.
  */
 export function actionLock(plan: PlanId | undefined, intent: ChatIntent): ActionLock | null {
   if (plan === undefined || plan === "career") return null;

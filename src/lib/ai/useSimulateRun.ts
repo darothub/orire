@@ -3,13 +3,13 @@
 import { useState } from "react";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
-import { useSettingsStore } from "@/lib/store/settingsStore";
 import { useUsageStore } from "@/lib/store/usageStore";
-import { sharedRun, useIsRunning, useRunOrigin, useRunStore } from "@/lib/store/runStore";
+import { useIsRunning, useRunOrigin, useRunStore } from "@/lib/store/runStore";
 import { remainingNote } from "@/lib/plan/plan";
-import { coerceSimulatedCV, targetMatch } from "@/lib/ai/simulate";
-import { RefineParseError } from "@/lib/ai/guardrails";
-import { PROVIDERS, type RefineResponse } from "@/lib/ai/types";
+import { targetMatch } from "@/lib/ai/simulate";
+import { requestIdealCandidate } from "@/lib/ai/simulationRun";
+import { getStorageScopeState } from "@/lib/store/applyStorageScope";
+import { sameWorkspaceJobRef } from "@/modules/applications/contracts";
 
 export interface RunError {
   title: string;
@@ -19,15 +19,13 @@ export interface RunError {
 
 /**
  * Building the ideal candidate for the shared job description. One
- * implementation for every Simulate screen: the request is de-duplicated across
- * screens (`sharedRun`), the new target is locked against the live working CV,
+ * implementation for every Simulate screen: concurrent requests are blocked across
+ * screens, the new target is locked against the live working CV,
  * and the usage mirror is refreshed so remaining simulations show up.
  */
 export function useSimulateRun(origin: string) {
   const jd = useTargetStore((s) => s.jd);
   const setTarget = useTargetStore((s) => s.setTarget);
-  const provider = useSettingsStore((s) => s.provider);
-  const models = useSettingsStore((s) => s.models);
   const [phase, setPhase] = useState<"input" | "running" | "error">("input");
   const [err, setErr] = useState<RunError | null>(null);
   const [usageNote, setUsageNote] = useState<string | null>(null);
@@ -43,24 +41,22 @@ export function useSimulateRun(origin: string) {
     setPhase("running");
     setErr(null);
     try {
-      const data = await sharedRun<RefineResponse>("simulate", origin, () =>
-        fetch("/api/ai/simulate", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ provider, model: models[provider], jobDescription: jd }),
-        }).then((r) => r.json() as Promise<RefineResponse>),
-      );
-      if (!data.ok || !data.raw) {
-        setErr({ title: `${PROVIDERS[provider].label} error`, body: data.error?.message ?? "Unknown error.", status: data.error?.status });
+      const scope = getStorageScopeState();
+      const target = useTargetStore.getState();
+      const data = await requestIdealCandidate(jd, origin);
+      if (!data.ok) {
+        setErr({ title: data.title, body: data.body, status: data.status });
         setPhase("error");
         return false;
       }
-      if (useTargetStore.getState().jd !== jd) {
-        setErr({ title: "Job description changed", body: "The result belongs to the previous job. Run a simulation for the current job when you are ready." });
+      const now = useTargetStore.getState();
+      if (getStorageScopeState().generation !== scope.generation || now.jd !== jd ||
+          now.jobApplicationId !== target.jobApplicationId || !sameWorkspaceJobRef(now.workspaceJobRef, target.workspaceJobRef)) {
+        setErr({ title: "Job description changed", body: "The result belongs to the previous context. Run a simulation for the current job when you are ready." });
         setPhase("error");
         return false;
       }
-      const built = coerceSimulatedCV(data.raw);
+      const built = data.ideal;
       // Baseline and chips use the CV as it is now (edits + applied refine),
       // not a snapshot from when the screen mounted.
       const working = useCVStore.getState().cv;
@@ -74,7 +70,7 @@ export function useSimulateRun(origin: string) {
       });
       return true;
     } catch (e) {
-      const msg = e instanceof RefineParseError ? e.message : e instanceof Error ? e.message : String(e);
+      const msg = e instanceof Error ? e.message : String(e);
       setErr({ title: "Could not build the simulation", body: msg });
       setPhase("error");
       return false;

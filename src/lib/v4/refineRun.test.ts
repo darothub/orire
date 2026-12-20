@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const authorize = vi.fn();
+vi.mock("@/lib/store/applyStorageScope", () => ({ getStorageScopeState: () => ({ generation: 1 }) }));
 vi.mock("@/app/actions/refine", () => ({ authorizeRefineRun: (...a: unknown[]) => authorize(...a) }));
 
 import { runRefine } from "./refineRun";
@@ -19,6 +20,15 @@ describe("runRefine", () => {
     authorize.mockResolvedValue({ ok: true, token: "t" });
     vi.stubGlobal("fetch", vi.fn(async () => ({ json: async () => ({ ok: false, error: { message: "Provider down" } }) })));
     expect(await runRefine(cv, "role")).toEqual({ kind: "stopped", message: "Provider down" });
+  });
+  it("blocks concurrent Studio and Copilot authorizations without sharing unrelated results", async () => {
+    let resolve!: (value: unknown) => void;
+    authorize.mockImplementation(() => new Promise(done => { resolve = done; }));
+    const first = runRefine(cv, "first job", undefined, "Studio");
+    expect(await runRefine(cv, "different job", undefined, "Copilot")).toMatchObject({ kind: "stopped", message: expect.stringContaining("already in progress") });
+    expect(authorize).toHaveBeenCalledTimes(1);
+    resolve({ ok: false });
+    expect((await first).kind).toBe("stopped");
   });
   it("never throws: a network failure becomes a stopped outcome", async () => {
     authorize.mockResolvedValue({ ok: true, token: "t" });

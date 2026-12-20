@@ -6,12 +6,18 @@ import type { CVData } from "@/lib/cv/schema";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
 import { runRefine } from "./refineRun";
+import { useIsRunning } from "@/lib/store/runStore";
+import { getStorageScopeState, type StorageScopeState } from "@/lib/store/applyStorageScope";
+import { currentScope } from "./cvResourceClient";
+import { sameWorkspaceJobRef } from "@/modules/applications/contracts";
+import type { TaskGuidance } from "@/lib/ai/taskGuidance";
 
 interface Review {
   before: CVData;
   after: CVData;
   changes: CvChange[];
-  jd: string;
+  target: ReturnType<typeof useTargetStore.getState>;
+  scope: StorageScopeState;
 }
 
 /**
@@ -20,10 +26,17 @@ interface Review {
  * spends one refine and mints the run token /api/ai/refine requires, and the
  * result is fact-grounded and diffed against the CV as it was when Refine ran.
  */
+function contextMatches(before: CVData, target: Review["target"], scope: StorageScopeState) {
+  const now = useTargetStore.getState();
+  return currentScope(scope) && useCVStore.getState().cv === before && now.jd === target.jd &&
+    sameWorkspaceJobRef(now.workspaceJobRef, target.workspaceJobRef) && now.jobApplicationId === target.jobApplicationId;
+}
+
 export function useStudioRefine() {
   const jd = useTargetStore((s) => s.jd);
   const applyRefinedCV = useCVStore((s) => s.applyRefinedCV);
-  const [running, setRunning] = useState(false);
+  const [localRunning, setRunning] = useState(false);
+  const running = useIsRunning("v4-refine") || localRunning;
   const [review, setReview] = useState<Review | null>(null);
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
   const [message, setMessage] = useState("");
@@ -31,15 +44,19 @@ export function useStudioRefine() {
   const hasJob = jd.trim().length > 0;
   const selectedCv = useMemo(() => review ? applyReviewed(review.before, review.after, skipped) : null, [review, skipped]);
 
-  async function run() {
+  async function run(guidance?: TaskGuidance) {
+    if (running) return;
     const before = useCVStore.getState().cv;
+    const scope = getStorageScopeState();
+    const target = useTargetStore.getState();
+    if (!currentScope(scope)) return setMessage("Wait for your workspace to load.");
     setRunning(true);
     setMessage("");
     setReview(null);
     setSkipped(new Set());
-    const outcome = await runRefine(before, jd);
-    if (useTargetStore.getState().jd !== jd || useCVStore.getState().cv !== before) setMessage("The CV or job changed. Run Refine again for the current context.");
-    else if (outcome.kind === "changes") setReview({ ...outcome, jd });
+    const outcome = await runRefine(before, target.jd.trim(), guidance, "Studio");
+    if (!contextMatches(before, target, scope)) setMessage("The CV or job changed. Run Refine again for the current context.");
+    else if (outcome.kind === "changes") setReview({ ...outcome, target, scope });
     else setMessage(outcome.message);
     setRunning(false);
   }
@@ -54,7 +71,7 @@ export function useStudioRefine() {
 
   function apply() {
     if (!review || !selectedCv) return false;
-    if (useTargetStore.getState().jd !== review.jd || useCVStore.getState().cv !== review.before) {
+    if (!contextMatches(review.before, review.target, review.scope)) {
       setReview(null); setMessage("The CV or job changed. Run Refine again for the current context."); return false;
     }
     applyRefinedCV(selectedCv);
