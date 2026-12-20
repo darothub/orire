@@ -491,10 +491,10 @@
 .occ4-version-actions button { padding: 8px 10px; }
 .occ4-version-actions button:last-child { color: var(--or-ink); background: var(--or-violet-ghost); }
 .occ4-version-actions button:disabled { opacity: .6; cursor: default; }
-.occ4-versions { margin: 8px 0; font-size: 13px; }
+.occ4-versions, .occ4-library-filters, .occ4-export-settings { margin: 8px 0; font-size: 13px; }
 .occ4-versions summary { padding: 10px 0; color: var(--or-ink); cursor: pointer; font-weight: 600; }
-.occ4-versions label { display: grid; gap: 4px; margin-bottom: 8px; }
-.occ4-versions select { width: 100%; min-width: 0; color: var(--or-ink); background: var(--or-surface-2); border: 1px solid var(--or-line); border-radius: 10px; padding: 10px; }
+.occ4-versions label, .occ4-library-filters label, .occ4-export-settings label { display: grid; gap: 4px; margin-bottom: 8px; }
+.occ4-versions select, .occ4-export-settings select { width: 100%; min-width: 0; color: var(--or-ink); background: var(--or-surface-2); border: 1px solid var(--or-line); border-radius: 10px; padding: 10px; }
 .occ4-version-diff { min-width: 0; overflow-wrap: anywhere; }
 .occ4-version-diff :is(.or-diff__old,.or-diff__new) { white-space: pre-wrap; }
 .occ4-context:has(.occ4-version-diff) { max-height: 48dvh; grid-template-rows: auto minmax(0,1fr) auto; }
@@ -510,7 +510,7 @@
 .occ4-resource-text span { font-size: 11px; color: var(--or-muted); }
 .occ4-resource-status button { flex-shrink: 0; white-space: nowrap; }
 .occ4-resource-notice { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--or-line); font-size: 12px; line-height: 1.5; color: var(--or-ink); background: var(--or-violet-ghost); }
-.occ4-versions input:not([type="checkbox"]) { width: 100%; min-width: 0; color: var(--or-ink); background: var(--or-surface-2); border: 1px solid var(--or-line); border-radius: 10px; padding: 10px; }
-.occ4-versions input[type="checkbox"] { accent-color: var(--or-violet); margin-right: 6px; }
-.occ4-versions .occ4-chip[aria-pressed="true"] { background: var(--or-violet-ghost); border-color: var(--or-violet); }
+.occ4-library-filters input, .occ4-export-settings input:not([type="checkbox"]) { width: 100%; min-width: 0; color: var(--or-ink); background: var(--or-surface-2); border: 1px solid var(--or-line); border-radius: 10px; padding: 10px; }
+.occ4-export-settings input[type="checkbox"] { accent-color: var(--or-violet); margin-right: 6px; }
+.occ4-library-filters .occ4-chip[aria-pressed="true"] { background: var(--or-violet-ghost); border-color: var(--or-violet); }
 .occ4-export-actions { flex-wrap: wrap; }

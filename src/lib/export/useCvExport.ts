@@ -5,10 +5,10 @@ import { useCVStore } from "@/lib/store/cvStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { useWriteGate } from "@/lib/store/accountStore";
 import { cvToPlainText } from "@/lib/export/plaintext";
-import { runCvExport, type ExportFormat, type ExportMessage } from "./runCvExport";
+import { runCvExport, type ExportFormat, type ExportMessage } from "@/lib/v4/exportRun";
 import { getStorageScopeState } from "@/lib/store/applyStorageScope";
 import type { PageMode } from "@/lib/cv/page";
-export type { ExportFormat, ExportMessage } from "./runCvExport";
+export type { ExportFormat, ExportMessage } from "@/lib/v4/exportRun";
 
 /**
  * Everything an export screen needs besides its layout: file name and company,

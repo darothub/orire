@@ -22,7 +22,7 @@ import { cvDataToText } from "@/lib/cv/cvDataToText";
 import { parseCVText } from "@/lib/ingest/parse";
 import { editRequest, selectedDraft, type Proposals, type Selection } from "@/lib/v4/copilotEdits";
 import { LiveDraft, VersionDiff, type SavedDoc } from "./Occ4Versions";
-import { runCvExport, type ExportMessage } from "@/lib/export/runCvExport";
+import { runCvExport, type ExportMessage } from "@/lib/v4/exportRun";
 import { createVersion } from "@/app/actions/library";
 import { cvToPlainText } from "@/lib/export/plaintext";
 import { coerceCoverLetter } from "@/lib/ai/coverLetter";

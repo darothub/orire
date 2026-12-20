@@ -322,6 +322,10 @@ test.describe("v4 Copilot", () => {
     await lib.getByRole("searchbox", { name: "Search versions or companies" }).fill("Acme");
     await expect(lib.locator(".occ4-lib-row")).toContainText("Archived CV");
     await testInfo.attach("copilot-library-filter-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await lib.getByRole("button", { name: "Open", exact: true }).scrollIntoViewIfNeeded();
+    await testInfo.attach("copilot-library-filter-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await lib.getByRole("button", { name: "Open", exact: true }).click();
     await expect(page.getByRole("complementary", { name: "Working CV preview" })).toContainText("Export Example");
     await page.getByRole("button", { name: "Close preview", exact: true }).click();
@@ -2011,7 +2015,11 @@ test.describe("v4 Interview page", () => {
     await page.getByRole("button", { name: "Retry question" }).click();
     await expect(page.getByRole("heading", { name: "General question 2" })).toBeVisible();
     expect(requests[2]).toEqual(requests[1]);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await testInfo.attach("studio-general-interview-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByPlaceholder("Write your answer here.").scrollIntoViewIfNeeded();
+    await testInfo.attach("studio-general-interview-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
   test("practice preserves the question and answer after a feedback failure", async ({ page, db, e2eUser }) => {

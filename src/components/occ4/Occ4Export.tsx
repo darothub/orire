@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { CopilotCard } from "@/components/ui/CopilotCard";
 import { Button } from "@/components/ui/Button";
 import { PAGE_MODES, type PageMode } from "@/lib/cv/page";
-import type { ExportFormat, ExportMessage } from "@/lib/export/runCvExport";
+import type { ExportFormat, ExportMessage } from "@/lib/v4/exportRun";
 
 export type DraftExportOptions = { format: ExportFormat; name: string; company: string; mode: PageMode; embedData: boolean; saveCopy: boolean };
 
@@ -28,7 +28,7 @@ export function Occ4Export({ name, onDownload, onCopy }: { name: string; onDownl
   }
   return <CopilotCard title="Export" icon={<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" /></svg>}>
     <p className="occ4-advice-summary">Download this working draft using your plan allowance. Copying text is free.</p>
-    <div className="occ4-versions">
+    <div className="occ4-export-settings">
       <label>File name<input value={fileName} maxLength={200} disabled={!!busy} onChange={e => setFileName(e.target.value)} /></label>
       <label>PDF page layout<select value={mode} disabled={!!busy} onChange={e => setMode(e.target.value as PageMode)}>{PAGE_MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
       <label><span><input type="checkbox" checked={embedData} disabled={!!busy} onChange={e => setEmbedData(e.target.checked)} /> Include re-import data in PDF</span></label>

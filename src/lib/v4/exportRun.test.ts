@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sampleCV } from "@/lib/cv/sample";
-import { runCvExport } from "./runCvExport";
+import { runCvExport } from "./exportRun";
 const mocks = vi.hoisted(() => ({ authorize: vi.fn(), record: vi.fn(), build: vi.fn(), refresh: vi.fn(), funnel: vi.fn() }));
 vi.mock("@/app/actions/activity", () => ({ authorizeExport: mocks.authorize, recordExport: mocks.record }));
-vi.mock("./docx", () => ({ exportCVtoDocx: mocks.build }));
-vi.mock("./pdf", () => ({ exportCVtoPDF: vi.fn() }));
+vi.mock("@/lib/export/docx", () => ({ exportCVtoDocx: mocks.build }));
+vi.mock("@/lib/export/pdf", () => ({ exportCVtoPDF: vi.fn() }));
 vi.mock("@/lib/analytics/funnel", () => ({ funnel: { firstExport: mocks.funnel } }));
 vi.mock("@/lib/store/usageStore", () => ({ useUsageStore: { getState: () => ({ refresh: mocks.refresh }) } }));
 const base = { cv: sampleCV, template: "aurora", name: "My CV", format: "docx" as const, mode: "paged" as const, embedData: false, paperId: "copilot-cv-paper" as const, actor: "owner", current: () => true };

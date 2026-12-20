@@ -29,7 +29,7 @@ export function Occ4Library({ docs, activeId, onOpen }: { docs: SavedDoc[]; acti
   return (
     <CopilotCard title="Your CV library" icon={<Spark />}>
       <SavedComparison docs={docs} />
-      {docs.length > 0 && <div className="occ4-versions"><label>Search versions or companies<input type="search" value={query} onChange={e => setQuery(e.target.value)} /></label><div className="occ4-chiprow" role="group" aria-label="Filter versions">{LIBRARY_FILTERS.map(f => <button key={f.id} type="button" className="occ4-chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label} {counts[f.id]}</button>)}</div></div>}
+      {docs.length > 0 && <div className="occ4-library-filters"><label>Search versions or companies<input type="search" value={query} onChange={e => setQuery(e.target.value)} /></label><div className="occ4-chiprow" role="group" aria-label="Filter versions">{LIBRARY_FILTERS.map(f => <button key={f.id} type="button" className="occ4-chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label} {counts[f.id]}</button>)}</div></div>}
       {docs.length === 0 ? (
         <p className="occ4-advice-summary">
           No saved CVs yet. Build one in the editor, or save a tailored draft from a conversation, and it&rsquo;ll
