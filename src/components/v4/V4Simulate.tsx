@@ -354,7 +354,7 @@ function ResultView({ onNew, usageNote }: { onNew: () => void; usageNote: string
             {changes.length === 0 && <p className="v4-muted">The rewrite didn’t change anything.</p>}
           </div>
           <div className="v4-sim-actions">
-            <button type="button" className="or-btn gold" disabled={changes.length === 0} onClick={() => { retone.apply(); showUpdatedCv("Rewrite applied to your CV."); }}>Apply to my CV</button>
+            <button type="button" className="or-btn gold" disabled={changes.length === 0} onClick={() => { if (retone.apply()) showUpdatedCv("Rewrite applied to your CV."); }}>Apply to my CV</button>
             <button type="button" className="or-btn" onClick={retone.discard}>Discard</button>
           </div>
         </Card>

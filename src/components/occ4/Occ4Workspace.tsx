@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
 import { WorkspaceJobControls } from "@/components/v4/WorkspaceJobControls";
+import { fetchWorkspaceJob } from "@/lib/v4/workspaceJobClient";
 import { isWorkspaceJobRef, sameWorkspaceJobRef, type WorkspaceJob, type WorkspaceJobRef } from "@/modules/applications/contracts";
 import { restoreResume } from "@/lib/v4/copilotResume";
 import { detectPaste } from "@/lib/v4/copilotPaste";
@@ -12,6 +13,10 @@ import { looksLikeCV, looksLikeJobDescription } from "@/lib/occ/document-validat
 import { MAX_INTERVIEW_TURNS, type InterviewQuestion, type InterviewFeedback } from "@/lib/occ/interview";
 import { runCvReview } from "@/lib/v4/reviewRun";
 import { requestIdealCandidate } from "@/lib/ai/simulationRun";
+import { requestRetone } from "@/lib/ai/retoneRun";
+import { analyzeTone, type ToneLabel } from "@/lib/ai/retone";
+import { diffCv } from "@/lib/ai/cvDiff";
+import { printGapReport } from "@/lib/ai/simulateReport";
 import { targetMatch } from "@/lib/ai/simulate";
 import { rankMissingSkills, rankMissingSections } from "@/lib/ai/simulateImpact";
 import { SECTION_LABELS } from "@/lib/cv/schema";
@@ -216,7 +221,6 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   const sourceRef = useRef({ cv, docId: cvDocId, resource, templateId });
   useEffect(() => { sourceRef.current = { cv, docId: cvDocId, resource, templateId }; }, [cv, cvDocId, resource, templateId]);
   const resourceDirty = !!draft && !!resource && !sameCvContent({ data: draft, template: templateId }, resource);
-  const descriptionRef = useRef("");
   // Latest draft, so a pushed export card always exports the current CV.
   const liveDraftRef = useRef<CVData | null>(null);
   // Text that produced the current draft, so blurring the paste box or
@@ -322,18 +326,18 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   useEffect(() => {
     liveInterview.current = { agent, phase: intPhase, index: intIndex, question: intQuestion };
   }, [agent, intPhase, intIndex, intQuestion]);
-  useEffect(() => { descriptionRef.current = description; }, [description]);
   useEffect(() => { liveDraftRef.current = draft; }, [draft]);
   // Keep the preview's coverage ring in step with the working draft — recomputes
   // whenever the draft changes (e.g. after an applied rewrite) or a JD arrives.
   useEffect(() => {
     if (!draft || !roleReady) return;
     let cancelled = false;
+    const controller = new AbortController();
     void (async () => {
       try {
         const response = await fetch("/api/occ/match", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cv: cvDataToText(draft), description: descriptionRef.current }), cache: "no-store",
+          body: JSON.stringify({ cv: cvDataToText(draft), description }), cache: "no-store", signal: controller.signal,
         });
         const data = await response.json();
         if (!cancelled && response.ok && typeof data.coverage === "number") setCoverage(data.coverage);
@@ -341,7 +345,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
         // Keep the last coverage; the draft edit still stands.
       }
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [draft, roleReady, description]);
 
   // `handle` is declared later in render; keep a live ref so the resume effect
@@ -631,7 +635,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
         {restoredNote(!!doc, !!job, deleted, doc?.title)}
         {restored.draftMissing && " Your unsaved CV was temporary. Attach it again or choose a saved version."}
         {restored.temporaryJob && " The job description was temporary. Add it again for a targeted response."}
-        {" No AI request was repeated."}
+        {" Interactive result cards, pending requests and unsaved edits are not restored. No AI request was repeated."}
       </ChatMessage>);
     } catch {
       setLoadFailed(true);
@@ -1022,6 +1026,19 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     setPreviewOpen(false);
     setRunning(true);
     try {
+      // A linked job can change in another tab without changing the local
+      // target store. Verify its canonical revision before activating a CV.
+      const linkedJobCurrent = async () => {
+        if (view !== "target" || (!jobRef && !jobApplicationId)) return true;
+        const remote = await fetchWorkspaceJob(scope);
+        return (!jobRef || sameWorkspaceJobRef(jobRef, remote.job)) &&
+          (!jobApplicationId || remote.applications.some(app => app.id === jobApplicationId));
+      };
+      if (!await linkedJobCurrent()) {
+        if (currentScope(scope)) sayBot("The saved workspace job or linked application changed. Your draft is intact. Reopen the job attachment and load the latest workspace job before opening Studio.");
+        return;
+      }
+      if (!currentScope(scope)) return;
       const active = await fetchCvResource();
       if (!currentScope(scope)) return;
       if (!targetUnchanged() || !studioUnchanged(studio) || !studioMatches(studio, active)) {
@@ -1035,6 +1052,11 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
       if (!currentScope(scope)) return;
       if (!result.ok) return sayBot("A saved CV changed or was deleted. Your draft is intact. Reopen the latest version or save a new one.");
       setResource(result.resource); setCvDocId(result.resource.id);
+      if (!await linkedJobCurrent()) {
+        if (currentScope(scope)) sayBot("Your CV was saved, but the workspace job changed during the switch. Studio’s local context is preserved. Load the latest workspace job before opening Studio again.");
+        return;
+      }
+      if (!currentScope(scope)) return;
       if (!studioUnchanged(studio) || !targetUnchanged()) {
         return sayBot("Your CV was saved, but Studio changed during the switch. Its local edits have been preserved. Reopen the saved CV from your library.");
       }
@@ -1066,7 +1088,7 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
     const switchCv = studio.started && !sameSavedCv;
     const copyTemporaryJob = view === "target" && temporaryJob;
     const target = useTargetStore.getState();
-    const switchJob = view === "target" && !!target.jd.trim() && (target.jd.trim() !== description.trim() || target.jobApplicationId !== jobApplicationId);
+    const switchJob = view === "target" && !!target.jd.trim() && (target.jd.trim() !== description.trim() || target.jobApplicationId !== jobApplicationId || !sameWorkspaceJobRef(target.workspaceJobRef, jobRef));
     const switchBenchmark = !!benchmark && !!target.ideal && benchmark !== target.ideal;
     if (switchCv || copyTemporaryJob || saveDraft || switchJob || switchBenchmark) {
       setPreviewOpen(false);
@@ -1141,8 +1163,38 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   function showBenchmark(ideal: CVData) {
     if (!draft) return;
     const match = targetMatch(draft, ideal, description);
-    push(<CardRow>{renderFullBenchmark(draft, ideal, description, () => openInStudio("target", ideal))}</CardRow>);
+    const scope = getStorageScopeState();
+    const exportReport = () => {
+      if (!currentScope(scope) || outdated() || requestLock.current) return;
+      if (!printGapReport({ label: ideal.basics.title || "Target role", match, baseScore: match.score,
+        rankedSkills: rankMissingSkills(draft, ideal, description), rankedSections: rankMissingSections(draft, ideal, description) })) {
+        sayBot("The browser blocked the gap report. Allow pop-ups and try again.");
+      }
+    };
+    push(<CardRow>{renderFullBenchmark(draft, ideal, description, () => openInStudio("target", ideal),
+      tone => { if (currentScope(scope)) void runBenchmarkRetone(ideal, tone); }, exportReport)}</CardRow>);
     remember("simulate", undefined, JSON.stringify({ score: match.score, metrics: match.metrics, gaps: match.gap.missingSkills }));
+  }
+
+  async function runBenchmarkRetone(ideal: CVData, tone: ToneLabel) {
+    if (outdated() || requestLock.current || !draft) return;
+    const scope = getStorageScopeState();
+    if (!currentScope(scope)) return;
+    setProposals(null);
+    setRunning(true);
+    sayBot(`Preparing a ${tone.toLowerCase()} tone rewrite for your review. Nothing is applied automatically.`);
+    try {
+      const result = await requestRetone(draft, { ...analyzeTone(ideal), label: tone }, "Copilot");
+      if (!currentScope(scope) || liveGrounding.current !== grounding || liveRevision.current !== revision || liveDraftRef.current !== draft) return;
+      if (!result.ok) return sayBot(`${result.title}: ${result.body}`);
+      const changes = diffCv(draft, result.preview.cv);
+      if (!changes.length) return sayBot("No wording changes were suggested. Your draft is unchanged.");
+      const proposal: Proposals = { kind: "refine", skipped: new Set(), before: draft, after: result.preview.cv, changes };
+      setProposals(proposal);
+      remember("refine", undefined, JSON.stringify(changes.map(change => ({ field: change.label, wording: change.after }))));
+      push(<CardRow><Occ4Refine voice exclusions={proposal.skipped} onToggle={(n, skip) => toggleExclusion(proposal, n, skip)}
+        before={draft} changes={changes} onApply={rejected => !outdated() && approve(proposal, changes.flatMap((change, i) => rejected.has(change.id) ? [] : [i + 1]))} /></CardRow>);
+    } finally { setRunning(false); }
   }
 
   function useStudioBenchmark() {
@@ -1608,7 +1660,9 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
 
   function resetDocumentResults() {
     setProposals(null); setConfirmation(null);
-    setRevision(Symbol());
+    const nextRevision = Symbol();
+    liveRevision.current = nextRevision;
+    setRevision(nextRevision);
     resetGrounding();
   }
   function resetGrounding() {
@@ -2262,12 +2316,15 @@ function renderNoReplies(cap: number | null, monthly: boolean): ReactNode {
   );
 }
 
-function renderFullBenchmark(cv: CVData, ideal: CVData, jd: string, openStudio: () => void): ReactNode {
+function renderFullBenchmark(cv: CVData, ideal: CVData, jd: string, openStudio: () => void, rewrite: (tone: ToneLabel) => void, report: () => void): ReactNode {
   const match = targetMatch(cv, ideal, jd);
   const skills = rankMissingSkills(cv, ideal, jd);
   const sections = rankMissingSections(cv, ideal, jd);
   return (
-    <CopilotCard title="Full simulation benchmark" icon={<Spark />} footer={<Button variant="primary" size="sm" onClick={openStudio}>Open benchmark in Studio</Button>}>
+    <CopilotCard title="Full simulation benchmark" icon={<Spark />} footer={<div className="occ4-chiprow">
+      <Button variant="ghost" size="sm" onClick={report}>Gap report (PDF)</Button>
+      <Button variant="primary" size="sm" onClick={openStudio}>Open benchmark in Studio</Button>
+    </div>}>
       <div className="occ4-cov"><MatchRing value={match.score} tone="gold" size={96} label="match" />
         <p>Compared with a synthetic ideal candidate for {ideal.basics.title || "this role"}.</p></div>
       <div className="occ4-terms">{match.metrics.map(metric => <div key={metric.key}><b>{metric.label}</b> {metric.score}% <small>{metric.hint}</small></div>)}</div>
@@ -2277,7 +2334,12 @@ function renderFullBenchmark(cv: CVData, ideal: CVData, jd: string, openStudio: 
           {sections.map(item => <li key={item.key}>{SECTION_LABELS[item.key]} section{item.impact > 0 ? ` (+${item.impact} pts)` : ""}</li>)}
         </ul>}
       </div>
-      <p className="occ4-disclaimer">Orire guidance, not an employer or ATS assessment or hiring probability. The benchmark is synthetic; add only evidence from your own experience. Your CV has not changed.</p>
+      <div className="occ4-terms"><b>Preview tone rewrite</b>
+        <div className="occ4-chiprow" role="group" aria-label="Preview tone rewrite">
+          {(["Executive", "Technical", "Balanced"] as const).map(tone => <button key={tone} type="button" className="occ4-chip" aria-label={`Preview ${tone} rewrite`} onClick={() => rewrite(tone)}>{tone}</button>)}
+        </div>
+      </div>
+      <p className="occ4-disclaimer">Orire guidance, not an employer or ATS assessment or hiring probability. The benchmark is synthetic; add only evidence from your own experience. Your CV has not changed. This interactive benchmark stays in this open workspace; it is not restored from chat history.</p>
     </CopilotCard>
   );
 }

@@ -51,8 +51,9 @@ export function useSimulateRun(origin: string) {
       }
       const now = useTargetStore.getState();
       if (getStorageScopeState().generation !== scope.generation || now.jd !== jd ||
-          now.jobApplicationId !== target.jobApplicationId || !sameWorkspaceJobRef(now.workspaceJobRef, target.workspaceJobRef)) {
-        setErr({ title: "Job description changed", body: "The result belongs to the previous context. Run a simulation for the current job when you are ready." });
+          now.jobApplicationId !== target.jobApplicationId || !sameWorkspaceJobRef(now.workspaceJobRef, target.workspaceJobRef) ||
+          now.ideal !== target.ideal || now.idealJd !== target.idealJd || now.createdAt !== target.createdAt) {
+        setErr({ title: "Job or benchmark changed", body: "The result belongs to the previous context. Run a simulation for the current job when you are ready." });
         setPhase("error");
         return false;
       }

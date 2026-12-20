@@ -1028,6 +1028,126 @@ test.describe("v4 Copilot", () => {
     expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
   });
 
+  test("Copilot exports the benchmark and previews a voice rewrite without replacing the CV", async ({ page, db, e2eUser }, testInfo) => {
+    const original = "Developed Java payment services for clients.";
+    const wording = "Developed payment services using Java for clients.";
+    const cv = { ...sampleCV, basics: { ...sampleCV.basics, summary: original } };
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Voice rewrite CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    let simulations = 0, rewrites = 0;
+    await page.route("**/api/ai/simulate", async route => {
+      simulations++;
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ ...sampleCV, basics: { ...sampleCV.basics, title: "Payment Engineer" } }) } });
+    });
+    await page.route("**/api/ai/retone", async route => {
+      rewrites++;
+      expect(route.request().postDataJSON()).toMatchObject({ cv: { basics: { summary: original } }, tone: { label: "Technical" } });
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ title: "Unapproved headline", summary: wording, skills: [{ category: "Other", items: ["Invented skill"] }] }) } });
+    });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(original);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await page.getByRole("button", { name: "Tools and attachments" }).click();
+    await page.getByRole("menuitem", { name: "Use saved Studio CV" }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(original);
+    await page.getByRole("button", { name: "Close preview", exact: true }).click();
+    await openJob(page);
+    await page.getByPlaceholder("…or paste the role's job description").fill("Backend engineer with Java payment services and relational database experience.");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await composer.fill("Simulate fit");
+    await composer.press("Enter");
+    await page.getByRole("button", { name: "Run full simulation", exact: true }).click();
+    const benchmark = page.locator(".or-rcard").filter({ has: page.getByText("Full simulation benchmark", { exact: true }) });
+    await expect(benchmark.getByRole("button", { name: "Preview Technical rewrite" })).toBeVisible();
+    await benchmark.getByRole("button", { name: "Gap report (PDF)", exact: true }).scrollIntoViewIfNeeded();
+    await testInfo.attach("batch5-benchmark-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await benchmark.getByRole("button", { name: "Gap report (PDF)", exact: true }).scrollIntoViewIfNeeded();
+    await expect(benchmark.getByRole("button", { name: "Gap report (PDF)", exact: true })).toBeInViewport();
+    await testInfo.attach("batch5-benchmark-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Capture the real print-ready document without invoking the system print dialog.
+    await page.evaluate(() => {
+      const open = window.open.bind(window);
+      window.open = (...args) => { const popup = open(...args); if (popup) popup.print = () => undefined; return popup; };
+    });
+    const [report] = await Promise.all([page.waitForEvent("popup"), benchmark.getByRole("button", { name: "Gap report (PDF)", exact: true }).click()]);
+    await expect(report.getByRole("heading", { name: "Gap report: Payment Engineer" })).toBeVisible();
+    await expect(report.getByText(/not an employer or ATS assessment/)).toBeVisible();
+    await report.close();
+    expect(simulations).toBe(1);
+    expect(rewrites).toBe(0);
+    await benchmark.getByRole("button", { name: "Preview Technical rewrite" }).click();
+    const preview = page.locator(".or-rcard").filter({ has: page.getByText("Tone rewrite — suggested edits", { exact: true }) });
+    await expect(preview.getByRole("button", { name: "Apply 1 change", exact: true })).toBeVisible();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(original);
+    await expect(preview).not.toContainText("Unapproved headline");
+    await expect(preview).not.toContainText("Invented skill");
+    await testInfo.attach("batch5-voice-review", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await preview.getByRole("button", { name: "Apply 1 change", exact: true }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(wording);
+    await expect(preview.locator(".occ4-applied")).toBeVisible();
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+    expect(rewrites).toBe(1);
+    expect(simulations).toBe(1);
+  });
+
+  test("benchmark handoff rejects a stale linked job before saving an unsaved CV", async ({ page, db, e2eUser }, testInfo) => {
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Keep Studio CV", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const first = "Backend engineer experienced with Java, Kotlin, SQL and secure payment services.";
+    const latest = first + " Experience with distributed systems is preferred.";
+    const job = await db.workspaceJob.create({ data: { userId: e2eUser.id, description: first } });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(sampleCV.basics.fullName);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await openJob(page);
+    const editor = page.getByRole("group", { name: "Job attachment" });
+    const panel = editor.getByRole("region", { name: "Workspace job" });
+    await panel.getByRole("button", { name: "Workspace job options" }).click();
+    await panel.getByRole("button", { name: "Use saved workspace job" }).click();
+    await expect(editor.getByPlaceholder("…or paste the role's job description")).toHaveValue(first);
+    await editor.getByRole("button", { name: "Done", exact: true }).click();
+    const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await composer.fill("Simulate fit");
+    await composer.press("Enter");
+    await page.getByRole("button", { name: "See the full simulation in Studio →", exact: true }).click();
+    await expect(page.getByText("Open in Studio?", { exact: true })).toBeVisible();
+    // Simulate another tab updating the canonical job after the consent card.
+    await db.workspaceJob.update({ where: { id: job.id }, data: { description: latest, updatedAt: new Date(job.updatedAt.getTime() + 1000) } });
+    await page.getByRole("button", { name: "Switch & open the full simulation", exact: true }).click();
+    await expect(page.getByText(/The saved workspace job or linked application changed/)).toBeVisible();
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(doc.id);
+    await expect(page.locator("#copilot-cv-paper")).toContainText("Jane Example");
+    await testInfo.attach("batch5-stale-job-handoff", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+
+    await openJob(page);
+    await editor.getByRole("button", { name: "Workspace job options" }).click();
+    await panel.getByRole("button", { name: "Use saved workspace job" }).click();
+    await panel.getByRole("button", { name: "Replace local job" }).click();
+    await expect(editor.getByPlaceholder("…or paste the role's job description")).toHaveValue(latest);
+    await editor.getByRole("button", { name: "Done", exact: true }).click();
+    await composer.fill("Simulate fit");
+    await composer.press("Enter");
+    await page.getByRole("button", { name: "See the full simulation in Studio →", exact: true }).last().click();
+    await page.getByRole("button", { name: "Switch & open the full simulation", exact: true }).last().click();
+    await expect(page).toHaveURL(/\/app\/studio\/simulate$/);
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(page.getByPlaceholder("Paste the full job posting here.")).toHaveValue(latest);
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(2);
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(sampleCV);
+  });
+
   test("Studio general CV review uses evidence-only approvals on the saved working CV", async ({ page, db, e2eUser }, testInfo) => {
     const original = "Developed Java payment services for clients.";
     const replacement = "Developed payment services using Java for clients.";
