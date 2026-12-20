@@ -1,7 +1,6 @@
 "use client";
 
 import { PlanPanel } from "@/components/PlanPanel";
-import { V4Shell } from "./V4Shell";
 
 /**
  * Plan and billing inside v4: subscribe, switch, cancel, resume and update the card, using the
@@ -10,7 +9,7 @@ import { V4Shell } from "./V4Shell";
  */
 export function V4Plan() {
   return (
-    <V4Shell active="plan" label="Plan and billing">
+    <>
       <div className="v4-scroll">
       <header className="v4-head">
         <div>
@@ -20,6 +19,6 @@ export function V4Plan() {
       </header>
       <PlanPanel />
       </div>
-    </V4Shell>
+    </>
   );
 }

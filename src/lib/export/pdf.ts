@@ -170,6 +170,8 @@ function embedCVData(pdf: jsPDF, cv: CVData): void {
 }
 
 export interface ExportPDFOptions {
+  /** Studio and Copilot can coexist; capture only the requesting surface. */
+  paperId?: "cv-paper" | "copilot-cv-paper";
   /**
    * Embed the exact CVData (base64) in the PDF's Keywords metadata so this
    * file re-imports losslessly later (see orireEmbed.ts). Defaults to `true`.
@@ -218,7 +220,7 @@ export async function exportCVtoPDF(
   opts: ExportPDFOptions = {},
 ): Promise<boolean> {
   const embedData = opts.embedData ?? true;
-  const el = document.getElementById("cv-paper");
+  const el = document.getElementById(opts.paperId ?? "cv-paper");
   if (!el) return false;
 
   const { canvas, breaksPt } = await paperCanvas(el);

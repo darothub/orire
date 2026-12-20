@@ -57,7 +57,8 @@ test.describe("Retired OCC entry points", () => {
     await expect(page).toHaveURL(/\/app\/copilot$/);
     const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
     await expect(composer).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Orire" }).getByRole("link", { name: "Copilot" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("dialog", { name: "Career Copilot" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Close Copilot" })).toBeVisible();
     const consent = page.getByRole("dialog", { name: "Cookie consent" });
     if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
     await testInfo.attach("integrated-copilot-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });

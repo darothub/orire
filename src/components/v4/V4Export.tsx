@@ -13,7 +13,6 @@ import { useHydrated } from "@/lib/v4/useHydrated";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Toggle } from "@/components/ui/Toggle";
-import { V4Shell } from "./V4Shell";
 import { V4Paper } from "./V4Paper";
 import { V4_LIBRARY_HREF, V4_STUDIO_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
 
@@ -46,7 +45,7 @@ export function V4Export() {
   const person = cv.basics.fullName.trim();
 
   return (
-    <V4Shell active="export" label="Export">
+    <>
       <div className="v4-scroll">
         <header className="v4-head">
           <h1>Export</h1>
@@ -158,7 +157,7 @@ export function V4Export() {
           </div>
         )}
       </div>
-    </V4Shell>
+    </>
   );
 }
 

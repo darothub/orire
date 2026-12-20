@@ -39,20 +39,71 @@ test.describe("v4 Copilot", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  test("the Copilot is its own menu item and the header switch moves between it and the Studio", async ({ page }) => {
+  test("Copilot stays mounted across dock, expansion, navigation and close", async ({ page }, testInfo) => {
     await openCopilot(page);
-    const menu = page.getByRole("navigation", { name: "Orire" });
-    await expect(menu.getByRole("link", { name: "Copilot" })).toHaveAttribute("aria-current", "page");
-    const toggle = page.getByRole("switch", { name: "Copilot" });
-    await expect(toggle).toHaveAttribute("aria-checked", "true");
-
-    await toggle.click();
+    const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await expect(page.getByRole("dialog", { name: "Career Copilot" })).toBeVisible();
+    await composer.fill("Continue this draft later");
+    await page.getByRole("button", { name: "Dock Copilot" }).click();
     await expect(page).toHaveURL(/\/app\/studio$/);
+    const dock = page.getByRole("complementary", { name: "Career Copilot" });
+    const launcher = page.getByRole("button", { name: "Copilot", exact: true });
+    const menu = page.getByRole("navigation", { name: "Orire", exact: true });
+    await expect(dock).toBeVisible();
+    await expect(launcher).toHaveAttribute("aria-expanded", "true");
+    await expect(composer).toHaveValue("Continue this draft later");
     await expect(menu.getByRole("link", { name: "CV Studio" })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("switch", { name: "Copilot" })).toHaveAttribute("aria-checked", "false");
+    await testInfo.attach("standalone-copilot-docked-studio", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    for (const [label, path] of [["Home", "/app"], ["Version library", "/app/library"], ["Export", "/app/export"]]) {
+      await menu.getByRole("link", { name: label, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(path + "$"));
+      await expect(dock).toBeVisible();
+      await expect(composer).toHaveValue("Continue this draft later");
+    }
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await expect(page.getByRole("dialog", { name: "Career Copilot" })).toBeVisible();
+    await expect(page).toHaveURL(/\/app\/export$/);
+    await testInfo.attach("standalone-copilot-expanded", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(composer).toBeHidden();
+    await expect(launcher).toBeFocused();
+    await launcher.click();
+    await expect(composer).toHaveValue("Continue this draft later");
+    await expect(dock).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("dialog", { name: "Career Copilot" })).toBeVisible();
+    await expect(composer).toHaveValue("Continue this draft later");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await testInfo.attach("standalone-copilot-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(launcher).toBeFocused();
+    await expect(page).toHaveURL(/\/app\/export$/);
+  });
 
-    await page.getByRole("switch", { name: "Copilot" }).click();
-    await expect(page).toHaveURL(/\/app\/copilot$/);
+  test("an in-flight reply survives close and reopen without a duplicate request", async ({ page }) => {
+    let requests = 0;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/occ/chat", async route => {
+      requests++;
+      await pending;
+      await route.fulfill({ json: { intent: null, reply: "Your conversation is still here." } });
+    });
+    try {
+      await openCopilot(page);
+      await page.getByRole("button", { name: "Dock Copilot" }).click();
+      const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
+      await composer.fill("What should I focus on this week?");
+      await composer.press("Enter");
+      await expect.poll(() => requests).toBe(1);
+      await page.getByRole("button", { name: "Expand Copilot" }).click();
+      await page.getByRole("button", { name: "Close Copilot" }).click();
+      await expect(composer).toBeHidden();
+      release();
+      await page.getByRole("button", { name: "Copilot", exact: true }).click();
+      await expect(page.getByText("Your conversation is still here.", { exact: true })).toBeVisible();
+      expect(requests).toBe(1);
+    } finally { release(); }
   });
 
   test("a message with no keyword gets a model reply and a button for the action it suggests", async ({ page }) => {
@@ -375,7 +426,7 @@ test.describe("v4 Copilot", () => {
     await expect(field).toHaveValue(original);
     await field.fill(edited);
     await field.blur();
-    await expect(page.locator("#cv-paper")).toContainText(edited);
+    await expect(page.locator("#copilot-cv-paper")).toContainText(edited);
     await ask("What should I focus on now?", 2);
     expect(requests[1].history).toEqual([]);
     expect(requests[1].cv).toContain(edited);
@@ -384,7 +435,7 @@ test.describe("v4 Copilot", () => {
     await page.locator(".occ4-thread").getByRole("button", { name: "Review my CV", exact: true }).click();
     await expect(page.getByText("The attached documents have changed. Start a new request to use the current documents.", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect(page.locator("#cv-paper")).toContainText(original);
+    await expect(page.locator("#copilot-cv-paper")).toContainText(original);
     await ask("What should I focus on after undo?", 3);
     expect(requests[2].cv).toContain(original);
     expect(requests[2].cv).not.toContain(edited);
@@ -794,14 +845,14 @@ test.describe("v4 Copilot", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await send("Apply 1 and 3");
     await button("Apply to draft").click();
-    await expect(page.locator("#cv-paper")).toContainText(replacement);
+    await expect(page.locator("#copilot-cv-paper")).toContainText(replacement);
     await expect(page.locator(".occ4-applied")).toHaveCount(2);
     await button("Save as new version").click();
     await expect(saved).toHaveCount(2);
     await send("Compare versions");
     await expect(page.getByText("Original and working draft")).toBeVisible();
     await send("Undo");
-    await expect(page.locator("#cv-paper")).toContainText(original);
+    await expect(page.locator("#copilot-cv-paper")).toContainText(original);
     await expect(page.locator(".occ4-applied")).toHaveCount(0);
     await button("Close preview").click();
     await button("Tools and attachments").click();
@@ -893,8 +944,8 @@ test.describe("v4 Copilot", () => {
     await expect(headline.getByRole("button", { name: "Skipped", exact: true })).toHaveAttribute("aria-pressed", "false");
     await first.getByRole("button", { name: /^Apply 1 change$/ }).click();
     await expect(first.locator(".occ4-applied")).toBeVisible();
-    await expect(page.locator("#cv-paper")).toContainText(replacement);
-    await expect(page.locator("#cv-paper")).not.toContainText("Java Software Engineer");
+    await expect(page.locator("#copilot-cv-paper")).toContainText(replacement);
+    await expect(page.locator("#copilot-cv-paper")).not.toContainText("Java Software Engineer");
     await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("Only rewrite my summary");
     await refine.click();
     const second = cards.nth(1);
@@ -910,7 +961,7 @@ test.describe("v4 Copilot", () => {
     await expect(second.getByRole("alert")).toContainText("Your draft has changed");
     await expect(second.locator(".occ4-applied")).toHaveCount(0);
     await expect(field).toHaveValue(edited);
-    await expect(page.locator("#cv-paper")).toContainText(edited);
+    await expect(page.locator("#copilot-cv-paper")).toContainText(edited);
     expect(runs).toBe(2);
     await testInfo.attach("refine-stale-approval", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });

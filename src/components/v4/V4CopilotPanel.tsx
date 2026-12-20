@@ -26,6 +26,7 @@ interface Props {
   /** Mobile: close the drawer after a choice. */
   onChoose: () => void;
   drawerOpen: boolean;
+  compact: boolean;
 }
 
 const I = {
@@ -39,8 +40,9 @@ const I = {
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d={d} /></svg>;
 
 /** The Copilot's left panel: new chat, search, chats and the Copilot-reply meter. */
-export function V4CopilotPanel({ chats, activeId, listStatus, hasOlder, onLoadPage, busy, onNew, onOpen, onDelete, autoSave, onSave, saveLabel, canSave, onChoose, drawerOpen }: Props) {
-  const [collapsed, toggleCollapsed] = useCollapsed("copilot-panel");
+export function V4CopilotPanel({ chats, activeId, listStatus, hasOlder, onLoadPage, busy, onNew, onOpen, onDelete, autoSave, onSave, saveLabel, canSave, onChoose, drawerOpen, compact }: Props) {
+  const [preferredCollapsed, toggleCollapsed] = useCollapsed("copilot-panel");
+  const collapsed = preferredCollapsed && !compact;
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const panelRef = useRef<HTMLDivElement>(null);

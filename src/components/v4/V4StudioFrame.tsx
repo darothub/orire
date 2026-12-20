@@ -6,14 +6,13 @@ import type { ReactNode } from "react";
 import { V4_STUDIO_TABS, studioTabFor } from "@/lib/v4/nav";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
 import { V4FrameHead } from "./V4FrameHead";
-import { V4Shell } from "./V4Shell";
 
 function Icon({ d }: { d: string }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d={d} /></svg>;
 }
 
 /**
- * The CV Studio's frame: title, the Copilot switch, and the tools sub-navigation
+ * The CV Studio's frame: title and tools sub-navigation
  * (Edit, Simulate, Refine). It lives in the studio layout, so switching tool
  * keeps the frame in place and only the page beside it changes.
  */
@@ -22,9 +21,9 @@ export function V4StudioFrame({ children }: { children: ReactNode }) {
   const current = studioTabFor(pathname);
   const [collapsed, toggleCollapsed] = useCollapsed("studio-tools");
   return (
-    <V4Shell active="studio" label="CV Studio">
+    <>
       <div className="v4-frame">
-        <V4FrameHead subtitle={current.blurb} copilotOn={false} />
+        <V4FrameHead subtitle={current.blurb} />
         <div className={`v4-frame-body${collapsed ? " v4-frame-body--collapsed" : ""}`}>
           <nav className="v4-subnav" aria-label="Studio tools">
             {V4_STUDIO_TABS.map((t) => (
@@ -41,6 +40,6 @@ export function V4StudioFrame({ children }: { children: ReactNode }) {
           <div className="v4-frame-content">{children}</div>
         </div>
       </div>
-    </V4Shell>
+    </>
   );
 }
