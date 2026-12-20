@@ -131,6 +131,8 @@ function fromServer(v: LibraryVersion): CvVersion {
   };
 }
 
+let refreshSequence = 0;
+
 export const useLibraryStore = create<LibraryState>()(
   persist(
     (set, get) => ({
@@ -142,12 +144,15 @@ export const useLibraryStore = create<LibraryState>()(
       migrationNote: null,
 
       refreshFromCloud: async () => {
+        const token = ++refreshSequence;
+        const scope = useLibraryStore.persist?.getOptions().name;
+        const current = () => token === refreshSequence && scope === useLibraryStore.persist?.getOptions().name;
         set({ loading: true, cloud: true });
         try {
           const { versions, activeId } = await listVersions();
-          set({ versions: versions.map(fromServer), activeId, loading: false });
+          if (current()) set({ versions: versions.map(fromServer), activeId, loading: false });
         } catch {
-          set({ loading: false });
+          if (current()) set({ loading: false });
         }
       },
 
@@ -288,7 +293,7 @@ export const useLibraryStore = create<LibraryState>()(
         await get().refreshFromCloud();
       },
 
-      clear: () => set({ versions: [], activeId: null, cloud: false, migrationNote: null }),
+      clear: () => { ++refreshSequence; set({ versions: [], activeId: null, cloud: false, loading: false, migrationNote: null }); },
 
       migrateLocalToCloud: async () => {
         if (get().cloud) return; // already in cloud mode — nothing local left to move

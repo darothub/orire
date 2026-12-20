@@ -102,6 +102,128 @@ test.describe("v4 Copilot", () => {
     await expect(studioPaper).not.toContainText("Jane Example");
   });
 
+  test("Studio and Copilot read and update the very same saved CV", async ({ page, db, e2eUser }, testInfo) => {
+    const cv = { ...sampleCV, basics: { ...sampleCV.basics, summary: "Original Studio summary for shared CV" } };
+    const doc = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Shared Studio CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)),
+    } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    // Start in Studio to observe cloud hydration, then open the full Copilot.
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(cv.basics.summary);
+    const liveEdit = page.getByRole("switch", { name: "Live edit" });
+    await liveEdit.click();
+    await expect(liveEdit).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    const useStudio = async () => {
+      await page.getByRole("button", { name: "Tools and attachments" }).click();
+      await page.getByRole("menuitem", { name: "Use saved Studio CV" }).click();
+    };
+    await useStudio();
+    const preview = page.getByRole("complementary", { name: "Working CV preview" });
+    await expect(preview).toContainText("Shared Studio CV");
+    await expect(preview).toContainText("Saved CV");
+    await expect(page.locator("#copilot-cv-paper")).toContainText(cv.basics.summary);
+    await expect(preview.locator("[contenteditable=true]")).toHaveCount(0);
+    await expect(page.locator("#copilot-cv-paper [contenteditable=true]")).toHaveCount(0);
+    await preview.getByRole("button", { name: "Edit", exact: true }).click();
+    const summary = preview.getByRole("textbox", { name: "Professional summary", exact: true });
+    const updated = "Updated in Copilot without duplicating the Studio CV.";
+    await summary.fill(updated);
+    await summary.blur();
+    await expect(preview).toContainText("Unsaved changes");
+    await testInfo.attach("shared-cv-update-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(preview.getByRole("button", { name: "Update saved CV" })).toBeInViewport();
+    await testInfo.attach("shared-cv-update-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await preview.getByRole("button", { name: "Update saved CV" }).click();
+    await expect(preview).toContainText("Saved CV");
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: updated } });
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+    await preview.getByRole("button", { name: "Studio →" }).click();
+    await expect(page.getByRole("complementary", { name: "Career Copilot" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(updated);
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await page.getByRole("group", { name: "Template" }).getByRole("button", { name: "Noir", exact: true }).click();
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).template).toBe("noir");
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await useStudio();
+    await expect(preview).toContainText("Saved CV");
+    await expect(page.locator("#copilot-cv-paper")).toContainText(updated);
+    await expect(page.locator("#copilot-cv-paper .nr-summary")).toContainText(updated);
+    const latest = await db.document.findUniqueOrThrow({ where: { id: doc.id } });
+    expect(latest.template).toBe("noir");
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(doc.id);
+  });
+
+  test("opening an unsaved Copilot CV switches Studio without overwriting its saved CV", async ({ page, db, e2eUser }, testInfo) => {
+    const keep = { ...sampleCV, basics: { ...sampleCV.basics, summary: "Unique saved Studio content to preserve" } };
+    const doc = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Keep this Studio CV", data: JSON.parse(JSON.stringify(keep)),
+    } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(keep.basics.summary);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.locator(".occ4-head .occ4-pv-toggle").click();
+    await page.getByRole("button", { name: "Studio →" }).click();
+    await expect(page.getByText("Open in Studio?", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Your other saved CVs are not overwritten/)).toBeVisible();
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+    await testInfo.attach("shared-cv-handoff-confirmation", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Switch & open the editor" }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText("Jane Example");
+    await expect.poll(async () => await db.document.count({ where: { userId: e2eUser.id } })).toBe(2);
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(keep);
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).not.toBe(doc.id);
+  });
+
+  test("shared CV writes are revision checked, owner scoped and never overwrite on activation", async ({ page, db, e2eUser }) => {
+    const url = "/api/v4/cv-resources";
+    const headers = { "X-Orire-Actor": e2eUser.id };
+    expect((await page.request.post(url, { data: {}, headers: { "X-Orire-Actor": "other" } })).status()).toBe(403);
+    const content = { data: sampleCV, template: "aurora" };
+    const created = await page.request.post(url, { headers, data: { content, title: "Original", activate: true, expectedActive: null } });
+    expect(created.status()).toBe(201);
+    const first = (await created.json()).resource;
+    const expected = { id: first.id, updatedAt: first.updatedAt };
+    const next = { data: { ...sampleCV, basics: { ...sampleCV.basics, summary: "Updated from Copilot" } }, template: "noir" };
+    const write = await page.request.patch(url, { headers, data: { expected, content: next } });
+    expect(write.status()).toBe(200);
+    const current = (await write.json()).resource;
+    expect(current).toMatchObject({ id: first.id, title: "Original", ...next });
+    expect((await page.request.patch(url, { headers, data: { expected, content } })).status()).toBe(409);
+    expect((await page.request.post(url, { headers, data: { content, title: "Stale switch", activate: true, expectedActive: expected } })).status()).toBe(409);
+    expect((await page.request.patch(url, { headers, data: { expected, content: { ...content, template: "unknown" } } })).status()).toBe(400);
+    const createdCopy = await page.request.post(url, { headers, data: { content, title: "Independent version" } });
+    const copy = (await createdCopy.json()).resource;
+    expect(createdCopy.status()).toBe(201);
+    expect((await page.request.get(url).then(r => r.json())).resource.id).toBe(first.id);
+    expect((await page.request.put(url, { headers, data: { expected: { id: copy.id, updatedAt: copy.updatedAt }, expectedActive: { id: current.id, updatedAt: current.updatedAt } } })).status()).toBe(200);
+    expect((await page.request.get(url).then(r => r.json())).resource.id).toBe(copy.id);
+    expect((await page.request.get(url + "?id=" + first.id).then(r => r.json())).resource.data).toEqual(next.data);
+    const stranger = await db.user.create({ data: { name: "Separate CV owner" } });
+    try {
+      const other = await db.document.create({ data: { userId: stranger.id, title: "Private", data: JSON.parse(JSON.stringify(sampleCV)) } });
+      const foreign = { id: other.id, updatedAt: other.updatedAt.toISOString() };
+      expect((await page.request.get(url + "?id=" + other.id)).status()).toBe(404);
+      expect((await page.request.patch(url, { headers, data: { expected: foreign, content: next } })).status()).toBe(404);
+      expect((await page.request.put(url, { headers, data: { expected: foreign, expectedActive: null } })).status()).toBe(404);
+      expect((await db.document.findUniqueOrThrow({ where: { id: other.id } })).data).toEqual(sampleCV);
+      expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(2);
+    } finally { await db.user.delete({ where: { id: stranger.id } }); }
+  });
+
   test("an in-flight reply survives close and reopen without a duplicate request", async ({ page }) => {
     let requests = 0;
     let release!: () => void;
@@ -722,7 +844,7 @@ test.describe("v4 Copilot", () => {
     await page.getByRole("button", { name: "See the full simulation in Studio →" }).click();
     await expect(page.getByText(/This job description is temporary in Copilot/)).toBeVisible();
     await expect(page).toHaveURL(/\/app\/copilot$/);
-    await expect(page.getByRole("button", { name: /(?:Copy|Replace) & open the full simulation/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /(?:Copy|Switch) & open the full simulation/ })).toBeVisible();
     await testInfo.attach("temporary-job-studio-consent", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 

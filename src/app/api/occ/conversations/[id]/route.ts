@@ -53,15 +53,16 @@ export async function GET(request: Request, { params }: Params) {
   const cv = conversation.cvDocumentId
     ? await prisma.document.findFirst({
         where: { id: conversation.cvDocumentId, userId: access.userId },
-        select: { id: true, title: true, company: true, template: true, data: true, updatedAt: true },
+        select: { id: true, title: true, company: true, template: true, data: true, baseline: true, shareToken: true, updatedAt: true },
       })
     : null;
   const { cvDocumentId, jobDescription, ...rest } = conversation;
+  const cvContext = cv ? (({ shareToken, ...fields }) => ({ ...fields, shared: !!shareToken, updatedAt: fields.updatedAt.toISOString() }))(cv) : null;
   const page = latest ? messagePage(rest.messages) : null;
   return send({
     conversation: { ...rest, messages: page?.messages ?? rest.messages, coachingSnapshots: snapshots },
     ...(page ? { window: { start: page.start, total: page.total, nextBefore: page.nextBefore } } : {}),
-    context: { jobDescription, cvDocumentId, cv: cv ? { ...cv, updatedAt: cv.updatedAt.toISOString() } : null },
+    context: { jobDescription, cvDocumentId, cv: cvContext },
   });
 }
 

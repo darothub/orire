@@ -11,6 +11,8 @@ export type SavedDoc = {
   company: string | null;
   template: string;
   data: CVData;
+  baseline?: CVData | null;
+  shared?: boolean;
   updatedAt: string;
 };
 

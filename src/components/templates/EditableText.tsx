@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, type CSSProperties } from "react";
-import { useUIStore } from "@/lib/store/uiStore";
+import { usePreviewEditing } from "./PreviewEditing";
 
 type Tag = "h1" | "h2" | "p" | "span" | "li" | "div";
 
@@ -41,7 +41,7 @@ export function EditableText({
   onEnterNew,
   onBackspaceEmpty,
 }: EditableTextProps) {
-  const previewEdit = useUIStore((s) => s.previewEdit);
+  const previewEdit = usePreviewEditing();
   const ref = useRef<HTMLElement>(null);
   const Tag = as as React.ElementType;
 

@@ -6,12 +6,12 @@ import { container, item, dateRange, normalizedHref } from "./shared";
 import { EditableText } from "./EditableText";
 import { AddBulletRow } from "./AddBulletRow";
 import { useCVStore } from "@/lib/store/cvStore";
-import { useUIStore } from "@/lib/store/uiStore";
+import { usePreviewEditing } from "./PreviewEditing";
 
 /** Noir — dark, luxe, gold-accented single column with oversized serif. */
 export function Noir({ cv }: { cv: CVData }) {
   const { basics } = cv;
-  const previewEdit = useUIStore((s) => s.previewEdit);
+  const previewEdit = usePreviewEditing();
   const setBasics = useCVStore((s) => s.setBasics);
   const updateExperience = useCVStore((s) => s.updateExperience);
   const setHighlight = useCVStore((s) => s.setHighlight);
