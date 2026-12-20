@@ -2,10 +2,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
-import { persistView } from "@/lib/store/viewStore";
 import { restoreResume } from "@/lib/v4/copilotResume";
 import { detectPaste } from "@/lib/v4/copilotPaste";
 import { looksLikeCV, looksLikeJobDescription } from "@/lib/occ/document-validation";
@@ -54,7 +52,7 @@ import { CHAT_WINDOW_HEADER, type SavedMessage } from "@/lib/v4/copilotHistory";
 import { chatRetryDelay, encodeChatSave } from "@/lib/v4/copilotSave";
 import { CHAT_HISTORY_TURNS, type ChatIntent, type ChatReply } from "@/lib/occ/chat";
 import "./occ4.css";
-import { V4_SIMULATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
+import { V4_SIMULATE_HREF, V4_STUDIO_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
 
 /**
  * occ4 — the Career Copilot conversational surface, rebuilt on the Orire design
@@ -138,8 +136,10 @@ type ConvSnapshot = {
   historyStart: number; pending: PendingTask | null; lastResult?: LastResult; interviewGuidance?: TaskGuidance;
 };
 
-/** Integrated V4 conversation, hosted by the V4 shell. */
-export function Occ4Workspace() {
+/** The one conversation instance, retained by the authenticated V4 layout. */
+export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
+  compact: boolean; visible: boolean; modal: boolean; onOpenStudio: (href: string) => void;
+}) {
   const [agent, setAgent] = useState<CopilotAgent>(DEFAULT_SPECIALIST);
   const agentLabel = COPILOT_AGENTS.find(a => a.id === agent)?.label;
   const [input, setInput] = useState("");
@@ -187,6 +187,12 @@ export function Occ4Workspace() {
       else inputRef.current?.focus({ preventScroll: true });
     });
   }, []);
+  const drawerOpen = navOpen && compact && visible;
+  useEffect(() => {
+    if (!navOpen || (compact && visible)) return;
+    const frame = requestAnimationFrame(() => { if (visible) closeNav(); else setNavOpen(false); });
+    return () => cancelAnimationFrame(frame);
+  }, [navOpen, compact, visible, closeNav]);
   const [editMode, setEditMode] = useState(false);
   const [editOpenSeq, setEditOpenSeq] = useState(0);
   const [coverage, setCoverage] = useState<number | null>(null);
@@ -243,7 +249,6 @@ export function Occ4Workspace() {
     const instruction = [guidance?.previousInstruction, guidance?.instruction].filter(Boolean).join(". ").slice(-INSTRUCTION_MAX);
     setLastResult({ intent, instruction, result: result.slice(0, RESULT_MAX), cv, description });
   }
-  const router = useRouter();
   const snapshots = useRef<Map<string, ConvSnapshot>>(new Map());
   const convSeq = useRef(1);
   // Last acknowledged transcript and context, keyed by server ID.
@@ -973,7 +978,7 @@ export function Occ4Workspace() {
   // Hand off to the full Studio — load the working draft (and, for Simulate, the
   // JD) into the shared store, remember which surface to land on, and navigate.
   // The shared CV store is persisted, so the draft survives the route change; the
-  // view is restored from sessionStorage by WorkspaceApp on mount.
+  // layout retains this conversation while showing the selected Studio tool.
   function outdated(contentSpecific = true) {
     if (actionBlocked.current) return true;
     if (liveRevision.current === revision && (!contentSpecific || liveGrounding.current === grounding)) return false;
@@ -991,8 +996,7 @@ export function Occ4Workspace() {
     store.loadCV(draft);
     store.setTemplate(templateId);
     if (view === "target" && roleReady) useTargetStore.getState().setJd(description);
-    persistView(view);
-    router.push("/");
+    onOpenStudio(view === "target" ? V4_SIMULATE_HREF : V4_STUDIO_HREF);
   }
   // Open in Studio, confirming first only when a *different* CV is already open
   // there (the user's choice: converge on one shared CV, but never silently
@@ -1096,13 +1100,13 @@ export function Occ4Workspace() {
   // Save — persists the working draft as a NEW private library version (never the
   // active editor CV: makeActive=false), carrying the chosen template.
   // In-chat export of the working draft, via the studio's export functions.
-  // PDF rasterises the hidden off-screen #cv-paper render; Word and text are
+  // PDF rasterises the hidden off-screen #copilot-cv-paper render; Word and text are
   // built from the CVData directly.
   const exportFileName = (c: CVData) => `${c.basics.fullName.trim() || "cv"} CV`;
   async function exportPdf() {
     const c = liveDraftRef.current;
     if (!c) return false;
-    return exportCVtoPDF("continuous", exportFileName(c), c);
+    return exportCVtoPDF("continuous", exportFileName(c), c, { paperId: "copilot-cv-paper" });
   }
   async function exportDocx() {
     const c = liveDraftRef.current;
@@ -1573,19 +1577,20 @@ export function Occ4Workspace() {
       onSave={() => void saveActive()}
       saveLabel="Saved chats are on Career"
       canSave={!busy && !activeDeleted && !loadFailed && transcript.length > 0 && plan === "career"}
-      drawerOpen={navOpen}
-      onChoose={navOpen ? closeNav : () => setNavOpen(false)}
+      compact={compact}
+      drawerOpen={drawerOpen}
+      onChoose={drawerOpen ? closeNav : () => setNavOpen(false)}
     />
   );
   const mainEl = (
-      <main className="occ4-main">
+      <div className="occ4-main">
         {(historyError || activeChat?.conflict) && <p role="alert">{historyError || activeChat?.conflict}</p>}
         {historyLoadFailed && activeBackendId && (
           <button type="button" className="occ4-chip" disabled={busy}
             onClick={() => void loadSavedTranscript(activeBackendId)}>Retry loading chat</button>
         )}
         <header className="occ4-head">
-          <button type="button" className="occ4-navtoggle" aria-label="Conversations" ref={navButtonRef} aria-expanded={navOpen} onClick={() => setNavOpen(true)}>☰</button>
+          <button type="button" className="occ4-navtoggle" aria-label="Conversations" ref={navButtonRef} aria-expanded={drawerOpen} onClick={() => setNavOpen(true)}>☰</button>
           <strong className="occ4-chat-title">{activeChat?.title}</strong>
           <span className="occ4-ctx">
             {cvReady ? "CV ✓" : "CV —"} · {roleReady ? "JD ✓" : "JD —"}
@@ -1656,7 +1661,7 @@ export function Occ4Workspace() {
           )}
           {editor && (
             <div className="occ4-context" role="group" aria-label={editor.kind === "cv" ? "CV attachment" : "Job attachment"}
-              onKeyDown={e => { if (e.key === "Escape" && !busy) closeDocument(); }}>
+              onKeyDown={e => { if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); closeDocument(); } }}>
               <div className="occ4-field">
                 <div className="occ4-field-head">
                   {editor.instruction !== undefined ? (
@@ -1811,10 +1816,10 @@ export function Occ4Workspace() {
             </button>
           </div>
         </div>
-      </main>
+      </div>
   );
   const paperEl = draft && DraftTemplate ? (
-<div id="cv-paper" aria-hidden className="occ4-export-paper">
+        <div id="copilot-cv-paper" aria-hidden className="occ4-export-paper">
           <DraftTemplate cv={draft} />
         </div>
   ) : null;
@@ -1860,9 +1865,9 @@ export function Occ4Workspace() {
 
   return (
     <LiveDraft.Provider value={draft}>
-    <V4CopilotFrame panel={panel} drawerOpen={navOpen} onCloseDrawer={closeNav}>
+    <V4CopilotFrame panel={panel} compact={compact} modal={modal} drawerOpen={drawerOpen} onCloseDrawer={closeNav}>
       <div className={`occ4-v4body${previewOpen ? " with-preview" : ""}`}>
-        {activeDeleted ? <main className="occ4-main"><p role="alert">This conversation was deleted in another session.</p></main> : <>{mainEl}{paperEl}{previewEl}</>}
+        {activeDeleted ? <div className="occ4-main"><p role="alert">This conversation was deleted in another session.</p></div> : <>{mainEl}{paperEl}{previewEl}</>}
       </div>
     </V4CopilotFrame>
     </LiveDraft.Provider>

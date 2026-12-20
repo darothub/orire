@@ -1,67 +1,175 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode, useEffect, useState } from "react";
-import { signOut } from "next-auth/react";
+import dynamic from "next/dynamic";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { signOut, useSession } from "next-auth/react";
 import { BrandMark } from "@/components/BrandMark";
 import { CloudSync } from "@/components/auth/CloudSync";
-import { type V4NavKey, V4_HOME_HREF, V4_NAV } from "@/lib/v4/nav";
+import { V4_COPILOT_HREF, V4_HOME_HREF, V4_NAV, V4_STUDIO_HREF } from "@/lib/v4/nav";
 import { setClassicChosen } from "@/lib/v4/classic";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
 import "./v4.css";
 
-/**
- * The frame every v4 page shares: brand, navigation (labels on desktop, icons
- * only on mobile) and the cloud bridge that keeps the CV and the version
- * library in sync with the signed-in account.
+// The authenticated conversation is not an SSR/SEO surface. Do not expose a
+// server-rendered composer before its lazy client state can retain typed input.
+const Copilot = dynamic(() => import("@/components/occ4/Occ4Workspace").then(module => module.Occ4Workspace), {
+  ssr: false,
+  loading: () => <p className="v4-copilot-loading" role="status">Opening Copilot…</p>,
+});
+const NARROW = "(max-width: 1100px)";
+const subscribeNarrow = (notify: () => void) => {
+  const media = window.matchMedia(NARROW);
+  media.addEventListener("change", notify);
+  return () => media.removeEventListener("change", notify);
+};
+const readNarrow = () => window.matchMedia(NARROW).matches;
+const serverNarrow = () => false;
+const SPARK = "M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4zM19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z";
+const EXPAND = "M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7";
+const DOCK = "M20 4l-7 7h6m-6 0V5M4 20l7-7H5m6 0v6";
+type Mode = "closed" | "docked" | "expanded";
+
+function Icon({ d }: { d: string }) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
+}
+
+/** Close is a presentation action, not an unmount. The authenticated layout
+ * retains one conversation, including in-flight requests and unsent input.
  */
-export function V4Shell({ active, label, children }: { active: V4NavKey; label: string; children: ReactNode }) {
+export function V4Shell({ actorId, children }: { actorId: string; children: ReactNode }) {
+  const pathname = usePathname();
+  const search = useSearchParams();
+  const router = useRouter();
+  const { data: session, status } = useSession();
+  const narrow = useSyncExternalStore(subscribeNarrow, readNarrow, serverNarrow);
   const [collapsed, toggleCollapsed] = useCollapsed("menu");
-  // Being here means they want v4, so a later visit to the home page sends them back here.
-  useEffect(() => setClassicChosen(false), []);
+  const bookmark = pathname === V4_COPILOT_HREF;
+  const [presentation, setPresentation] = useState<{ path: string; mode: Mode; opened: boolean }>(() => ({
+    path: pathname, mode: bookmark ? "expanded" : "closed", opened: bookmark,
+  }));
+  // The direct URL remains a full-screen bookmark. Navigating away from an
+  // expanded view (including a link in a response) reveals the destination.
+  if (presentation.path !== pathname) {
+    setPresentation({
+      path: pathname,
+      mode: bookmark ? "expanded" : presentation.mode === "expanded" ? "closed" : presentation.mode,
+      opened: presentation.opened || bookmark,
+    });
+  }
   const [leaving, setLeaving] = useState(false);
+  const authorized = status === "authenticated" && session?.user?.id === actorId && !leaving;
+  const mode = bookmark ? "expanded" : presentation.mode;
+  const open = authorized && mode !== "closed";
+  const modal = open && (mode === "expanded" || narrow);
+  const docked = open && !modal;
+  const launcher = useRef<HTMLButtonElement>(null);
+  const host = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previousOpen = useRef(false);
+  const previousModal = useRef(false);
+  const returnTo = useRef(V4_STUDIO_HREF);
+  const active = V4_NAV.find(n => n.href === pathname || (n.href !== V4_HOME_HREF && pathname.startsWith(n.href + "/"))) ?? V4_NAV[0];
+
+  useEffect(() => setClassicChosen(false), []);
+  useEffect(() => {
+    if (!bookmark) returnTo.current = pathname + (search.size ? "?" + search.toString() : "");
+  }, [bookmark, pathname, search]);
+  useEffect(() => {
+    if (!authorized) return;
+    if (open && (!previousOpen.current || (modal && !previousModal.current && !host.current?.contains(document.activeElement)))) {
+      heading.current?.focus({ preventScroll: true });
+    } else if (!open && previousOpen.current) {
+      launcher.current?.focus({ preventScroll: true });
+    }
+    previousOpen.current = open;
+    previousModal.current = modal;
+  }, [authorized, open, modal]);
+
+  function changeMode(next: Mode) {
+    setPresentation(p => ({ ...p, mode: next, opened: p.opened || next !== "closed" }));
+    if (bookmark && next !== "expanded") router.replace(returnTo.current, { scroll: false });
+  }
+  function openStudio(href: string) {
+    // An explicit, already-confirmed handoff reveals Studio, without remounting
+    // the conversation or changing the existing CV/JD consent policy.
+    setPresentation(p => ({ ...p, mode: narrow ? "closed" : "docked" }));
+    router.push(href);
+  }
+  function onHostKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      changeMode("closed");
+    } else if (modal && event.key === "Tab") {
+      const items = Array.from(host.current?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+      ) ?? []).filter(el => el.tabIndex >= 0 && !el.closest("[inert]") && el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible");
+      const first = items[0] ?? heading.current;
+      const last = items.at(-1) ?? heading.current;
+      if (event.shiftKey ? document.activeElement === first || document.activeElement === heading.current : document.activeElement === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus({ preventScroll: true });
+      }
+    }
+  }
+
   return (
-    <div className={`v4${collapsed ? " v4--collapsed" : ""}`}>
+    <div className={`v4${collapsed || docked ? " v4--collapsed" : ""}${docked ? " v4--docked" : ""}${modal ? " v4--copilot-modal" : ""}`}>
       <CloudSync />
-      <aside className="v4-side">
-        <Link href={V4_HOME_HREF} className="v4-brand" aria-label="Orire home">
-          <BrandMark size={28} />
-          <span><b>Orire</b><small>v4</small></span>
-        </Link>
-        <nav className="v4-nav" aria-label="Orire">
-          {V4_NAV.map((n) => (
-            <Link
-              key={n.key}
-              href={n.href}
-              className={`v4-navitem${n.key === active ? " on" : ""}`}
-              aria-current={n.key === active ? "page" : undefined}
-              aria-label={n.label}
-              title={n.label}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d={n.icon} /></svg>
-              <span className="v4-navlabel">{n.label}</span>
-            </Link>
-          ))}
-          <Link href="/account/career-data" className="v4-navitem" aria-label="Career Data & Privacy" title="Career Data & Privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3zM9 12l2 2 4-4" /></svg><span className="v4-navlabel">Career Data &amp; Privacy</span></Link>
-        </nav>
-        <button
-          type="button"
-          className="v4-signout"
-          disabled={leaving}
-          onClick={() => {
+      {authorized && <>
+        <aside className="v4-side" inert={modal}>
+          <Link href={V4_HOME_HREF} className="v4-brand" aria-label="Orire home">
+            <BrandMark size={28} /><span><b>Orire</b><small>v4</small></span>
+          </Link>
+          <nav className="v4-nav" aria-label="Orire">
+            {V4_NAV.map(n => (
+              <Link key={n.key} href={n.href} className={`v4-navitem${n.key === active.key ? " on" : ""}`}
+                aria-current={n.key === active.key ? "page" : undefined} aria-label={n.label} title={n.key === "copilot" ? "Copilot full screen" : n.label}>
+                <Icon d={n.icon} /><span className="v4-navlabel">{n.label}</span>
+              </Link>
+            ))}
+            <Link href="/account/career-data" className="v4-navitem" aria-label="Career Data & Privacy" title="Career Data & Privacy"><Icon d="M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3zM9 12l2 2 4-4" /><span className="v4-navlabel">Career Data &amp; Privacy</span></Link>
+          </nav>
+          <button type="button" className="v4-signout" disabled={leaving} onClick={() => {
             setLeaving(true);
             void signOut({ callbackUrl: "/" }).catch(() => setLeaving(false));
-          }}
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" /></svg>
-          <span className="v4-navlabel">{leaving ? "Signing out…" : "Sign out"}</span>
-        </button>
-        <button type="button" className="v4-collapse" onClick={toggleCollapsed} aria-expanded={!collapsed} aria-label={collapsed ? "Expand menu" : "Collapse menu"} title={collapsed ? "Expand menu" : "Collapse menu"}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d={collapsed ? "M9 6l6 6-6 6" : "M15 6l-6 6 6 6"} /></svg>
-          <span className="v4-navlabel">Collapse menu</span>
-        </button>
-      </aside>
-      <main className="v4-main" aria-label={label}>{children}</main>
+          }}>
+            <Icon d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" />
+            <span className="v4-navlabel">Sign out</span>
+          </button>
+          <button type="button" className="v4-collapse" onClick={toggleCollapsed} aria-expanded={!collapsed && !docked}
+            aria-label={collapsed || docked ? "Expand menu" : "Collapse menu"} title={collapsed || docked ? "Expand menu" : "Collapse menu"}
+            disabled={docked}>
+            <Icon d={collapsed || docked ? "M9 6l6 6-6 6" : "M15 6l-6 6 6 6"} /><span className="v4-navlabel">Collapse menu</span>
+          </button>
+        </aside>
+        <main className="v4-main" aria-label={active.label} inert={modal}>
+          <div className="v4-workspace-actions">
+            <button type="button" ref={launcher} className="v4-copilot-launch" aria-expanded={open}
+              aria-controls={presentation.opened ? "v4-career-copilot" : undefined} onClick={() => changeMode(open ? "closed" : "docked")}>
+              <Icon d={SPARK} /> <span>Copilot</span>
+            </button>
+          </div>
+          {children}
+        </main>
+        {presentation.opened && (
+          <section id="v4-career-copilot" ref={host} className={`v4-copilot-host${open ? " is-open" : ""}${modal ? " is-modal" : ""}${docked ? " is-docked" : ""}`}
+            role={modal ? "dialog" : "complementary"} aria-modal={modal || undefined} aria-labelledby="v4-copilot-title"
+            inert={!open} hidden={!open} onKeyDown={onHostKeyDown}>
+            <header className="v4-copilot-heading">
+              <span className="v4-copilot-mark"><Icon d={SPARK} /></span>
+              <h1 id="v4-copilot-title" ref={heading} tabIndex={-1}>Career Copilot</h1>
+              <button type="button" className="v4-copilot-icon" aria-label={mode === "expanded" ? "Dock Copilot" : "Expand Copilot"} title={mode === "expanded" ? "Dock Copilot" : "Expand Copilot"}
+                onClick={() => changeMode(mode === "expanded" ? "docked" : "expanded")}><Icon d={mode === "expanded" ? DOCK : EXPAND} /></button>
+              <button type="button" className="v4-copilot-icon" aria-label="Close Copilot" title="Close Copilot" onClick={() => changeMode("closed")}><Icon d="M6 6l12 12M18 6L6 18" /></button>
+            </header>
+            <Copilot compact={mode !== "expanded" || narrow} visible={open} modal={modal} onOpenStudio={openStudio} />
+          </section>
+        )}
+      </>}
+      {!authorized && <main className="v4-session-ended" aria-label="Workspace"><p role="status">{leaving ? "Signing out…" : "Your session has changed."}</p><Link href="/">Return to Orire</Link></main>}
     </div>
   );
 }
