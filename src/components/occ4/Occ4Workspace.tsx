@@ -1070,10 +1070,11 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
   function handlePickTemplate(id: string) {
     if (outdated(false)) return;
     if (sourceRef.current.templateId !== id && liveDraftRef.current) {
-      setPast(items => [...items.slice(-19), { ...sourceRef.current, draft: liveDraftRef.current! }]);
+      const checkpoint = { ...sourceRef.current, draft: liveDraftRef.current };
+      setPast(items => [...items.slice(-19), checkpoint]);
       setCvDocId(null);
       sourceRef.current = { ...sourceRef.current, templateId: id, docId: null };
-      setGrounding(Symbol());
+      resetGrounding();
     }
     setTemplateId(id);
     setPreviewOpen(true);
@@ -1205,9 +1206,21 @@ export function Occ4Workspace({ compact, visible, modal, onOpenStudio }: {
 
   async function openSavedResource(id?: string, confirmed = false) {
     if (requestLock.current || actionBlocked.current) return;
-    if (!confirmed && draft && (!cvDocId || resourceDirty)) {
+    // Library cards may persist across further edits. Read the current draft and
+    // source rather than relying on the render that produced the card.
+    const currentDraft = liveDraftRef.current;
+    const source = sourceRef.current;
+    if (!confirmed && currentDraft && (!source.docId || !source.resource ||
+      !sameCvContent({ data: currentDraft, template: source.templateId }, source.resource))) {
+      const currentRevision = liveRevision.current;
+      const currentGrounding = liveGrounding.current;
+      setPreviewOpen(false);
       push(<CardRow><CopilotCard title="Replace the Copilot draft?" icon={<Spark />} footer={
-        <Button size="sm" onClick={() => { if (!outdated() && liveDraftRef.current === draft) void openSavedResource(id, true); }}>Open saved CV</Button>
+        <Button size="sm" onClick={() => {
+          if (currentRevision === liveRevision.current && currentGrounding === liveGrounding.current &&
+              liveDraftRef.current === currentDraft && sourceRef.current.templateId === source.templateId) void openSavedResource(id, true);
+          else sayBot("Your draft changed. Choose a saved CV again to confirm.");
+        }}>Open saved CV</Button>
       }><p>Unsaved changes in this conversation will be discarded. Save as a new version first to keep them.</p></CopilotCard></CardRow>);
       return;
     }

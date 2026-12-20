@@ -188,6 +188,26 @@ test.describe("v4 Copilot", () => {
     expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).not.toBe(doc.id);
   });
 
+  test("an earlier library card cannot discard a later unsaved CV without consent", async ({ page, db, e2eUser }) => {
+    await db.document.create({ data: {
+      userId: e2eUser.id, title: "Saved library CV", data: JSON.parse(JSON.stringify(sampleCV)),
+    } });
+    await openCopilot(page);
+    await page.getByRole("button", { name: "Tools and attachments" }).click();
+    await page.getByRole("menuitem", { name: "Choose from library" }).click();
+    const saved = page.locator(".occ4-lib-row").filter({ hasText: "Saved library CV" });
+    await expect(saved).toBeVisible();
+    await openContext(page);
+    await page.getByPlaceholder("…or paste your CV text").fill("Jane Example\nSoftware Engineer\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText("Jane Example");
+    await saved.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(page.getByText("Replace the Copilot draft?", { exact: true })).toBeVisible();
+    await expect(page.locator("#copilot-cv-paper")).toContainText("Jane Example");
+    await page.getByRole("button", { name: "Open saved CV", exact: true }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(sampleCV.basics.fullName);
+  });
+
   test("shared CV writes are revision checked, owner scoped and never overwrite on activation", async ({ page, db, e2eUser }) => {
     const url = "/api/v4/cv-resources";
     const headers = { "X-Orire-Actor": e2eUser.id };
