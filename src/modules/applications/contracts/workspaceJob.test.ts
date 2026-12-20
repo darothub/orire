@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isWorkspaceJobRef, normalizeWorkspaceJob, sameWorkspaceJob, sameWorkspaceJobRef, WORKSPACE_JOB_MIN, WORKSPACE_JOB_MAX } from "./workspaceJob";
+import { isWorkspaceJobRef, normalizeWorkspaceJob, sameWorkspaceJob, sameWorkspaceJobRef, WORKSPACE_JOB_MIN, WORKSPACE_JOB_MAX } from "./index";
 
 describe("shared workspace job contract", () => {
   const ref = { id: "cworkspace123", updatedAt: "2026-12-20T09:00:00.000Z" };

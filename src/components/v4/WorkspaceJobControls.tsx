@@ -37,6 +37,7 @@ export function WorkspaceJobControls(props: Props) {
   useEffect(() => { latest.current = props; }, [props]);
   useEffect(() => {
     let closed = false;
+    const invalidate = () => { ++sequence.current; };
     mounted.current = true;
     async function refresh() {
       const scope = getStorageScopeState();
@@ -54,7 +55,7 @@ export function WorkspaceJobControls(props: Props) {
       else { ++sequence.current; setView(null); setApproval(null); }
     });
     const stopChange = subscribeWorkspaceJob(() => void refresh());
-    return () => { closed = true; mounted.current = false; ++sequence.current; stopScope(); stopChange(); };
+    return () => { closed = true; mounted.current = false; invalidate(); stopScope(); stopChange(); };
   }, []);
   const remote = view?.job ?? null;
   const linked = view?.applications.find(a => a.id === value.applicationId);
