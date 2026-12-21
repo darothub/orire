@@ -184,9 +184,14 @@ export function planMultiEdit(cv: CVData, instruction: string): { kind: "none" }
   const input = instruction.trim();
   const explicit = /^edit list\s*:/i.test(input);
   const natural = /^(?:please\s+)?(?:make|apply|do)\s+(?:these\s+)?(?:changes|edits)\s*:/i.test(input);
-  if (!explicit && !natural) return { kind: "none" };
-  const body = input.replace(explicit ? /^edit list\s*:\s*/i : /^(?:please\s+)?(?:make|apply|do)\s+(?:these\s+)?(?:changes|edits)\s*:\s*/i, "");
-  const lines = body.split(/[;\r\n]+/).map(s => s.trim().replace(/^(?:[-*]|\d+\.)\s+/, "")).filter(Boolean);
+  const numbered = /^(?:\d+[.)]|[-*])\s+/.test(input) && /\n\s*(?:\d+[.)]|[-*])\s+/.test(input);
+  const chained = /\b(?:and then|then also)\b/i.test(input) &&
+    /^(?:please\s+)?(?:set|add|remove|replace|change|update|draft|improve|rewrite)\b/i.test(input);
+  if (!explicit && !natural && !numbered && !chained) return { kind: "none" };
+  const body = explicit ? input.replace(/^edit list\s*:\s*/i, "") :
+    natural ? input.replace(/^(?:please\s+)?(?:make|apply|do)\s+(?:these\s+)?(?:changes|edits)\s*:\s*/i, "") : input;
+  const lines = body.split(/(?:;|\r?\n|\s+\b(?:and then|then also)\b\s+)/i)
+    .map(s => s.trim().replace(/^(?:[-*]|\d+[.)])\s+/, "")).filter(Boolean);
   const invalid = (message: string) => ({ kind: "invalid" as const, message });
   if (lines.length < 2 || lines.length > MAX_CV_EDIT_BATCH) return invalid("Provide 2 to " + MAX_CV_EDIT_BATCH + " independent edits, one per line after Edit list:.");
   const steps: MultiStep[] = [];
