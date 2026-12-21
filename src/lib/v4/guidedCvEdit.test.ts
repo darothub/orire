@@ -23,6 +23,26 @@ function fixture() {
 }
 
 describe("guided structured editing", () => {
+  it("accepts bounded conversational change lists while rejecting ambiguous or overlapping edits", () => {
+    const cv = fixture();
+    const planned = planMultiEdit(cv, "Make these changes: Set summary to Backend engineer; Add skill to Backend: Kotlin");
+    expect(planned.kind).toBe("ready");
+    expect(classify("Make these changes: Set summary to Backend engineer; Add skill to Backend: Kotlin")).toBe("refine");
+    expect(planMultiEdit(cv, "Make these changes: Set summary to A; Set summary to B").kind).toBe("invalid");
+    expect(planMultiEdit(cv, "Make these changes: Improve everything; Add skill to Backend: Kotlin").kind).toBe("invalid");
+  });
+  it("requires explicit selection for cross-entry duplicate suggestions", () => {
+    const cv = fixture();
+    cv.experience[0].highlights = ["Optimized Kafka consumer batching and caching to reduce payment latency."];
+    cv.experience[1].highlights = ["Reduced payment latency by optimizing Kafka consumer batching and caching."];
+    const start = startGuidedEdit(cv, "Find similar achievements across entries");
+    if (start.kind !== "guided" || start.state.phase !== "choose") throw Error("Expected cross-entry choices");
+    expect(start.state.choices).toHaveLength(2);
+    expect(classify("Find similar achievements across entries")).toBe("refine");
+    expect(cv.experience[0].highlights).toHaveLength(1);
+    expect(cv.experience[1].highlights).toHaveLength(1);
+  });
+
   it("binds an ambiguous employer to the selected ID before accepting evidence", () => {
     const cv = fixture();
     const start = startGuidedEdit(cv, "Draft bullet for Example");
