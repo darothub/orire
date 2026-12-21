@@ -40,6 +40,90 @@ test.describe("v4 Copilot", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
+  test("Cover Letter replaces sidebar Copilot, keeps the launcher, and edits the shared-context draft", async ({ page, db, e2eUser }, testInfo) => {
+    test.setTimeout(60_000);
+    const cv = { ...sampleCV, basics: { ...sampleCV.basics, fullName: "Cover Letter Candidate" } };
+    const savedCv = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Current CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)),
+    } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: savedCv.id } });
+    const job = "Backend engineer experienced with Java and Kotlin.";
+    const opening = "My experience is grounded in the CV.";
+    let calls = 0;
+    await page.route("**/api/ai/cover-letter", async route => {
+      calls++;
+      expect(route.request().headers()["x-orire-actor"]).toBe(e2eUser.id);
+      expect(route.request().postDataJSON()).toMatchObject({ cv: { basics: { fullName: cv.basics.fullName } }, jobDescription: job, tone: "confident" });
+      await route.fulfill({ json: calls === 1
+        ? { ok: true, raw: JSON.stringify({ meta: { role: "Backend Engineer", company: "Example" }, opening, body: ["I build reliable services."], closing: "Thank you.", signoff: "Regards," }) }
+        : { ok: false, error: { message: "Please retry generation." } } });
+    });
+    await page.goto("/app");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(consent).toBeHidden();
+    const menu = page.getByRole("navigation", { name: "Orire", exact: true });
+    const coverLink = menu.getByRole("link", { name: "Cover Letter", exact: true });
+    const launcher = page.getByRole("button", { name: "Copilot", exact: true });
+    await expect(menu.getByRole("link", { name: "Copilot", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Orire home", exact: true })).toHaveText("Orire");
+    await expect(launcher).toBeVisible();
+    await coverLink.click();
+    await expect(page).toHaveURL(/\/app\/cover-letter$/);
+    await expect(coverLink).toHaveAttribute("aria-current", "page");
+    await expect(page.getByText("Current CV: Cover Letter Candidate", { exact: true })).toBeVisible();
+    const generate = page.getByRole("button", { name: "Generate cover letter" });
+    await expect(generate).toBeDisabled();
+    await page.getByRole("textbox", { name: "Job description" }).fill(job);
+    await page.getByLabel("Tone", { exact: true }).selectOption("confident");
+    await expect(generate).toBeEnabled();
+    await generate.click();
+    await expect(page.getByRole("textbox", { name: "Opening", exact: true })).toHaveValue(opening);
+    await expect(page.locator("#cl-paper")).toContainText("Cover Letter Candidate");
+    const revised = "An edited opening for my application.";
+    await page.getByRole("textbox", { name: "Opening", exact: true }).fill(revised);
+    await expect(page.locator("#cl-paper")).toContainText(revised);
+    await expect(page.locator("#cl-paper")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(page.locator("#cl-paper .cl-body")).toHaveCSS("color", "rgb(26, 29, 36)");
+    await testInfo.attach("cover-letter-desktop", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await testInfo.attach("cover-letter-mobile", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "Regenerate letter" }).click();
+    await page.getByRole("button", { name: "Replace draft" }).click();
+    await expect(page.getByText("Please retry generation.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Opening", exact: true })).toHaveValue(revised);
+    expect(calls).toBe(2);
+
+    await menu.getByRole("link", { name: "CV Studio", exact: true }).click();
+    await page.getByRole("navigation", { name: "Studio tools" }).getByRole("link", { name: "Simulate", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: /Job description/ })).toHaveValue(job);
+    await coverLink.click();
+    await expect(page.getByRole("textbox", { name: "Opening", exact: true })).toHaveValue(revised);
+    await launcher.click();
+    await expect(page.getByRole("complementary", { name: "Career Copilot" })).toBeVisible();
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(page.locator("#cl-paper")).toContainText(revised);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(coverLink).toHaveAttribute("aria-current", "page");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PDF" }).click();
+    expect((await download).suggestedFilename()).toBe("Cover Letter Candidate-cover-letter.pdf");
+  });
+
+  test("Free plan can reach Cover Letter but cannot generate a letter", async ({ page, db, e2eUser }) => {
+    await db.entitlement.deleteMany({ where: { userId: e2eUser.id } });
+    await page.goto("/app/cover-letter");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Cover letters are included in Pro and Career" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "See plans" })).toHaveAttribute("href", "/app/plan");
+    await expect(page.getByRole("button", { name: "Generate cover letter" })).toHaveCount(0);
+  });
+
   test("Copilot stays mounted across dock, expansion, navigation and close", async ({ page }, testInfo) => {
     await openCopilot(page);
     const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });

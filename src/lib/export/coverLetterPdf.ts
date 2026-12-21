@@ -71,6 +71,7 @@ export async function exportCoverLetterToPDF(
   sender: string,
   title = "",
   contact = "",
+  mayDownload: () => boolean = () => true,
 ): Promise<boolean> {
   const el = document.getElementById("cl-paper");
   if (!el) return false;
@@ -91,6 +92,7 @@ export async function exportCoverLetterToPDF(
   const w = imgW * scale;
   const h = imgH * scale;
   pdf.addImage(img, "PNG", (A4_W - w) / 2, margin, w, h, undefined, "FAST");
+  if (!mayDownload()) return false;
   pdf.save(`${safeName(fileName)}.pdf`);
   return true;
 }

@@ -11,6 +11,7 @@ import { useStorageScope } from "@/components/auth/StorageScope";
 import { V4_COPILOT_HREF, V4_HOME_HREF, V4_NAV, V4_STUDIO_HREF } from "@/lib/v4/nav";
 import { setClassicChosen } from "@/lib/v4/classic";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
+import { V4CoverLetterDraftProvider } from "./V4CoverLetterDraftProvider";
 import "./v4.css";
 
 // The authenticated conversation is not an SSR/SEO surface. Do not expose a
@@ -73,7 +74,7 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
   const previousOpen = useRef(false);
   const previousModal = useRef(false);
   const returnTo = useRef(V4_STUDIO_HREF);
-  const active = V4_NAV.find(n => n.href === pathname || (n.href !== V4_HOME_HREF && pathname.startsWith(n.href + "/"))) ?? V4_NAV[0];
+  const active = V4_NAV.find(n => n.href === pathname || (n.href !== V4_HOME_HREF && pathname.startsWith(n.href + "/")));
 
   useEffect(() => setClassicChosen(false), []);
   useEffect(() => {
@@ -124,12 +125,12 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
       {authorized && <>
         <aside className="v4-side" inert={modal}>
           <Link href={V4_HOME_HREF} className="v4-brand" aria-label="Orire home">
-            <BrandMark size={28} /><span><b>Orire</b><small>v4</small></span>
+            <BrandMark size={28} /><span><b>Orire</b></span>
           </Link>
           <nav className="v4-nav" aria-label="Orire">
             {V4_NAV.map(n => (
-              <Link key={n.key} href={n.href} className={`v4-navitem${n.key === active.key ? " on" : ""}`}
-                aria-current={n.key === active.key ? "page" : undefined} aria-label={n.label} title={n.key === "copilot" ? "Copilot full screen" : n.label}>
+              <Link key={n.key} href={n.href} className={`v4-navitem${n.key === active?.key ? " on" : ""}`}
+                aria-current={n.key === active?.key ? "page" : undefined} aria-label={n.label} title={n.label}>
                 <Icon d={n.icon} /><span className="v4-navlabel">{n.label}</span>
               </Link>
             ))}
@@ -148,14 +149,14 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
             <Icon d={collapsed || docked ? "M9 6l6 6-6 6" : "M15 6l-6 6 6 6"} /><span className="v4-navlabel">Collapse menu</span>
           </button>
         </aside>
-        <main className="v4-main" aria-label={active.label} inert={modal}>
+        <main className="v4-main" aria-label={active?.label ?? "Workspace"} inert={modal}>
           <div className="v4-workspace-actions">
             <button type="button" ref={launcher} className="v4-copilot-launch" aria-expanded={open}
               aria-controls={presentation.opened ? "v4-career-copilot" : undefined} onClick={() => changeMode(open ? "closed" : "docked")}>
               <Icon d={SPARK} /> <span>Copilot</span>
             </button>
           </div>
-          {children}
+          <V4CoverLetterDraftProvider key={scope.generation} actorId={actorId}>{children}</V4CoverLetterDraftProvider>
         </main>
         {presentation.opened && (
           <section id="v4-career-copilot" ref={host} className={`v4-copilot-host${open ? " is-open" : ""}${modal ? " is-modal" : ""}${docked ? " is-docked" : ""}`}
