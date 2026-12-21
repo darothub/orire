@@ -620,6 +620,10 @@
   color: #1a1d24;
 }
 
+/* These light bespoke templates normally sit inside the CV paper wrapper.
+   The standalone letter is the paper itself, including on dark workspaces. */
+.cl-aurora, .cl-meridian { background: var(--paper); }
+
 /* Aurora — editorial light, gradient spine under the name (via .au-header::after). */
 .cl-aurora .cl-sign-name { color: #1a1d24; }
 

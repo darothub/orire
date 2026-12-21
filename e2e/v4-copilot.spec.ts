@@ -83,6 +83,13 @@ test.describe("v4 Copilot", () => {
     const revised = "An edited opening for my application.";
     await page.getByRole("textbox", { name: "Opening", exact: true }).fill(revised);
     await expect(page.locator("#cl-paper")).toContainText(revised);
+    await expect(page.locator("#cl-paper")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(page.locator("#cl-paper .cl-body")).toHaveCSS("color", "rgb(26, 29, 36)");
+    await testInfo.attach("cover-letter-desktop", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await testInfo.attach("cover-letter-mobile", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("button", { name: "Regenerate letter" }).click();
     await page.getByRole("button", { name: "Replace draft" }).click();
     await expect(page.getByText("Please retry generation.", { exact: true })).toBeVisible();
@@ -94,7 +101,6 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByRole("textbox", { name: /Job description/ })).toHaveValue(job);
     await coverLink.click();
     await expect(page.getByRole("textbox", { name: "Opening", exact: true })).toHaveValue(revised);
-    await testInfo.attach("cover-letter-desktop", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
     await launcher.click();
     await expect(page.getByRole("complementary", { name: "Career Copilot" })).toBeVisible();
     await page.getByRole("button", { name: "Close Copilot" }).click();
@@ -102,7 +108,6 @@ test.describe("v4 Copilot", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(coverLink).toHaveAttribute("aria-current", "page");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await testInfo.attach("cover-letter-mobile", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
 
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download PDF" }).click();
