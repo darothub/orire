@@ -8,7 +8,7 @@ const makeCv = (a: string[], b: string[]): CVData => ({
     { id: "two", company: "Second", highlights: b },
   ],
   projects: [],
-} as CVData);
+} as unknown as CVData);
 
 describe("cross-entry achievement suggestions", () => {
   it("suggests overlapping claims without modifying either entry", () => {
