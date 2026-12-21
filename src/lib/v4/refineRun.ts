@@ -4,8 +4,9 @@ import { applyRefinePatch } from "@/lib/ai/refinePatch";
 import { parseModelJSON, factGround } from "@/lib/ai/guardrails";
 import type { TaskGuidance } from "@/lib/ai/taskGuidance";
 import { bulletRewriteEdit, focusedBulletInput, previewScopedEdit, resolveBulletScope } from "./scopedRefine";
-import type { CvEdit } from "./structuredCvEdit";
-import { scopedEditPreview } from "./scopedEditPreview";
+import { isAtomicCvEdit, packCvEdits, type AtomicCvEdit, type CvEdit } from "./structuredCvEdit";
+import { scopedEditPreview, scopedEditPreviews } from "./scopedEditPreview";
+import type { MultiEditPlan } from "./guidedCvEdit";
 import { resolveEvidenceEdit, type EvidencePlan } from "./evidenceScopedEdit";
 import { scopedRewriteValue } from "@/lib/ai/scopedRewrite";
 import { refineScope } from "./copilotTask";
@@ -102,4 +103,33 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
       return { kind: "stopped", message: "Couldn’t run Refine. Try again in a moment." };
     }
   });
+}
+
+/** Prepare an all-or-nothing group before exposing a selectable proposal.
+ * A completed AI call may consume quota, but no CV write occurs here. */
+export async function prepareGroupedCvEdits(plan: MultiEditPlan, current: () => boolean, actorId?: string): Promise<RefineOutcome> {
+  const before = plan.before;
+  const stopped = (message: string): RefineOutcome => ({ kind: "stopped", message });
+  const changed = () => stopped("Your CV or account changed. No grouped edits were applied.");
+  const failure = "Could not prepare every edit safely. No grouped edits were applied.";
+  try {
+    const edits: AtomicCvEdit[] = [];
+    const evidence: (string | undefined)[] = [];
+    for (const step of plan.steps) {
+      if (!current()) return changed();
+      if ("edit" in step) { edits.push(step.edit); evidence.push(undefined); continue; }
+      const result = await runRefine(before, "", undefined, "Copilot", actorId, step.plan);
+      if (result.kind !== "changes" || !isAtomicCvEdit(result.edit) || result.changes.length !== 1) {
+        return stopped(failure + (result.kind !== "changes" ? " " + result.message : ""));
+      }
+      edits.push(result.edit); evidence.push(result.changes[0].evidence);
+    }
+    if (!current()) return changed();
+    const edit = packCvEdits(edits);
+    const after = edit && previewScopedEdit(before, edit);
+    const previews = edit && after && scopedEditPreviews(before, after, edit);
+    if (!edit || !after || !previews || previews.length !== edits.length) return stopped("The selected edits conflict or are no longer valid. Nothing was applied.");
+    const changes: CvChange[] = previews.map((p, i) => ({ id: "scoped:" + i, kind: "scoped", label: p.label, before: [p.oldText || "Not present"], after: [p.newText || "Removed"], ...(evidence[i] ? { evidence: evidence[i] } : {}) }));
+    return { kind: "changes", before, after, changes, edit };
+  } catch { return stopped(failure); }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { blankCV } from "@/lib/cv/schema";
 import { scopedRewriteValue } from "@/lib/ai/scopedRewrite";
-import { guidedChoice, planGuidedChoice, planMultiEdit, startGuidedEdit } from "./guidedCvEdit";
+import { guidedChoice, guidedReply, planGuidedChoice, planMultiEdit, startGuidedEdit } from "./guidedCvEdit";
 import { previewScopedEdit } from "./scopedRefine";
 import { applyCvEdit, isCvEdit, packCvEdits, type AtomicCvEdit } from "./structuredCvEdit";
 import { scopedEditPreviews, scopedOperationApplied } from "./scopedEditPreview";
@@ -45,6 +45,11 @@ describe("guided structured editing", () => {
     const cv = fixture();
     const draft = startGuidedEdit(cv, "Draft bullet for Orire");
     expect(draft.kind === "guided" && draft.state.phase).toBe("evidence");
+    if (draft.kind !== "guided") throw Error("No guided flow");
+    expect(guidedReply(draft.state, null, "I built an accessible editor.").kind).toBe("choice");
+    expect(guidedReply(draft.state, null, "cancel").kind).toBe("cancel");
+    expect(guidedReply(draft.state, null, "Not sure").kind).toBe("message");
+    expect(guidedReply(draft.state, null, "Set summary to Something.").kind).toBe("new");
     const start = startGuidedEdit(cv, "Improve this bullet");
     if (start.kind !== "guided" || start.state.phase !== "choose") throw Error("Expected choices");
     const chosen = guidedChoice(start.state, "2");

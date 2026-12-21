@@ -199,3 +199,33 @@ export function planMultiEdit(cv: CVData, instruction: string): { kind: "none" }
   if (!independentCvEdits(steps.map(step => "edit" in step ? step.edit : step.footprint))) return invalid("Some edits overlap. Split those into separate requests so the targets cannot shift.");
   return { kind: "ready", plan: { before: cv, steps, paid: steps.filter(step => "plan" in step).length } };
 }
+
+/** Interpret a reply only while a guided request is pending. A new task leaves
+ * the pending flow; a brief acknowledgement is never achievement evidence. */
+export function guidedReply(guided: GuidedEdit | null, multi: MultiEditPlan | null, value: string) {
+  if (!guided && !multi) return { kind: "new" } as const;
+  if (/^(?:cancel|stop|never mind|nevermind)[.!]?$/i.test(value)) return { kind: "cancel" } as const;
+  if (multi && /^(?:yes|generate|confirm|prepare edits)[.!]?$/i.test(value)) return { kind: "generate", plan: multi } as const;
+  if (!guided || /^(?:(?:please|can you|could you)\s+)?(?:draft|generate|suggest|write|create|add|append|insert|improve|refine|rewrite|polish|format|rephrase|revise|shorten|edit list|set|change|update|replace|remove|delete|move|merge|deduplicate|review|find|check|show|read|simulate|interview|save|export|undo|redo|compare|apply|accept|what|why|how|help)\b/i.test(value)) return { kind: "new" } as const;
+  if (guided.phase === "choose") {
+    const choice = guidedChoice(guided, value);
+    return choice ? { kind: "choice", state: guided, choice, evidence: guided.evidence } as const :
+      { kind: "message", message: "Choose one of the listed options by number or exact label, or cancel." } as const;
+  }
+  if (/^(?:yes|ok(?:ay)?|sure|not sure|no idea|i don['’]t know)[.!]?$/i.test(value) || /\?$/.test(value)) return { kind: "message", message: evidenceQuestion(guided.choice) } as const;
+  return { kind: "choice", state: guided, choice: guided.choice, evidence: value } as const;
+}
+
+export function resolveGuidedChoice(state: GuidedEdit, choice: GuidedChoice, supplied?: string) {
+  if (choice.target.type === "remove") {
+    const after = previewScopedEdit(state.before, choice.target.edit);
+    return after ? { kind: "confirmation", before: state.before, after, edit: choice.target.edit } as const :
+      { kind: "message", message: "The selected item changed. Nothing was removed." } as const;
+  }
+  if (choice.target.type === "achievement" && !supplied?.trim()) {
+    return { kind: "evidence", state: { phase: "evidence", before: state.before, choice } as GuidedEdit, message: evidenceQuestion(choice) } as const;
+  }
+  const plan = planGuidedChoice(state.before, choice, supplied);
+  return plan.kind === "edit" ? { kind: "refine", plan } as const :
+    { kind: "message", message: plan.kind === "clarify" ? plan.message : "Choose another item." } as const;
+}

@@ -16,7 +16,7 @@ import { runCvReview } from "@/lib/v4/reviewRun";
 import { requestIdealCandidate } from "@/lib/ai/simulationRun";
 import { requestRetone } from "@/lib/ai/retoneRun";
 import { analyzeTone, type ToneLabel } from "@/lib/ai/retone";
-import { diffCv, type CvChange } from "@/lib/ai/cvDiff";
+import { diffCv } from "@/lib/ai/cvDiff";
 import { printGapReport } from "@/lib/ai/simulateReport";
 import { targetMatch } from "@/lib/ai/simulate";
 import { rankMissingSkills, rankMissingSections } from "@/lib/ai/simulateImpact";
@@ -28,9 +28,9 @@ import { cvDataToText } from "@/lib/cv/cvDataToText";
 import { parseCVText } from "@/lib/ingest/parse";
 import { explicitCvEdit, previewScopedEdit } from "@/lib/v4/scopedRefine";
 import { resolveEvidenceEdit, type EvidencePlan } from "@/lib/v4/evidenceScopedEdit";
-import { startGuidedEdit, guidedChoice, evidenceQuestion, planGuidedChoice, planMultiEdit, type GuidedChoice, type GuidedEdit, type MultiEditPlan } from "@/lib/v4/guidedCvEdit";
-import { isAtomicCvEdit, packCvEdits, type CvEdit, type AtomicCvEdit } from "@/lib/v4/structuredCvEdit";
-import { scopedEditPreviews } from "@/lib/v4/scopedEditPreview";
+import { startGuidedEdit, guidedReply, resolveGuidedChoice, planMultiEdit, type GuidedChoice, type GuidedEdit, type MultiEditPlan } from "@/lib/v4/guidedCvEdit";
+import type { CvEdit } from "@/lib/v4/structuredCvEdit";
+import { Occ4GuidedEdit } from "./Occ4GuidedEdit";
 import { editRequest, sections, selectedDraft, selectedCvEdit, type Proposals, type Selection } from "@/lib/v4/copilotEdits";
 import { LiveDraft, VersionDiff, type SavedDoc } from "./Occ4Versions";
 import { exportCVtoPDF } from "@/lib/export/pdf";
@@ -61,7 +61,7 @@ import { Occ4Refine } from "./Occ4Refine";
 import { Occ4Export } from "./Occ4Export";
 import { Occ4Editor } from "./Occ4Editor";
 import { Occ4Applications } from "./Occ4Applications";
-import { runRefine as refineCv } from "@/lib/v4/refineRun";
+import { runRefine as refineCv, prepareGroupedCvEdits } from "@/lib/v4/refineRun";
 import { fetchFeedback, fetchQuestion } from "@/lib/v4/interviewApi";
 import { V4CopilotFrame } from "@/components/v4/V4CopilotFrame";
 import { V4CopilotPanel } from "@/components/v4/V4CopilotPanel";
@@ -339,7 +339,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     setProposals(null);
     setConfirmation(null);
     setGuided(null); setMultiPlan(null);
-  }, []);
+  }, [setGuided, setMultiPlan]);
   const resetActiveState = useCallback(() => {
     startDraft(null);
     setLinkedJob(false);
@@ -350,7 +350,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     setCvFileName(""); setRoleFileName(""); setCoverage(null); setTemplateId("aurora");
     setIntPhase("idle"); setIntIndex(0); setIntQuestion(null); setFeedbackRetry(null); lastStructuredRef.current = "";
     setEditor(null); setPreviewOpen(false); setEditMode(false); setUploadError(""); setTranscript([]); setSequenceOffset(0); setEarlier([]); setHistoryBefore(null); setEarlierError(""); setHistoryStart(0); setPending(null);
-  }, [startDraft]);
+  }, [startDraft, setEditor, setPreviewOpen, setEditMode, setUploadError, setPending]);
   const actionBlocked = useRef(false);
   useEffect(() => { actionBlocked.current = busy || loadFailed || !!editor; }, [busy, loadFailed, editor]);
 
@@ -909,19 +909,27 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   // plan-gated flow: authorizeRefineRun consumes one monthly refine and mints a
   // run token that /api/ai/refine requires. The refined CV is grounded, diffed
   // against the draft, and the user accepts/rejects each change before applying.
-  async function runRefine(guidance?: TaskGuidance, chosen?: EvidencePlan) {
+  async function runRefine(guidance?: TaskGuidance, chosen?: EvidencePlan, multi?: MultiEditPlan) {
     if (!draft) return sayBot("One moment — re-open or re-upload your CV so I can structure it first.");
-    setProposals(null);
+    if (multi && !guidedCurrent(multi.before)) {
+      setMultiPlan(null);
+      return sayBot("Your CV changed. Start the edit list again.");
+    }
+    const scope = getStorageScopeState();
+    setMultiPlan(null); setGuided(null); setProposals(null);
     setRunning(true);
-    sayBot("Preparing suggested edits for your review. This uses one monthly refine.");
+    sayBot(multi ? "Preparing your grouped edits for review." : "Preparing suggested edits for your review. This uses one monthly refine.");
     try {
-      const outcome = await refineCv(draft, description, guidance, "Copilot", actorId, chosen);
+      const outcome = multi
+        ? await prepareGroupedCvEdits(multi, () => currentScope(scope) && liveDraftRef.current === multi.before && liveRevision.current === revision, actorId)
+        : await refineCv(draft, description, guidance, "Copilot", actorId, chosen);
       if (outcome.kind !== "changes") return sayBot(outcome.message);
       const { before, after, changes, edit } = outcome;
       const result: Proposals = { kind: "refine", skipped: new Set(), before, after, changes, edit };
       setProposals(result);
-      remember("refine", guidance, JSON.stringify(changes.map(c => ({ field: c.label, wording: c.after }))));
-      push(<CardRow><Occ4Refine exclusions={result.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} before={before} targeted={!chosen && roleReady} changes={changes} edit={edit}
+      if (multi) setPreviewOpen(false);
+      else remember("refine", guidance, JSON.stringify(changes.map(c => ({ field: c.label, wording: c.after }))));
+      push(<CardRow><Occ4Refine exclusions={result.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} before={before} targeted={!multi && !chosen && roleReady} changes={changes} edit={edit}
         onApply={rejected => approve(result, changes.flatMap((c, i) => rejected.has(c.id) ? [] : [i + 1]))} /></CardRow>);
     } finally {
       setRunning(false);
@@ -946,60 +954,20 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       return sayBot("Your CV changed. Start the edit request again.");
     }
     if (record) recordRequest(choice.label);
-    if (choice.target.type === "remove") {
-      const after = previewScopedEdit(state.before, choice.target.edit);
-      setGuided(null);
-      if (!after) return sayBot("The selected item changed. Nothing was removed.");
-      setPreviewOpen(false); setEditMode(false);
-      return setConfirmation({ before: state.before, after, path: linkedCv ? pathname : undefined, edit: choice.target.edit });
+    const resolved = resolveGuidedChoice(state, choice, supplied);
+    if (resolved.kind === "message") return sayBot(resolved.message);
+    if (resolved.kind === "evidence") {
+      setGuided(resolved.state);
+      return sayBot(resolved.message);
     }
-    if (choice.target.type === "achievement" && !supplied?.trim()) {
-      setGuided({ phase: "evidence", before: state.before, choice });
-      sayBot(evidenceQuestion(choice));
-      return;
-    }
-    const selected = planGuidedChoice(state.before, choice, supplied);
-    if (selected.kind !== "edit") return sayBot(selected.kind === "clarify" ? selected.message : "Choose another item.");
     setGuided(null);
-    return void runRefine(undefined, selected);
-  }
-  async function runMultiEdits(plan: MultiEditPlan) {
-    if (!guidedCurrent(plan.before)) {
-      setMultiPlan(null);
-      return sayBot("Your CV changed. Start the edit list again.");
+    if (resolved.kind === "confirmation") {
+      setPreviewOpen(false); setEditMode(false);
+      return setConfirmation({ before: resolved.before, after: resolved.after, path: linkedCv ? pathname : undefined, edit: resolved.edit });
     }
-    const before = plan.before;
-    const scope = getStorageScopeState();
-    setMultiPlan(null); setGuided(null); setProposals(null);
-    setRunning(true);
-    try {
-      const edits: AtomicCvEdit[] = [];
-      const evidence: (string | undefined)[] = [];
-      for (const step of plan.steps) {
-        if (!currentScope(scope) || liveDraftRef.current !== before || liveRevision.current !== revision) return sayBot("Your CV or account changed. No grouped edits were applied.");
-        if ("edit" in step) { edits.push(step.edit); evidence.push(undefined); continue; }
-        const result = await refineCv(before, "", undefined, "Copilot", actorId, step.plan);
-        if (result.kind !== "changes" || !isAtomicCvEdit(result.edit) || result.changes.length !== 1) {
-          return sayBot("Could not prepare every edit safely. No grouped edits were applied." + (result.kind !== "changes" ? " " + result.message : ""));
-        }
-        edits.push(result.edit); evidence.push(result.changes[0].evidence);
-      }
-      if (!currentScope(scope) || liveDraftRef.current !== before || liveRevision.current !== revision) return sayBot("Your CV or account changed. No grouped edits were applied.");
-      const edit = packCvEdits(edits);
-      const after = edit && previewScopedEdit(before, edit);
-      const previews = edit && after && scopedEditPreviews(before, after, edit);
-      if (!edit || !after || !previews || previews.length !== edits.length) return sayBot("The selected edits conflict or are no longer valid. Nothing was applied.");
-      const changes: CvChange[] = previews.map((p, i) => ({ id: "scoped:" + i, kind: "scoped", label: p.label, before: [p.oldText || "Not present"], after: [p.newText || "Removed"], ...(evidence[i] ? { evidence: evidence[i] } : {}) }));
-      const result: Proposals = { kind: "refine", skipped: new Set(), before, after, changes, edit };
-      setProposals(result);
-      setPreviewOpen(false);
-      push(<CardRow><Occ4Refine exclusions={result.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} before={before} targeted={false} changes={changes} edit={edit}
-        onApply={rejected => approve(result, changes.flatMap((c, i) => rejected.has(c.id) ? [] : [i + 1]))} /></CardRow>);
-    } catch {
-      sayBot("Could not prepare every edit safely. No grouped edits were applied.");
-    } finally { setRunning(false); }
+    return void runRefine(undefined, resolved.plan);
   }
-
+  function runMultiEdits(plan: MultiEditPlan) { return runRefine(undefined, undefined, plan); }
 
   // Retained cards may have captured an earlier render. Always checkpoint the
   // live draft and its library association, including saves made since then.
@@ -2056,19 +2024,11 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (agent === "interview" && intPhase === "question") return void submitAnswer(value);
     setPending(null);
     if (guided || multiPlan) {
-      if (/^(?:cancel|stop|never mind|nevermind)[.!]?$/i.test(value)) return stopGuided();
-      const fresh = /^(?:(?:please|can you|could you)\s+)?(?:draft|generate|suggest|write|create|add|append|insert|improve|refine|rewrite|polish|format|rephrase|revise|shorten|edit list|set|change|update|replace|remove|delete|move|merge|deduplicate|review|find|check|show|read|simulate|interview|save|export|undo|redo|compare|apply|accept|what|why|how|help)\b/i.test(value);
-      if (multiPlan && /^(?:yes|generate|confirm|prepare edits)[.!]?$/i.test(value)) return void runMultiEdits(multiPlan);
-      if (guided && !fresh) {
-        if (!guidedCurrent(guided.before)) { setGuided(null); return sayBot("Your CV changed. Start the edit request again."); }
-        if (guided.phase === "choose") {
-          const choice = guidedChoice(guided, value);
-          if (!choice) return sayBot("Choose one of the listed options by number or exact label, or cancel.");
-          return chooseGuided(guided, choice, guided.evidence);
-        }
-        if (/^(?:yes|ok(?:ay)?|sure|not sure|no idea|i don['’]t know)[.!]?$/i.test(value) || /\?$/.test(value)) return sayBot(evidenceQuestion(guided.choice));
-        return chooseGuided(guided, guided.choice, value);
-      }
+      const reply = guidedReply(guided, multiPlan, value);
+      if (reply.kind === "cancel") return stopGuided();
+      if (reply.kind === "generate") return void runMultiEdits(reply.plan);
+      if (reply.kind === "choice") return chooseGuided(reply.state, reply.choice, reply.evidence);
+      if (reply.kind === "message") return sayBot(reply.message);
       setGuided(null); setMultiPlan(null);
     }
     const restoration = revisionCommand(value);
@@ -2366,26 +2326,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
               </div>
             </section>
           )}
-          {guided && !editor && !confirmation && (
-            <section className="occ4-context" aria-label={guided.phase === "choose" ? "Choose edit target" : "Provide achievement facts"}>
-              <b>{guided.phase === "choose" ? guided.question : "Confirm achievement facts for " + guided.choice.label}</b>
-              {guided.phase === "choose" ? <div className="occ4-chiprow" style={{ maxHeight: "min(45vh, 360px)", overflowY: "auto" }}>
-                {guided.choices.map((choice, index) => <button key={index} type="button" className="occ4-chip" style={{ whiteSpace: "normal", textAlign: "left", overflowWrap: "anywhere", maxWidth: "100%" }} disabled={busy || loadFailed}
-                  onClick={() => chooseGuided(guided, choice, guided.evidence, true)}>{index + 1}. {choice.label}</button>)}
-              </div> : <small>Reply with the facts in your own words. Only the selected entry can receive the proposed bullet.</small>}
-              <div className="occ4-context-actions"><Button variant="ghost" size="sm" onClick={stopGuided}>Cancel request</Button></div>
-            </section>
-          )}
-          {multiPlan && !editor && !confirmation && (
-            <section className="occ4-context" aria-label="Prepare edit list">
-              <b>Prepare {multiPlan.steps.length} edits</b>
-              <small>Uses {multiPlan.paid} monthly {multiPlan.paid === 1 ? "refine" : "refines"}. Nothing is saved until you approve.</small>
-              <div className="occ4-context-actions">
-                <Button variant="ghost" size="sm" onClick={stopGuided}>Cancel request</Button>
-                <Button variant="primary" size="sm" disabled={busy || loadFailed} onClick={() => void runMultiEdits(multiPlan)}>Generate suggestions</Button>
-              </div>
-            </section>
-          )}
+          {!editor && !confirmation && <Occ4GuidedEdit guided={guided} multiPlan={multiPlan} disabled={busy || loadFailed}
+            onChoose={chooseGuided} onGenerate={runMultiEdits} onCancel={stopGuided} />}
           {pending && missing && !editor && (
             <div className="occ4-chiprow">
               {pending.replaceCv && <small>This replaces your unsaved chat CV. Cancel and save it first to keep it.</small>}
