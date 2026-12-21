@@ -69,7 +69,7 @@ export function classify(text: string, previous?: ChatIntent): Intent {
   if (/\b(simulate|simulation|gap analysis|how do i stack up)\b/.test(t)) return "simulate";
   if (/\b(keyword coverage|check keywords|match my cv|compare my cv)\b/.test(t)) return "match";
   if (/\b(review|critique|assess)\b/.test(t) && !/\b(rewrite|refine)\b/.test(t)) return "review";
-  if (/\b(refine|rewrite|tailor|rephrase|revise)\b/.test(t) || /\b(improve|edit|update)\b.*\b(summary|headline|experience|bullets?|skills|projects?)\b/.test(t)) return "refine";
+  if (/\b(refine|rewrite|tailor|rephrase|revise)\b/.test(t) || /\b(improve|edit|update|set|change|replace|add|append|insert|remove|delete|move|merge|shorten)\b.*\b(summary|headline|experience|bullet(?:in)?s?|skills?|projects?|education|certifications?|contact link)\b/.test(t)) return "refine";
   if (/\b(templates?|change layout)\b/.test(t)) return "template";
   if (/\b(track applications|my applications|application tracker|kanban)\b/.test(t)) return "applications";
   if (/\b(export|download|copy as text)\b/.test(t)) return "export";
@@ -114,7 +114,7 @@ export function refineScope(cv: CVData, guidance?: TaskGuidance): Set<string> | 
     // A named employer or skill in a focus phrase is context, not another edit target.
     const [scope] = clause.split(/\s+(?:focusing on|emphasizing|highlighting|to highlight|to emphasize|to include|with a focus on)\b/);
     const ids = targets(cv, scope);
-    if (exclusive && /\b(education|certifications?|references|contact details)\b/.test(clause) && !excluded) return new Set();
+    if (/\b(education|certifications?|references|contact details|contact link)\b/.test(scope) && !excluded) return new Set();
     for (const id of ids) (excluded ? deny : allow).add(id);
   }
   if (!allow.size && !deny.size && guidance.previousInstruction && /\b(it|that|again|shorter|longer|more concise)\b/.test(text)) {

@@ -1,4 +1,6 @@
 import { applyReviewed, diffCv, type CvChange } from "@/lib/ai/cvDiff";
+import { previewScopedEdit } from "./scopedRefine";
+import type { CvEdit } from "./structuredCvEdit";
 import type { CVData } from "@/lib/cv/schema";
 import { validateEvidenceRewrite } from "@/lib/occ/evidenceRewrite";
 import type { OccAdvice, OccRecommendation } from "@/lib/occ/recommendations";
@@ -6,7 +8,7 @@ import { exactCvFieldForEvidence, patchCvField } from "@/lib/occ/versionPatch";
 
 export type Proposals = { before: CVData; skipped?: Set<number> } & (
   | { kind: "review"; advice: OccAdvice }
-  | { kind: "refine"; after: CVData; changes: CvChange[] }
+  | { kind: "refine"; after: CVData; changes: CvChange[]; edit?: CvEdit }
 );
 export type Selection = "all" | number[];
 export type EditRequest = "undo" | "compare" | "save" | "invalid" | Selection;
@@ -43,6 +45,7 @@ export function selectedDraft(source: Proposals, selection: Selection): CVData |
   const picks = selection === "all" ? Array.from({ length: count }, (_, i) => i + 1).filter(n => !source.skipped?.has(n)) : selection;
   if (!picks.length || picks.some(n => source.skipped?.has(n) || !Number.isInteger(n) || n < 1 || n > count)) return null;
   if (source.kind === "refine") {
+    if (source.edit) return picks.length === 1 && picks[0] === 1 ? previewScopedEdit(before, source.edit) : null;
     const rejected = source.changes.filter((_, i) => !picks.includes(i + 1)).map(c => c.id);
     const next = applyReviewed(before, source.after, rejected);
     return diffCv(before, next).length === picks.length ? next : null;

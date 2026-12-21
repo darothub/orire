@@ -43,11 +43,11 @@ const validId = (v: unknown): v is string => typeof v === "string" && v.length >
 export function isCvEdit(v: unknown): v is CvEdit {
   if (!record(v)) return false;
   if (v.kind === "set-link") {
-    return validId(v.entryId) && ["label", "url"].includes(String(v.field)) &&
+    return validId(v.entryId) && (v.field === "label" || v.field === "url") &&
       validText(v.expectedValue) && validText(v.value) &&
       Object.keys(v).every(k => ["kind", "entryId", "field", "expectedValue", "value"].includes(k));
   }
-  if (typeof v.section !== "string" || !fieldAllowlist[v.section]) return false;
+  if (typeof v.section !== "string" || !Object.hasOwn(fieldAllowlist, v.section)) return false;
   if (v.kind === "remove-entry") {
     return ["education", "projects", "skills", "certifications"].includes(v.section) &&
       validId(v.entryId) && record(v.expectedEntry) && v.expectedEntry.id === v.entryId &&
@@ -62,7 +62,7 @@ export function isCvEdit(v: unknown): v is CvEdit {
   if (v.kind === "list-item") {
     if (!["experience", "projects", "skills"].includes(v.section) || !validId(v.entryId) ||
       v.list !== (v.section === "skills" ? "items" : "highlights") ||
-      !["append", "replace", "remove", "move"].includes(String(v.action))) return false;
+      (typeof v.action !== "string" || !["append", "replace", "remove", "move"].includes(v.action))) return false;
     if (v.action === "move") return Number.isSafeInteger(v.index) && Number(v.index) >= 0 &&
       Number.isSafeInteger(v.toIndex) && Number(v.toIndex) >= 0 && validText(v.expectedValue) &&
       v.value === undefined &&
@@ -92,7 +92,8 @@ export function applyCvEdit(current: CvContent, edit: unknown): CvEditResult {
     const index = entries.findIndex(entry => entry.id === edit.entryId);
     if (index < 0) return { ok: false, reason: "not-found" };
     if (entries.filter(entry => entry.id === edit.entryId).length !== 1 ||
-        JSON.stringify(entries[index]) !== JSON.stringify(edit.expectedEntry))
+        JSON.stringify(Object.entries(entries[index]).sort(([a], [b]) => a.localeCompare(b))) !==
+        JSON.stringify(Object.entries(edit.expectedEntry).sort(([a], [b]) => a.localeCompare(b))))
       return { ok: false, reason: "conflict" };
     entries.splice(index, 1);
   } else if (edit.kind === "set-field" && edit.section === "basics") {
