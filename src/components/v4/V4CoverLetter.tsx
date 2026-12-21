@@ -88,14 +88,19 @@ export function V4CoverLetter() {
   const planReady = usePlanStore(s => s.serverActive);
   const { draft, tone, setTone, running, error, generate, edit } = useV4CoverLetterDraft();
   const [confirming, setConfirming] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [editingBrief, setEditingBrief] = useState(false);
   const [exporting, setExporting] = useState(false);
   const exportingLock = useRef(false);
   const [exportMessage, setExportMessage] = useState("");
   const allowed = planReady && allowCoverLetter(plan);
   const ready = started && binding !== undefined && !!cv.basics.fullName.trim() && !!job.trim();
   const busy = running || exporting;
+  const showBrief = !draft || editingBrief;
   // Never silently re-address an existing letter when the Studio context changes.
   const sourceChanged = !!draft && (draft.cv !== cv || draft.templateId !== templateId || draft.jobDescription !== job.trim());
+  const words = draft ? [draft.letter.opening, ...draft.letter.body, draft.letter.closing, draft.letter.signoff]
+    .join(" ").split(/\s+/).filter(Boolean).length : 0;
 
   async function download() {
     if (!draft || busy || !allowed || exportingLock.current) return;
@@ -128,9 +133,11 @@ export function V4CoverLetter() {
 
   return (
     <div className="v4-scroll v4-letter">
-      <header className="v4-head">
-        <h1>Cover Letter</h1>
-        <p>Tailor a letter to the role using your real CV experience.</p>
+      <header className="v4-head v4-letter-heading">
+        <div><h1>Cover Letter</h1>
+          <p>{draft ? "Review the details and make the letter your own." : "Turn your CV and a job description into a tailored first draft."}</p>
+        </div>
+        {draft && allowed && <Button onClick={() => void download()} disabled={busy}>{exporting ? "Building PDF…" : "Download PDF"}</Button>}
       </header>
       {!planReady ? <p role="status" className="v4-muted">Checking your plan…</p> : !allowed ? (
         <Card pad className="v4-stack">
@@ -140,47 +147,59 @@ export function V4CoverLetter() {
         </Card>
       ) : (
         <>
-          <Card pad className="v4-stack">
+          <Card pad className="v4-stack v4-letter-setup">
             <div className="v4-letter-heading">
-              <div><h2>Prepare your letter</h2>
+              <div><h2>{!showBrief && draft ? [draft.letter.meta.role, draft.letter.meta.company].filter(Boolean).join(" · ") || "Letter brief" : "Letter brief"}</h2>
                 <p className="v4-muted">{started && cv.basics.fullName.trim() ? `Current CV: ${cv.basics.fullName}` : "Add your CV in Studio to get started."}</p>
               </div>
-              <Link href={V4_STUDIO_HREF} className="v4-link">Open CV Studio</Link>
+              <div className="v4-letter-row">
+                {showBrief && <Link href={V4_STUDIO_HREF} className="v4-link">Open CV Studio</Link>}
+                {draft && <Button variant="ghost" disabled={busy} aria-expanded={editingBrief} onClick={() => setEditingBrief(!editingBrief)}>
+                  {editingBrief ? "Hide brief" : "Edit brief"}
+                </Button>}
+                {!showBrief && !confirming && <Button disabled={!ready || busy} onClick={() => setConfirming(true)}>
+                  {running ? "Writing…" : "Regenerate letter"}
+                </Button>}
+              </div>
             </div>
             {binding === undefined && <p role="status" className="v4-muted">Loading your saved CV…</p>}
-            <div className="v4-form v4-letter-context">
-              <label>Job description<textarea rows={5} value={job} disabled={busy} onChange={e => { setJob(e.target.value); setConfirming(false); }} placeholder="Paste the full job posting here." /></label>
-              <StudioWorkspaceJob disabled={busy} />
+            {showBrief && <div className="v4-form v4-letter-context">
+              <div className="v4-letter-job">
+                <label>Job description<textarea rows={draft ? 3 : 6} value={job} disabled={busy} onChange={e => { setJob(e.target.value); setConfirming(false); }} placeholder="Paste the full job posting here." /></label>
+                <StudioWorkspaceJob disabled={busy} compact />
+              </div>
               <div className="v4-fields v4-letter-tone">
                 <label><span>Tone</span><select aria-label="Tone" value={tone} disabled={busy} onChange={e => setTone(e.target.value as CoverLetterTone)}>
                   {TONES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
                 </select></label>
+                {!confirming && <Button disabled={!ready || busy} onClick={() => draft ? setConfirming(true) : void generate()}>
+                  {running ? "Writing…" : draft ? "Regenerate letter" : "Generate cover letter"}
+                </Button>}
               </div>
-            </div>
-            {confirming ? <div className="v4-letter-confirm" role="group" aria-label="Confirm regeneration">
+            </div>}
+            {confirming && <div className="v4-letter-confirm" role="group" aria-label="Confirm regeneration">
               <p>Replace your edited letter with a new draft? Your current letter stays until generation succeeds.</p>
               <div className="v4-letter-row">
                 <Button variant="ghost" onClick={() => setConfirming(false)}>Keep draft</Button>
                 <Button disabled={!ready || busy} onClick={() => { setConfirming(false); void generate(); }}>Replace draft</Button>
               </div>
-            </div> : <div className="v4-letter-row">
-              <Button disabled={!ready || busy} onClick={() => draft ? setConfirming(true) : void generate()}>
-                {running ? "Writing…" : draft ? "Regenerate letter" : "Generate cover letter"}
-              </Button>
             </div>}
             {error && <p role="alert" className="v4-err">{error}</p>}
           </Card>
 
           {draft && <>
             <div className="v4-letter-heading">
-              <div><h2>Your draft</h2>
-                <p className="v4-muted">Review the facts and edit before sending. Drafts stay in this workspace until reload or sign-out.</p>
+              <div><h2>Your draft <span className="v4-eyebrow">{words} {words === 1 ? "word" : "words"}</span></h2>
+                <p className="v4-muted">Drafts stay in this workspace until reload or sign-out.</p>
               </div>
-              <Button onClick={() => void download()} disabled={busy}>{exporting ? "Building PDF…" : "Download PDF"}</Button>
+              <div className="v4-letter-switch" role="group" aria-label="Letter view">
+                <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>Edit</button>
+                <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>Preview</button>
+              </div>
             </div>
             {sourceChanged && <p role="status" className="v4-muted">Your CV, template or job description has changed. This letter still uses its original source. Regenerate to use the current context.</p>}
             {exportMessage && <p role="status" className="v4-muted">{exportMessage}</p>}
-            <div className="v4-letter-grid">
+            <div className="v4-letter-grid" data-preview={preview}>
               <Card pad><LetterEditor draft={draft} edit={edit} disabled={busy} /></Card>
               <Card pad className="v4-stack v4-letter-preview">
                 <div><h2>Preview</h2><p className="v4-muted">{getTemplateInfo(draft.templateId)?.name ?? draft.templateId} · A4</p></div>

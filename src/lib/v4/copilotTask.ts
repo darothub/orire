@@ -6,6 +6,20 @@ import { CHAT_ACTION_LABEL } from "./copilot";
 export type Intent = ChatIntent | "template" | "save" | "library" | "export" | "applications" | "default";
 export type AttachmentKind = "cv" | "job";
 
+export function studioRequest(text: string) {
+  const input = text.trim().replace(/^(?:please |can you |could you )/i, "");
+  const edit = /^(?:set|change|update|replace)\s+(?:(?:my|the|this|current|cv|professional|studio)\s+)*(summary|headline|title|job description|jd)(?:\s+(?:to|with)\s+|:\s*)([\s\S]+)$/i.exec(input);
+  if (edit) {
+    const field = edit[1].toLowerCase();
+    return { kind: "write", field: /^(jd|job description)$/.test(field) ? "job" : field === "summary" ? "summary" : "title", value: edit[2].trim() } as const;
+  }
+  if (/^(?:what|which|where)\b.*\b(?:screen|page|tab|tool)\b/i.test(input)) return { kind: "location" } as const;
+  const read = /^(?:read|show|display|list|what(?:'s| is| are))\s+(?:(?:me|my|the|this|current|active|studio|professional|cv)\s+)*(summary|headline|title|skills|experience|education|projects|certifications|cv|resume|job description|jd|screen|page|tab)(?:\s+(?:say|on screen|in studio))?[?.!]*$/i.exec(input);
+  if (!read) return null;
+  const field = read[1].toLowerCase();
+  return { kind: "read", field: /^(jd|job description)$/.test(field) ? "job" : /^(screen|page|tab)$/.test(field) ? "screen" : field } as const;
+}
+
 /** Resolve in collection order. A general interview needs neither document. */
 export function missingDocument(intent: Intent, cvReady: boolean, roleReady: boolean): AttachmentKind | null {
   const targeted = intent === "simulate" || intent === "match" || intent === "cover";
