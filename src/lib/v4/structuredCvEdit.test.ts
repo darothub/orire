@@ -46,3 +46,35 @@ describe("structured CV edit boundary", () => {
     expect(applyCvEdit(current, { kind: "set-field", section: "basics", field: "summary", expectedValue: "Original summary", value: "Original summary" })).toEqual({ ok: false, reason: "no-change" });
   });
 });
+
+describe("Batch 2 summary and experience operations", () => {
+  it("updates a single experience role field and preserves its bullets", () => {
+    const current = fixture();
+    const result = applyCvEdit(current, { kind: "set-field", section: "experience", entryId: "exp-1",
+      field: "role", expectedValue: "Engineer", value: "Senior Engineer" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.content.data.experience[0].role).toBe("Senior Engineer");
+    expect(result.content.data.experience[0].highlights).toEqual(current.data.experience[0].highlights);
+    expect(result.content.data.basics).toEqual(current.data.basics);
+  });
+  it("rejects stale summary edits after an earlier proposal is applied", () => {
+    const current = fixture();
+    const first = applyCvEdit(current, { kind: "set-field", section: "basics", field: "summary",
+      expectedValue: "Original summary", value: "Updated summary" });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(applyCvEdit(first.content, { kind: "set-field", section: "basics", field: "summary",
+      expectedValue: "Original summary", value: "Conflicting summary" })).toEqual({ ok: false, reason: "conflict" });
+  });
+  it("rejects a shifted bullet after another bullet was removed", () => {
+    const current = fixture();
+    const removed = applyCvEdit(current, { kind: "list-item", section: "experience", entryId: "exp-1",
+      list: "highlights", action: "remove", index: 0, expectedValue: "First achievement" });
+    expect(removed.ok).toBe(true);
+    if (!removed.ok) return;
+    expect(applyCvEdit(removed.content, { kind: "list-item", section: "experience", entryId: "exp-1",
+      list: "highlights", action: "replace", index: 1, expectedValue: "Second achievement", value: "Bad target" }))
+      .toEqual({ ok: false, reason: "conflict" });
+  });
+});
