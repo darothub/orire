@@ -118,14 +118,16 @@ function duplicateReview(cv: CVData, text: string): GuidedStart {
     if (!/^(?:find|review|check)\s+(?:similar|duplicate|near-duplicate)\s+(?:achievements|bullets)\s+across\s+(?:entries|experience|projects|my cv)$/i.test(text)) return nothing;
     const matches = findCrossEntryAchievementCandidates(cv);
     if (!matches.length) return { kind: "message", message: "No strong cross-entry similarity candidates were found. Nothing was changed." };
-    const pair = matches[0];
-    const make = (keep: typeof pair.first, remove: typeof pair.second): GuidedChoice => ({
-      label: "Keep " + keep.label + ": " + keep.text + " · Remove " + remove.label + ": " + remove.text,
-      name: "Keep " + keep.label,
+    const make = (keep: typeof matches[number]["first"], remove: typeof matches[number]["second"], pairIndex: number): GuidedChoice => ({
+      label: "Candidate " + pairIndex + " · Keep " + keep.label + ": " + keep.text + " · Remove " + remove.label + ": " + remove.text,
+      name: "Candidate " + pairIndex + " keep " + keep.label,
       target: { type: "remove", edit: { kind: "list-item", section: remove.section, entryId: remove.entryId, list: "highlights", action: "remove", index: remove.index, expectedValue: remove.text } },
     });
-    return choicesState(cv, [make(pair.first, pair.second), make(pair.second, pair.first)],
-      "These achievements may overlap across different entries. Compare both claims and employers carefully; select a removal only if they describe the same fact, or cancel. Nothing is removed automatically.");
+    const choices = matches.flatMap((pair, index) => [
+      make(pair.first, pair.second, index + 1), make(pair.second, pair.first, index + 1),
+    ]);
+    return choicesState(cv, choices,
+      "Possible cross-entry duplicates, not proven duplicates. Compare employer, role, dates, metrics and evidence in each pair. Choose a specific removal only when both claims are truly identical, or cancel. Nothing is removed automatically.");
   }
   const skills = req[1].toLowerCase() === "skills";
   const lists = skills ? cv.skills.filter(g => equal(g.category, req[2])).map(g => ({ section: "skills" as const, id: g.id, label: g.category, list: "items" as const, values: g.items }))
@@ -182,9 +184,14 @@ export function planMultiEdit(cv: CVData, instruction: string): { kind: "none" }
   const input = instruction.trim();
   const explicit = /^edit list\s*:/i.test(input);
   const natural = /^(?:please\s+)?(?:make|apply|do)\s+(?:these\s+)?(?:changes|edits)\s*:/i.test(input);
-  if (!explicit && !natural) return { kind: "none" };
-  const body = input.replace(explicit ? /^edit list\s*:\s*/i : /^(?:please\s+)?(?:make|apply|do)\s+(?:these\s+)?(?:changes|edits)\s*:\s*/i, "");
-  const lines = body.split(/[;\r\n]+/).map(s => s.trim().replace(/^(?:[-*]|\d+\.)\s+/, "")).filter(Boolean);
+  const numbered = /^(?:\d+[.)]|[-*])\s+/.test(input) && /\n\s*(?:\d+[.)]|[-*])\s+/.test(input);
+  const chained = /\b(?:and then|then also)\b/i.test(input) &&
+    /^(?:please\s+)?(?:set|add|remove|replace|change|update|draft|improve|rewrite)\b/i.test(input);
+  if (!explicit && !natural && !numbered && !chained) return { kind: "none" };
+  const body = explicit ? input.replace(/^edit list\s*:\s*/i, "") :
+    natural ? input.replace(/^(?:please\s+)?(?:make|apply|do)\s+(?:these\s+)?(?:changes|edits)\s*:\s*/i, "") : input;
+  const lines = body.split(/(?:;|\r?\n|\s+\b(?:and then|then also)\b\s+)/i)
+    .map(s => s.trim().replace(/^(?:[-*]|\d+[.)])\s+/, "")).filter(Boolean);
   const invalid = (message: string) => ({ kind: "invalid" as const, message });
   if (lines.length < 2 || lines.length > MAX_CV_EDIT_BATCH) return invalid("Provide 2 to " + MAX_CV_EDIT_BATCH + " independent edits, one per line after Edit list:.");
   const steps: MultiStep[] = [];

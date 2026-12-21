@@ -30,6 +30,7 @@ export function V4Refine() {
   const previewDialog = useRef<HTMLDialogElement>(null);
   const [previewNotice, setPreviewNotice] = useState("");
   const [instruction, setInstruction] = useState("");
+  const [evidence, setEvidence] = useState("");
 
   if (hydrated && !started) {
     return (
@@ -67,6 +68,39 @@ export function V4Refine() {
 
       <V4JobContext />
 
+      {refine.guided && (
+        <section className="v4-refine-changes" aria-label="Guided Studio editing">
+          <h2 className="v4-h2">{refine.guided.phase === "choose" ? refine.guided.question : "Confirm facts for " + refine.guided.choice.label}</h2>
+          {refine.guided.phase === "choose" ? (
+            <div className="occ4-chiprow">
+              {refine.guided.choices.map((choice, index) => (
+                <button key={index} type="button" className="occ4-chip" disabled={running}
+                  onClick={() => void refine.choose(choice, refine.guided?.phase === "choose" ? refine.guided.evidence : undefined)}>
+                  {index + 1}. {choice.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="v4-refine-run">
+              <label className="v4-form">Confirmed facts
+                <textarea rows={3} value={evidence} onChange={event => setEvidence(event.target.value)}
+                  placeholder="What did you do, which tools did you use, and what was the outcome?" />
+              </label>
+              <button type="button" className="or-btn gold" disabled={!evidence.trim() || running}
+                onClick={() => { const pending = refine.guided; if (pending?.phase === "evidence") void refine.choose(pending.choice, evidence.trim()); }}>Prepare grounded suggestion</button>
+            </div>
+          )}
+          <button type="button" className="or-btn" onClick={refine.cancelPending}>Cancel request</button>
+        </section>
+      )}
+      {refine.multiPlan && (
+        <section className="v4-refine-changes" aria-label="Review grouped edits">
+          <h2 className="v4-h2">Prepare {refine.multiPlan.steps.length} independent changes</h2>
+          <p className="v4-hint">Up to {refine.multiPlan.paid} AI refinements may use quota. Review each change before applying.</p>
+          <button type="button" className="or-btn gold" disabled={running} onClick={() => void refine.generate()}>Generate suggestions</button>
+          <button type="button" className="or-btn" onClick={refine.cancelPending}>Cancel</button>
+        </section>
+      )}
       {running && <V4Progress kind="refine" title="Refining your CV" />}
 
       {message && <p className="v4-muted" role="status">{message}</p>}

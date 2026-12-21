@@ -11,6 +11,25 @@ const makeCv = (a: string[], b: string[]): CVData => ({
 } as unknown as CVData);
 
 describe("cross-entry achievement suggestions", () => {
+  it.each([
+    ["engineering", "Improved payment processing reliability through Kafka retry controls and monitoring.", "Improved payment processing reliability through Kafka retry controls and monitoring."],
+    ["finance", "Reconciled monthly ledger balances using audited variance reports and controls.", "Reconciled monthly ledger balances using audited variance reports and controls."],
+    ["healthcare", "Coordinated patient discharge plans using clinical handoff checklists and documentation.", "Coordinated patient discharge plans using clinical handoff checklists and documentation."],
+    ["marketing", "Optimized campaign attribution using audience segmentation and conversion reporting.", "Optimized campaign attribution using audience segmentation and conversion reporting."],
+  ])("%s: flags candidate but never changes evidence", (_domain, first, second) => {
+    const cv = makeCv([first], [second]);
+    const original = JSON.stringify(cv);
+    expect(findCrossEntryAchievementCandidates(cv)).toHaveLength(1);
+    expect(JSON.stringify(cv)).toBe(original);
+  });
+  it("preserves different figures in clinical and financial achievements", () => {
+    const cv = makeCv(
+      ["Reduced clinical discharge delays by 20% using structured care coordination."],
+      ["Reduced clinical discharge delays by 35% using structured care coordination."],
+    );
+    expect(findCrossEntryAchievementCandidates(cv)).toEqual([]);
+  });
+
   it("suggests overlapping claims without modifying either entry", () => {
     const cv = makeCv(
       ["Reduced payment latency by optimizing Kafka consumer batching and caching."],
