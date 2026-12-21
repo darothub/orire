@@ -3,6 +3,7 @@ import { evidencePlan, resolveEvidenceEdit, type EvidencePlan, type EvidenceReso
 import { explicitCvEdit, previewScopedEdit, resolveBulletScope } from "./scopedRefine";
 import { independentCvEdits, isAtomicCvEdit, MAX_CV_EDIT_BATCH, type AtomicCvEdit } from "./structuredCvEdit";
 import { studioRequest } from "./copilotTask";
+import { findCrossEntryAchievementCandidates } from "./crossEntryAchievements";
 
 const normalize = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 const equal = (a: string, b: string) => normalize(a) === normalize(b.replace(/^["“](.*)["”]$/, "$1"));
@@ -113,7 +114,19 @@ function similarity(a: string, b: string) {
 }
 function duplicateReview(cv: CVData, text: string): GuidedStart {
   const req = /^(?:find|review|check)\s+(?:similar|duplicate|near-duplicate)\s+(bullets|skills)\s+(?:in|under|from)\s+(.+)$/i.exec(text);
-  if (!req) return nothing;
+  if (!req) {
+    if (!/^(?:find|review|check)\s+(?:similar|duplicate|near-duplicate)\s+(?:achievements|bullets)\s+across\s+(?:entries|experience|projects|my cv)$/i.test(text)) return nothing;
+    const matches = findCrossEntryAchievementCandidates(cv);
+    if (!matches.length) return { kind: "message", message: "No strong cross-entry similarity candidates were found. Nothing was changed." };
+    const pair = matches[0];
+    const make = (keep: typeof pair.first, remove: typeof pair.second): GuidedChoice => ({
+      label: "Keep " + keep.label + ": " + keep.text + " · Remove " + remove.label + ": " + remove.text,
+      name: "Keep " + keep.label,
+      target: { type: "remove", edit: { kind: "list-item", section: remove.section, entryId: remove.entryId, list: "highlights", action: "remove", index: remove.index, expectedValue: remove.text } },
+    });
+    return choicesState(cv, [make(pair.first, pair.second), make(pair.second, pair.first)],
+      "These achievements may overlap across different entries. Compare both claims and employers carefully; select a removal only if they describe the same fact, or cancel. Nothing is removed automatically.");
+  }
   const skills = req[1].toLowerCase() === "skills";
   const lists = skills ? cv.skills.filter(g => equal(g.category, req[2])).map(g => ({ section: "skills" as const, id: g.id, label: g.category, list: "items" as const, values: g.items }))
     : rows(cv).filter(r => equal(r.name, req[2])).map(r => ({ section: r.section, id: r.id, label: r.label, list: "highlights" as const, values: r.highlights }));
@@ -166,8 +179,12 @@ export function startGuidedEdit(cv: CVData, instruction: string): GuidedStart {
 export type MultiStep = { edit: AtomicCvEdit } | { plan: EvidencePlan; footprint: AtomicCvEdit };
 export type MultiEditPlan = { before: CVData; steps: MultiStep[]; paid: number };
 export function planMultiEdit(cv: CVData, instruction: string): { kind: "none" } | { kind: "invalid"; message: string } | { kind: "ready"; plan: MultiEditPlan } {
-  if (!/^edit list\s*:/i.test(instruction.trim())) return { kind: "none" };
-  const lines = instruction.trim().replace(/^edit list\s*:\s*/i, "").split(/\r?\n/).map(s => s.trim().replace(/^(?:[-*]|\d+\.)\s+/, "")).filter(Boolean);
+  const input = instruction.trim();
+  const explicit = /^edit list\s*:/i.test(input);
+  const natural = /^(?:please\s+)?(?:make|apply|do)\s+(?:these\s+)?(?:changes|edits)\s*:/i.test(input);
+  if (!explicit && !natural) return { kind: "none" };
+  const body = input.replace(explicit ? /^edit list\s*:\s*/i : /^(?:please\s+)?(?:make|apply|do)\s+(?:these\s+)?(?:changes|edits)\s*:\s*/i, "");
+  const lines = body.split(/[;\r\n]+/).map(s => s.trim().replace(/^(?:[-*]|\d+\.)\s+/, "")).filter(Boolean);
   const invalid = (message: string) => ({ kind: "invalid" as const, message });
   if (lines.length < 2 || lines.length > MAX_CV_EDIT_BATCH) return invalid("Provide 2 to " + MAX_CV_EDIT_BATCH + " independent edits, one per line after Edit list:.");
   const steps: MultiStep[] = [];

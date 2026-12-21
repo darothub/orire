@@ -69,7 +69,7 @@ describe("conversation transaction recovery", () => {
     mocks.tx.occConversation.create.mockRejectedValue(conflict());
     const result = await POST(request(payload));
     expect(result.status).toBe(503);
-    expect(mocks.transaction).toHaveBeenCalledTimes(3);
+    expect(mocks.transaction).toHaveBeenCalledTimes(6);
   });
 
   it("replays a cancelled-first-save tombstone transaction only after a confirmed abort", async () => {

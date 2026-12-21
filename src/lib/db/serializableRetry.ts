@@ -32,13 +32,15 @@ export function isSerializableAbort(error: unknown): boolean {
  * Re-read ownership and optimistic concurrency predicates on every attempt.
  */
 export async function retrySerializable<T>(operation: () => Promise<T>): Promise<T> {
-  const maxAttempts = 3;
+  // Concurrent approvals can collide repeatedly under Serializable isolation.
+  // Retry only confirmed aborted transactions; optimistic predicates are re-read.
+  const maxAttempts = 6;
   for (let attempt = 1; ; attempt++) {
     try {
       return await operation();
     } catch (error) {
       if (attempt >= maxAttempts || !isSerializableAbort(error)) throw error;
-      await new Promise<void>(resolve => setTimeout(resolve, 20 * attempt + Math.floor(Math.random() * 20)));
+      await new Promise<void>(resolve => setTimeout(resolve, 25 * attempt * attempt + Math.floor(Math.random() * 40)));
     }
   }
 }
