@@ -25,4 +25,13 @@ describe("persistent revision cursor", () => {
     expect(revisionTarget([edit("a"), edit("b"), apply("c", "undo", "a")], "redo")).toEqual({ ok: false, reason: "conflict" });
     expect(revisionTarget([], "undo")).toEqual({ ok: false, reason: "no-history" });
   });
+  it("treats a selective restoration as a new undoable edit and clears prior redo", () => {
+    const events = [edit("a"), edit("b"), apply("c", "undo", "b"),
+      { id: "d", operation: "restore", targetRevisionId: "a" }];
+    expect(revisionTarget(events, "undo")).toEqual({ ok: true, id: "d" });
+    expect(revisionTarget(events, "redo")).toEqual({ ok: false, reason: "no-history" });
+    expect(revisionTarget([...events, apply("e", "undo", "d")], "redo")).toEqual({ ok: true, id: "d" });
+    expect(revisionTarget([edit("a"), { id: "b", operation: "restore", targetRevisionId: "foreign" }], "undo")).toEqual({ ok: false, reason: "conflict" });
+  });
+
 });

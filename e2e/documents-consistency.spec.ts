@@ -216,3 +216,57 @@ test("saved restoration is exact, audited, owner-bound, conflict-safe and surviv
   expect(await loadWorking(userId)).toMatchObject({ id: other, data: sampleCV });
   expect((await db.document.findUniqueOrThrow({ where: { id } })).baseline).toEqual(initial.baseline);
 });
+
+test("selective older restoration preserves later edits, rejects stale or foreign selections and is undoable", async ({ db, e2eUser }) => {
+  const { updateCvResource, restoreCvSelection, previewCvRestore, restoreCvResource } = await import("../src/modules/documents/infrastructure/sharedCv");
+  const { revisionChanges } = await import("../src/lib/v4/revisionSelection");
+  const userId = e2eUser.id;
+  const id = await saveWorking(userId, content);
+  const initial = (await loadWorking(userId))!;
+  const reduced = { ...sampleCV, basics: { ...sampleCV.basics, summary: "First summary" },
+    experience: sampleCV.experience.map((e, i) => i ? e : { ...e, highlights: e.highlights.slice(0, 1) }) };
+  const first = await updateCvResource(userId, initial, { data: reduced, template: "aurora" });
+  if (!first.ok) throw new Error("Initial edit failed");
+  const revision = await db.documentRevision.findFirstOrThrow({ where: { documentId: id } });
+  const later = { ...reduced, basics: { ...reduced.basics, summary: "Later summary" },
+    skills: reduced.skills.map((s, i) => i ? s : { ...s, items: [...s.items, "Later skill"] }) };
+  const second = await saveBoundWorking(userId, { ...content, data: later, expected: first.resource });
+  if (!second.ok) throw new Error("Later edit failed");
+  const options = revisionChanges({ data: sampleCV, template: "aurora" }, { data: reduced, template: "aurora" }, { data: later, template: "aurora" });
+  const firstRemoved = options.find(c => c.restored === sampleCV.experience[0].highlights[1])!;
+  const lastRemoved = options.find(c => c.restored === sampleCV.experience[0].highlights[2])!;
+  const summary = options.find(c => c.label === "Summary")!;
+  expect(summary.available).toBe(false);
+  const input = { expected: second, targetRevisionId: revision.id, selection: [lastRemoved.id], source: "studio" as const, linked: true };
+  for (const selection of [[summary.id], [lastRemoved.id, summary.id], [10000], [lastRemoved.id, lastRemoved.id], []]) {
+    expect(await restoreCvSelection(userId, { ...input, selection })).toEqual({ ok: false, reason: "conflict" });
+  }
+  expect(await restoreCvSelection(userId, { ...input, expected: first.resource })).toEqual({ ok: false, reason: "conflict" });
+  expect(await restoreCvSelection(userId, { ...input, targetRevisionId: "foreign-revision" })).toEqual({ ok: false, reason: "conflict" });
+  expect(await db.documentRevision.count({ where: { documentId: id } })).toBe(2);
+  const stranger = await db.user.create({ data: { name: "Other owner" } });
+  try {
+    expect(await restoreCvSelection(stranger.id, input)).toEqual({ ok: false, reason: "not-found" });
+  } finally { await db.user.delete({ where: { id: stranger.id } }); }
+  const simultaneous = await Promise.all([restoreCvSelection(userId, input), restoreCvSelection(userId, input)]);
+  const restored = simultaneous.find(result => result.ok);
+  if (!restored?.ok) throw new Error("Selective restore failed");
+  expect(simultaneous.filter(result => result.ok)).toHaveLength(1);
+  expect(restored.resource.data).toMatchObject({ basics: later.basics, skills: later.skills });
+  expect(restored.resource.data.experience[0].highlights).toEqual([sampleCV.experience[0].highlights[0], sampleCV.experience[0].highlights[2]]);
+  const audit = await db.documentRevision.findFirstOrThrow({ where: { documentId: id, operation: "restore" } });
+  expect(audit).toMatchObject({ source: "studio", targetRevisionId: revision.id, changedSections: ["experience"] });
+  expect(await previewCvRestore(userId, restored.resource, "undo", true)).toMatchObject({ ok: true, preview: { targetRevisionId: audit.id } });
+  const undone = await restoreCvResource(userId, { expected: restored.resource, targetRevisionId: audit.id, direction: "undo", linked: true });
+  if (!undone.ok) throw new Error("Undo selection failed");
+  expect(undone.resource.data).toEqual(later);
+  const result = await restoreCvSelection(userId, { ...input, expected: undone.resource, selection: [firstRemoved.id, lastRemoved.id], source: "copilot" });
+  if (!result.ok) throw new Error("Copilot restoration failed");
+  expect(result.resource.data.experience).toEqual(sampleCV.experience);
+  expect(result.resource.data.basics.summary).toBe("Later summary");
+  expect(result.resource.data.skills).toEqual(later.skills);
+  expect(await previewCvRestore(userId, result.resource, "redo", true)).toEqual({ ok: false, reason: "no-history" });
+  const other = await createLibraryVersion(userId, { ...content, title: "Other CV" });
+  expect(await restoreCvSelection(userId, { ...input, expected: result.resource })).toEqual({ ok: false, reason: "conflict" });
+  expect(await loadWorking(userId)).toMatchObject({ id: other, data: sampleCV });
+});

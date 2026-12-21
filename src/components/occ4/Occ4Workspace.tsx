@@ -38,6 +38,7 @@ import { useSyncStore } from "@/lib/store/syncStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { sameCvContent, sameResourceRef, type CvResource, type RevisionPreview, type RestoreDirection } from "@/lib/v4/cvResource";
 import { activateResource, adoptStudioResource, commitStudioEdit, createResource, currentScope, fetchCvResource, fetchRevisionPreview, restoreResource, studioMatches, studioUnchanged, updateResource, type StudioSnapshot } from "@/lib/v4/cvResourceClient";
+import { CvRevisionHistory } from "@/components/v4/CvRevisionHistory";
 import { revisionCommand, revisionScopeMatches, type RevisionCommand } from "@/lib/v4/revisionCommand";
 import { type CvField, writeCvField } from "@/lib/occ/versionPatch";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
@@ -1084,6 +1085,16 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
         sayBot("Could not confirm the restoration. Reopen the saved CV before retrying; your local draft is intact.");
       }
     } finally { setRunning(false); }
+  }
+
+  function historyRestored(result: CvResource, active: boolean) {
+    setPast([]); setFuture([]); setOriginal(result.data);
+    setTemplateId(result.template); setEditMode(false);
+    replaceDraft(result.data, cvDataToText(result.data), result.id);
+    setStudioId(active ? result.id : undefined);
+    setResource(active ? null : result);
+    setPreviewOpen(!active);
+    sayBot("Selected saved changes restored to your CV.");
   }
 
   function compareDraft() {
@@ -2171,6 +2182,16 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
           <span className="occ4-ctx">
             {cvReady ? "CV ✓" : "CV —"} · {roleReady ? "JD ✓" : "JD —"}
           </span>
+          {draft && (linkedCv ? studioBinding : resource) && <CvRevisionHistory source="copilot" className="occ4-pv-toggle" iconOnly
+            disabled={busy || loadFailed || !!editor || !!confirmation}
+            working={{ data: draft, template: templateId, expected: (linkedCv ? studioBinding : resource)! }}
+            getWorking={() => {
+              const data = liveDraftRef.current;
+              const expected = linkedCv ? useCVStore.getState().cloudBinding : sourceRef.current.resource;
+              return data && expected ? { data, expected, template: sourceRef.current.templateId } : null;
+            }}
+            conversationId={activeBackendId}
+            onBusyChange={setRunning} onRestored={historyRestored} />}
           <button
             type="button"
             className={`occ4-pv-toggle${previewOpen ? " on" : ""}`}

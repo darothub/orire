@@ -8,7 +8,7 @@ type Source = "studio" | "copilot";
 export const nextVersion = (row: SnapshotRow) => new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1));
 
 /** Compare persisted JSON, not in-memory object identity or JSON key ordering. */
-export async function appendDocumentRevision(tx: Prisma.TransactionClient, userId: string, before: SnapshotRow, after: SnapshotRow, source: Source, conversationId?: string, restore?: { direction: RestoreDirection; targetRevisionId: string }) {
+export async function appendDocumentRevision(tx: Prisma.TransactionClient, userId: string, before: SnapshotRow, after: SnapshotRow, source: Source, conversationId?: string, restore?: { direction: RestoreDirection | "restore"; targetRevisionId: string }) {
   const prior = (before.data ?? {}) as Record<string, unknown>;
   const next = (after.data ?? {}) as Record<string, unknown>;
   const changedSections = [...new Set([...Object.keys(prior), ...Object.keys(next)])].filter(key => !isDeepStrictEqual(prior[key], next[key])).sort();

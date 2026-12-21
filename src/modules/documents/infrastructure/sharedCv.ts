@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import type { CVData } from "@/lib/cv/schema";
 import { isCvContent, sameCvContent, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult, type RestoreDirection, type RevisionPreviewResult } from "@/lib/v4/cvResource";
+import { restoreSelectedChanges } from "@/lib/v4/revisionSelection";
 import { revisionTarget } from "@/lib/v4/revisionStack";
 import { appendDocumentRevision, nextVersion } from "./documentHistory";
 import { documentTransaction, resolveActiveDocument } from "./activeDocument";
@@ -97,7 +98,7 @@ async function resolveRestore(tx: Prisma.TransactionClient, userId: string, expe
   });
   const result = revisionTarget(events, direction);
   if (!result.ok) return result;
-  const target = await tx.documentRevision.findFirst({ where: { id: result.id, documentId: row.id, operation: "edit" } });
+  const target = await tx.documentRevision.findFirst({ where: { id: result.id, documentId: row.id, operation: { in: ["edit", "restore"] } } });
   if (!target || !isCvContent(target.before) || !isCvContent(target.after)) return conflict;
   const before = direction === "undo" ? target.after : target.before;
   const after = direction === "undo" ? target.before : target.after;
@@ -124,6 +125,32 @@ export function restoreCvResource(userId: string, input: { expected: CvResourceR
     });
     await appendDocumentRevision(tx, userId, row, updated, "copilot", input.conversationId,
       { direction: input.direction, targetRevisionId: input.targetRevisionId });
+    return { ok: true, resource: resource(updated) };
+  });
+}
+
+/** Restore only the selected changes from an immutable owned revision. Recompute
+ * the inverse patch from the journal inside the same optimistic transaction. */
+export function restoreCvSelection(userId: string, input: {
+  expected: CvResourceRef; targetRevisionId: string; selection: number[];
+  linked: boolean; source: "studio" | "copilot"; conversationId?: string;
+}): Promise<CvResourceResult> {
+  return documentTransaction(async tx => {
+    const row = await tx.document.findUnique({ where: { id: input.expected.id, userId }, select });
+    if (!row) return missing;
+    if (!matches(row, input.expected)) return conflict;
+    if (input.linked && !matches((await resolveActiveDocument(tx, userId)).document, input.expected)) return conflict;
+    if (input.source === "studio" && !input.linked) return conflict;
+    const target = await tx.documentRevision.findFirst({ where: { id: input.targetRevisionId, documentId: row.id } });
+    if (!target || !isCvContent(target.before) || !isCvContent(target.after)) return conflict;
+    const after = restoreSelectedChanges(target.before, target.after, resource(row), input.selection);
+    if (!after) return conflict;
+    const updated = await tx.document.update({
+      where: { id: row.id, userId }, select,
+      data: { data: after.data as unknown as Prisma.InputJsonValue, template: after.template, updatedAt: nextVersion(row) },
+    });
+    await appendDocumentRevision(tx, userId, row, updated, input.source, input.source === "copilot" ? input.conversationId : undefined,
+      { direction: "restore", targetRevisionId: target.id });
     return { ok: true, resource: resource(updated) };
   });
 }

@@ -255,6 +255,88 @@ test.describe("v4 Copilot", () => {
     expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(doc.id);
   });
 
+  test("shared revision history restores selected older bullets from Studio and Copilot without losing newer edits", async ({ page, db, e2eUser }, testInfo) => {
+    test.setTimeout(60_000);
+    const { updateCvResource } = await import("../src/modules/documents/infrastructure/sharedCv");
+    const { saveBoundWorking } = await import("../src/modules/documents/infrastructure/working");
+    const doc = await db.document.create({ data: {
+      userId: e2eUser.id, title: "History CV", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)),
+    } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const removed = sampleCV.experience[0].highlights.slice(1);
+    const reduced = { ...sampleCV, basics: { ...sampleCV.basics, summary: "First revised summary" },
+      experience: sampleCV.experience.map((e, i) => i ? e : { ...e, highlights: e.highlights.slice(0, 1) }) };
+    const edited = await updateCvResource(e2eUser.id, { id: doc.id, updatedAt: doc.updatedAt.toISOString() }, { data: reduced, template: "aurora" });
+    if (!edited.ok) throw new Error("Could not save mixed edit");
+    const target = await db.documentRevision.findFirstOrThrow({ where: { documentId: doc.id } });
+    const later = { ...reduced, basics: { ...reduced.basics, summary: "A newer summary that must be preserved." },
+      skills: reduced.skills.map((skill, i) => i ? skill : { ...skill, items: [...skill.items, "Newer skill"] }) };
+    const saved = await saveBoundWorking(e2eUser.id, { data: later, template: "aurora", baseline: null, expected: edited.resource });
+    if (!saved.ok) throw new Error("Could not save later edit");
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    const paper = page.getByRole("region", { name: "CV preview", exact: true });
+    await expect(paper).toContainText(later.basics.summary);
+    await expect(paper).not.toContainText(removed[0]);
+    const history = page.getByRole("dialog", { name: "CV revision history", exact: true });
+    const studioHistory = page.getByRole("main").getByRole("button", { name: "Revision history", exact: true });
+    const olderEdit = () => history.getByRole("button", { name: /Copilot edit.*Profile & contact.*Experience/ });
+    const reviewOldEdit = async () => {
+      await olderEdit().click();
+      await expect(history.getByRole("checkbox", { name: /^Summary/ })).toBeDisabled();
+    };
+    await studioHistory.click();
+    await expect(history).toBeVisible();
+    await expect(history.getByRole("button", { name: /Studio edit/ })).toBeVisible();
+    await testInfo.attach("revision-timeline-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await reviewOldEdit();
+    const lastBullet = history.getByRole("checkbox", { name: /Mentored two mid-level designers/ });
+    await lastBullet.check();
+    await expect(history.getByRole("button", { name: "Restore selected (1)" })).toBeEnabled();
+    await testInfo.attach("revision-selection-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await history.getByRole("button", { name: "Close", exact: true }).click();
+    expect(await db.documentRevision.count({ where: { documentId: doc.id } })).toBe(2);
+    await studioHistory.click();
+    await reviewOldEdit();
+    await lastBullet.check();
+    await history.getByRole("button", { name: "Restore selected (1)" }).click();
+    await expect(history.getByText("Selected changes restored. Your other CV edits are unchanged.")).toBeVisible();
+    await expect(history.getByRole("button", { name: /Selective restoration/ })).toBeVisible();
+    await history.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(paper).toContainText(removed[1]);
+    await expect(paper).not.toContainText(removed[0]);
+    await expect(paper).toContainText(later.basics.summary);
+    expect(await db.documentRevision.count({ where: { documentId: doc.id, operation: "restore", source: "studio", targetRevisionId: target.id } })).toBe(1);
+
+    // Link the same saved CV, then use Copilot's own history controls.
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Career Copilot" });
+    const input = panel.getByRole("textbox", { name: "Message the Career Copilot" });
+    await input.fill("Read my summary"); await input.press("Enter");
+    await panel.getByRole("button", { name: "Use active Studio CV" }).click();
+    await expect(panel.getByRole("log").getByText(later.basics.summary, { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "Revision history", exact: true }).click();
+    await expect(history.getByRole("button", { name: /Selective restoration/ })).toBeVisible();
+    await reviewOldEdit();
+    await expect(lastBullet).toBeDisabled();
+    const firstBullet = history.getByRole("checkbox", { name: /Built and documented the accessibility patterns/ });
+    await firstBullet.check();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(history.getByRole("button", { name: "Restore selected (1)" })).toBeEnabled();
+    await history.getByRole("button", { name: "Restore selected (1)" }).scrollIntoViewIfNeeded();
+    await testInfo.attach("revision-selection-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await history.getByRole("button", { name: "Restore selected (1)" }).click();
+    await expect(history.getByText("Selected changes restored. Your other CV edits are unchanged.")).toBeVisible();
+    await history.getByRole("button", { name: "Close", exact: true }).click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(paper).toContainText(removed[0]);
+    await expect(paper).toContainText(removed[1]);
+    await expect(paper).toContainText(later.basics.summary);
+    await expect(paper).toContainText("Newer skill");
+    expect(await db.documentRevision.count({ where: { documentId: doc.id, operation: "restore", source: "copilot", targetRevisionId: target.id } })).toBe(1);
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual({ ...later, experience: sampleCV.experience });
+  });
+
   test("conversational undo restores removed experience bullets and redo survives a refresh", async ({ page, db, e2eUser }, testInfo) => {
     test.setTimeout(60_000);
     const { updateCvResource } = await import("../src/modules/documents/infrastructure/sharedCv");

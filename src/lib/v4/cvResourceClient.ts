@@ -5,7 +5,7 @@ import { fetchForActor } from "@/shared/requestActor";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { useSyncStore } from "@/lib/store/syncStore";
-import { sameCvContent, sameResourceRef, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult, type RestoreDirection, type RevisionPreview, type RevisionPreviewResult } from "./cvResource";
+import { sameCvContent, sameResourceRef, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult, type RestoreDirection, type RevisionPreview, type RevisionPreviewResult, type RevisionPage, type RevisionDetail } from "./cvResource";
 
 const endpoint = "/api/v4/cv-resources";
 export function currentScope(scope: StorageScopeState): boolean {
@@ -52,6 +52,27 @@ export async function fetchRevisionPreview(expected: CvResourceRef, direction: R
 export const restoreResource = (preview: RevisionPreview, linked: boolean, conversationId?: string) =>
   write("PATCH", { expected: ref(preview.expected), direction: preview.direction,
     targetRevisionId: preview.targetRevisionId, linked, conversationId }, endpoint + "?restore=true");
+
+async function readHistory<T>(params: URLSearchParams): Promise<T> {
+  const scope = getStorageScopeState();
+  if (!currentScope(scope)) throw new Error("Account changed.");
+  const response = await fetchForActor(scope.userId, endpoint + "?" + params, { cache: "no-store" });
+  if (!currentScope(scope) || !response.ok) throw new Error("Could not read the CV history.");
+  const result = await response.json();
+  if (!currentScope(scope)) throw new Error("Account changed.");
+  return result;
+}
+export function fetchCvHistory(id: string, before?: string) {
+  const params = new URLSearchParams({ id, history: "true", ...(before ? { before } : {}) });
+  return readHistory<RevisionPage>(params);
+}
+export function fetchCvRevision(id: string, revisionId: string) {
+  return readHistory<{ revision: RevisionDetail }>(new URLSearchParams({ id, history: "true", revisionId }));
+}
+export function restoreSelection(expected: CvResourceRef, targetRevisionId: string, selection: number[], linked: boolean,
+  source: "studio" | "copilot", conversationId?: string) {
+  return write("PATCH", { expected: ref(expected), targetRevisionId, selection, linked, source, conversationId }, endpoint + "?restoreSelection=true");
+}
 
 export type StudioSnapshot = ReturnType<typeof useCVStore.getState>;
 export function studioUnchanged(snapshot: StudioSnapshot): boolean {

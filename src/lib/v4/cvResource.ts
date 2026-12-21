@@ -15,6 +15,12 @@ export type RevisionPreview = {
 };
 export type RevisionPreviewResult = { ok: true; preview: RevisionPreview } |
   { ok: false; reason: "conflict" | "not-found" | "no-history" };
+export type RevisionMetadata = {
+  id: string; documentId: string; source: string; operation: string; targetRevisionId: string | null;
+  changedSections: string[]; createdAt: string; fromUpdatedAt: string; toUpdatedAt: string;
+};
+export type RevisionDetail = RevisionMetadata & { before: CvContent; after: CvContent };
+export type RevisionPage = { revisions: RevisionMetadata[]; nextCursor: string | null };
 export type CvResourceResult = { ok: true; resource: CvResource } | { ok: false; reason: "conflict" | "not-found" };
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);

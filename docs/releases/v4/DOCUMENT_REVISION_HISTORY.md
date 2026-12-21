@@ -60,3 +60,39 @@ Unsaved local draft undo/redo stays session-local, and does not mutate previousl
 saved versions. Missing history (including edits before Batch 2) cannot restore
 text that was never captured. A rollback must retain the migration and audit
 rows; use a compatible application version when continued restoration is needed.
+
+## Batch 4 — Shared visual history and selective restoration
+
+Studio's header and the attached saved CV in Copilot open the same private
+revision-history dialog. The timeline shows source/operation, date, and changed
+sections; it pages through saved history and loads individual snapshots on
+demand. A user selects explicit before/after changes and approves restoration.
+The timeline refreshes after a successful operation, with no AI request.
+
+Selective restoration is an inverse patch, not a rollback of the complete
+document. Basic fields and stable-ID record fields are independently selectable.
+Unique deleted experience/project bullets and skill items are individually
+selectable, including multiple adjacent deletions. The original unchanged
+anchors and gap order must still match. Unique rewritten/added items are
+matched exactly; an unequal-length contiguous rewrite is atomic, and duplicate
+or reordered lists and changed record membership use whole-list/section
+guards. Ambiguous or changed targets are unavailable, never heuristically
+overwritten. Later unrelated content, metadata, sharing, baseline and the
+active pointer remain intact. Unsaved/newer local drafts can inspect history,
+but must be saved or reopened before restoring it.
+
+The client supplies only the expected Document version, target revision ID,
+and selected deterministic change IDs. The server reconstructs and validates
+the plan from the owned revision and current saved content in a serializable
+transaction; stale, ambiguous, invalid, foreign or already-restored picks fail
+as a whole. Studio requires the active binding; Copilot may also restore a
+detached saved CV. A successful selective restoration is an append-only
+`restore` journal event pointing to the historical target. It is itself a
+new undoable edit and clears prior redo. No new database migration is needed
+because Batch 3 already introduced the operation and target columns.
+
+Limits: if later changes overlap the selected content or its deletion gap,
+the action is refused. Structural collection changes are restored as a whole
+only when that collection exactly matches the revision; pre-Batch-2 unsaved
+or uncaptured content cannot be reconstructed. This is intentionally not an
+automatic merge of conflicting historic edits.

@@ -78,10 +78,23 @@ export async function PATCH(request: Request) {
   const params = new URL(request.url).searchParams;
   const linked = params.get("approvedEdit") === "true";
   const restoring = params.get("restore") === "true";
+  const selecting = params.get("restoreSelection") === "true";
   if ((linked || restoring) && !v4AiEnabled()) return send({ error: "Not available" }, 403);
   const b = await body(request, linked ? 750000 : 250000);
   if (!b || (b.conversationId !== undefined && (typeof b.conversationId !== "string" || !b.conversationId || b.conversationId.length > 100))) return invalid();
   const conversationId = typeof b.conversationId === "string" ? b.conversationId : undefined;
+  if (selecting) {
+    if (linked || restoring || !isResourceRef(b.expected) || typeof b.targetRevisionId !== "string" ||
+      !b.targetRevisionId || b.targetRevisionId.length > 100 || typeof b.linked !== "boolean" ||
+      (b.source !== "studio" && b.source !== "copilot") || !Array.isArray(b.selection) || !b.selection.length ||
+      b.selection.length > 1000 || b.selection.some(id => !Number.isSafeInteger(id) || id < 0) ||
+      new Set(b.selection).size !== b.selection.length) return invalid();
+    if (b.source === "copilot" && !v4AiEnabled()) return send({ error: "Not available" }, 403);
+    return outcome(await documents.restoreCvSelection(actor.userId, {
+      expected: b.expected, targetRevisionId: b.targetRevisionId, selection: b.selection, linked: b.linked,
+      source: b.source, conversationId,
+    }));
+  }
   if (restoring) {
     if (linked || !isResourceRef(b.expected) || !isRestoreDirection(b.direction) ||
       typeof b.targetRevisionId !== "string" || !b.targetRevisionId || b.targetRevisionId.length > 100 || typeof b.linked !== "boolean") return invalid();

@@ -1,0 +1,41 @@
+.cv-history-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; }
+.cv-history-trigger svg { width: 18px; height: 18px; flex: none; }
+.cv-history-trigger:disabled { opacity: .5; cursor: not-allowed; }
+.cv-history-dialog.v4-dialog { margin: auto; inset: 0; width: min(680px, calc(100vw - 24px)); max-height: min(84dvh, 760px); overflow-y: auto; overscroll-behavior: contain; box-shadow: var(--or-shadow); padding: 20px; }
+.cv-history-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
+.cv-history-head h2, .cv-history-detail-head h3 { margin: 0; font-size: 19px; font-weight: 650; }
+.cv-history-head p { margin: 4px 0 0; color: var(--or-muted); font-size: 13px; overflow-wrap: anywhere; }
+.cv-history-list, .cv-history-changes { display: grid; gap: 8px; margin-bottom: 12px; }
+.cv-history-row { width: 100%; padding: 12px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 10px; align-items: center; text-align: left; background: var(--or-surface-2); color: var(--or-ink); border: 1px solid var(--or-line); border-radius: var(--or-radius-md); cursor: pointer; }
+.cv-history-row:hover:not(:disabled) { border-color: var(--or-violet); }
+.cv-history-row b { display: block; font-size: 13px; }
+.cv-history-row small, .cv-history-row-time { font-size: 11.5px; color: var(--or-muted); overflow-wrap: anywhere; }
+.cv-history-row-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: var(--or-violet-soft); background: var(--or-violet-ghost); font-size: 20px; }
+.cv-history-back { margin-bottom: 13px; }
+.cv-history-detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cv-history-detail-head h3 { font-size: 15px; }
+.cv-history-detail-head span, .cv-history-description { color: var(--or-muted); font-size: 12px; line-height: 1.5; }
+.cv-history-description { margin: 8px 0 14px; }
+.cv-history-change { background: var(--or-surface-2); border: 1px solid var(--or-line); border-radius: var(--or-radius-md); padding: 12px; display: grid; gap: 8px; cursor: pointer; min-width: 0; }
+.cv-history-change:has(input:checked) { border-color: var(--or-violet); }
+.cv-history-change.unavailable { cursor: default; }
+.cv-history-change-head { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.cv-history-change-head input { flex: none; margin-top: 2px; accent-color: var(--or-violet); }
+.cv-history-diff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.cv-history-diff > div { padding: 9px; border-radius: 8px; background: var(--or-surface); border: 1px solid var(--or-line); min-width: 0; }
+.cv-history-diff > div:last-child { border-color: var(--or-violet); }
+.cv-history-diff small { font-size: 10px; color: var(--or-muted); font-weight: 600; }
+.cv-history-diff p { margin: 5px 0 0; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cv-history-conflict { color: var(--or-muted); font-size: 11px; }
+.cv-history-notice, .cv-history-error { margin: 8px 0 12px; padding: 10px; border-radius: 8px; font-size: 12px; line-height: 1.5; background: var(--or-violet-ghost); color: var(--or-ink); }
+.cv-history-error { color: var(--or-gap); border: 1px solid var(--or-gap); background: var(--or-surface); }
+.cv-history-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; position: sticky; bottom: -20px; background: var(--or-surface); padding: 12px 0; border-top: 1px solid var(--or-line); }
+.cv-history-actions .or-btn[disabled] { opacity: .5; cursor: not-allowed; }
+@media (max-width: 520px) {
+  .cv-history-dialog.v4-dialog { max-height: calc(100dvh - 24px); padding: 14px; }
+  .cv-history-row { grid-template-columns: 28px minmax(0, 1fr); gap: 8px; }
+  .cv-history-row-icon { width: 28px; height: 28px; grid-row: span 2; }
+  .cv-history-row-time { grid-column: 2; }
+  .cv-history-diff { grid-template-columns: minmax(0, 1fr); }
+  .cv-history-actions { bottom: -14px; }
+}

@@ -1,3 +1,5 @@
+import { StudioRevisionHistory } from "./CvRevisionHistory";
+
 /** The Studio keeps its own tools and title, independent of Copilot. */
 export function V4FrameHead({ subtitle }: { subtitle: string }) {
   return (
@@ -6,6 +8,7 @@ export function V4FrameHead({ subtitle }: { subtitle: string }) {
         <h1>CV Studio</h1>
         <p>{subtitle}</p>
       </div>
+      <StudioRevisionHistory />
     </header>
   );
 }
