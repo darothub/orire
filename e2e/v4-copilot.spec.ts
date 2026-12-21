@@ -325,8 +325,9 @@ test.describe("v4 Copilot", () => {
     await ask("Redo the last change");
     await expect(approval.getByRole("button", { name: "Approve redo" })).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(approval.getByRole("button", { name: "Approve redo" })).toBeVisible();
-    await approval.getByRole("button", { name: "Approve redo" }).scrollIntoViewIfNeeded();
+    const mobileApproval = page.getByRole("dialog", { name: "Career Copilot" }).getByRole("region", { name: "Confirm CV changes" });
+    await expect(mobileApproval.getByRole("button", { name: "Approve redo" })).toBeVisible();
+    await mobileApproval.getByRole("button", { name: "Approve redo" }).scrollIntoViewIfNeeded();
     await testInfo.attach("revision-redo-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await approval.getByRole("button", { name: "Approve redo" }).click();
