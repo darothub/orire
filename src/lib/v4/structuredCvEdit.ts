@@ -17,7 +17,7 @@ type DeduplicateList =
   | { kind: "deduplicate-list"; section: "experience" | "projects"; entryId: string; list: "highlights"; expectedValues: string[] }
   | { kind: "deduplicate-list"; section: "skills"; entryId: string; list: "items"; expectedValues: string[] };
 
-export type CvEdit =
+export type AtomicCvEdit =
   | CreateEntry
   | DeduplicateList
   | { kind: "merge-skill-groups"; sourceId: string; targetId: string; expectedSource: CVData["skills"][number]; expectedTarget: CVData["skills"][number] }
@@ -34,6 +34,44 @@ export type CvEdit =
   | { kind: "list-item"; section: "skills"; entryId: string; list: "items"; action: "replace" | "remove"; index: number; expectedValue: string; value?: string }
   | { kind: "list-item"; section: "experience" | "projects"; entryId: string; list: "highlights"; action: "append"; value: string }
   | { kind: "list-item"; section: "skills"; entryId: string; list: "items"; action: "append"; value: string };
+
+/** A bounded atomic set. Each selected operation must be independent of all
+ * others; disjoint fields/items can be reviewed and skipped individually. */
+export type CvEdit = AtomicCvEdit | { kind: "batch"; edits: AtomicCvEdit[] };
+export const MAX_CV_EDIT_BATCH = 5;
+type Footprint = { section: string; id: string; field: string; slot?: string };
+function footprints(edit: AtomicCvEdit): Footprint[] {
+  if (edit.kind === "merge-skill-groups") return [edit.sourceId, edit.targetId].map(id => ({ section: "skills", id, field: "*" }));
+  if (edit.kind === "create-entry") return [{ section: edit.section, id: edit.entry.id, field: "*" }];
+  if (edit.kind === "set-link") return [{ section: "links", id: edit.entryId, field: edit.field }];
+  if (edit.kind === "set-field" && edit.section === "basics") return [{ section: "basics", id: "", field: edit.field }];
+  const base = { section: edit.section, id: edit.entryId };
+  if (edit.kind === "remove-entry") return [{ ...base, field: "*" }];
+  if (edit.kind === "set-field") return [{ ...base, field: edit.field }];
+  if (edit.kind === "list-item" && edit.action === "replace") return [{ ...base, field: edit.list, slot: "index:" + edit.index }];
+  if (edit.kind === "list-item" && edit.action === "append") return [{ ...base, field: edit.list, slot: "append:" + edit.value.trim().toLowerCase().replace(/\s+/g, " ") }];
+  // Reorders, removals and list-wide changes invalidate positional siblings.
+  return [{ ...base, field: edit.list }];
+}
+export function independentCvEdits(edits: readonly AtomicCvEdit[]): boolean {
+  const seen: Footprint[] = [];
+  for (const edit of edits) for (const next of footprints(edit)) {
+    if (seen.some(old => old.section === next.section && old.id === next.id &&
+      (old.field === "*" || next.field === "*" || old.field === next.field && (!old.slot || !next.slot || old.slot === next.slot)))) return false;
+    seen.push(next);
+  }
+  return true;
+}
+export function isCvEdit(v: unknown): v is CvEdit {
+  if (record(v) && v.kind === "batch") return Object.keys(v).every(k => k === "kind" || k === "edits") &&
+    Array.isArray(v.edits) && v.edits.length >= 2 && v.edits.length <= MAX_CV_EDIT_BATCH &&
+    v.edits.every(isAtomicCvEdit) && independentCvEdits(v.edits);
+  return isAtomicCvEdit(v);
+}
+export function packCvEdits(edits: AtomicCvEdit[]): CvEdit | null {
+  if (!edits.length || edits.length > MAX_CV_EDIT_BATCH || !edits.every(isAtomicCvEdit) || !independentCvEdits(edits)) return null;
+  return edits.length === 1 ? edits[0] : { kind: "batch", edits };
+}
 
 export type CvEditResult =
   | { ok: true; content: CvContent }
@@ -78,7 +116,7 @@ const canonicalEntry = (value: object, omitId = false) => JSON.stringify(Object.
   .filter(([key, val]) => val !== undefined && (!omitId || key !== "id")).sort(([a], [b]) => a.localeCompare(b)));
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, i) => value === b[i]);
 
-export function isCvEdit(v: unknown): v is CvEdit {
+export function isAtomicCvEdit(v: unknown): v is AtomicCvEdit {
   if (!record(v)) return false;
   if (v.kind === "set-link") {
     return validId(v.entryId) && (v.field === "label" || v.field === "url") &&
@@ -129,6 +167,15 @@ export function isCvEdit(v: unknown): v is CvEdit {
 /** Pure preview; persistence must additionally check document ownership and expected updatedAt in a transaction. */
 export function applyCvEdit(current: CvContent, edit: unknown): CvEditResult {
   if (!isCvEdit(edit)) return { ok: false, reason: "invalid" };
+  if (edit.kind === "batch") {
+    let next = current;
+    for (const operation of edit.edits) {
+      const result = applyCvEdit(next, operation);
+      if (!result.ok) return result;
+      next = result.content;
+    }
+    return sameCvContent(next, current) ? { ok: false, reason: "no-change" } : { ok: true, content: next };
+  }
   const data: CVData = structuredClone(current.data);
   if (edit.kind === "set-link") {
     const matches = data.basics.links.filter(link => link.id === edit.entryId);

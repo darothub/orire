@@ -6,7 +6,7 @@ import type { TaskGuidance } from "@/lib/ai/taskGuidance";
 import { bulletRewriteEdit, focusedBulletInput, previewScopedEdit, resolveBulletScope } from "./scopedRefine";
 import type { CvEdit } from "./structuredCvEdit";
 import { scopedEditPreview } from "./scopedEditPreview";
-import { resolveEvidenceEdit } from "./evidenceScopedEdit";
+import { resolveEvidenceEdit, type EvidencePlan } from "./evidenceScopedEdit";
 import { scopedRewriteValue } from "@/lib/ai/scopedRewrite";
 import { refineScope } from "./copilotTask";
 import { applyReviewed, diffCv, type CvChange } from "@/lib/ai/cvDiff";
@@ -27,7 +27,7 @@ export const REFINE_NO_CHANGES = "Your CV already reads well for this role. Refi
  * spends one refine and mints the run token /api/ai/refine requires, then the
  * result is fact-grounded and diffed against the CV as it was when Refine ran.
  */
-export async function runRefine(before: CVData, jobDescription: string, guidance?: TaskGuidance, origin = "Copilot", actorId?: string): Promise<RefineOutcome> {
+export async function runRefine(before: CVData, jobDescription: string, guidance?: TaskGuidance, origin = "Copilot", actorId?: string, chosen?: EvidencePlan): Promise<RefineOutcome> {
   if (isRunActive("v4-refine")) return { kind: "stopped", message: "A Refine run is already in progress. Wait for it to finish." };
   return sharedRun<RefineOutcome>("v4-refine", origin, async () => {
     try {
@@ -37,7 +37,7 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
         const now = getStorageScopeState();
         return now.generation === account.generation && now.ready === account.ready && now.userId === account.userId;
       };
-      const targeted = resolveEvidenceEdit(before, guidance?.instruction ?? "");
+      const targeted = chosen ?? resolveEvidenceEdit(before, guidance?.instruction ?? "");
       if (targeted.kind === "clarify") return { kind: "stopped", message: targeted.message };
       if (targeted.kind !== "edit" && /^(?:please |can you |could you )?(?:add|append|insert|delete|remove|move|merge|create|deduplicate)\b/i.test(guidance?.instruction ?? "")) {
         return { kind: "stopped", message: "For an addition or removal, specify the exact entry and wording in Copilot or use the Studio editor. No existing content was changed." };

@@ -1,6 +1,6 @@
 import type { CVData } from "@/lib/cv/schema";
 import { sameCvContent } from "./cvResource";
-import { applyCvEdit, type CvEdit, type CvEntrySection } from "./structuredCvEdit";
+import { applyCvEdit, type CvEdit, type CvEntrySection, type AtomicCvEdit } from "./structuredCvEdit";
 
 export type ScopedEditPreview = { label: string; oldText: string; newText: string };
 const sectionLabels = {
@@ -38,6 +38,7 @@ function describeEntry(row: Record<string, unknown>) {
 /** The review may omit unchanged siblings only when the complete candidate
  * exactly equals the deterministic operation. Otherwise use the full diff. */
 export function scopedEditPreview(before: CVData, after: CVData, edit: CvEdit): ScopedEditPreview | null {
+  if (edit.kind === "batch") return null;
   const source = { data: before, template: "" };
   const expected = applyCvEdit(source, edit);
   if (!expected.ok || !sameCvContent(expected.content, { data: after, template: "" })) return null;
@@ -76,6 +77,45 @@ export function scopedEditPreview(before: CVData, after: CVData, edit: CvEdit): 
     oldText: (edit.index + 1) + ". " + edit.expectedValue, newText: (edit.toIndex + 1) + ". " + edit.expectedValue };
   return { label: label + " · " + itemLabel + " " + (edit.index + 1),
     oldText: edit.expectedValue, newText: edit.action === "replace" ? edit.value ?? "" : "" };
+}
+
+export function scopedEditPreviews(before: CVData, after: CVData, edit: CvEdit): ScopedEditPreview[] | null {
+  if (edit.kind !== "batch") {
+    const preview = scopedEditPreview(before, after, edit);
+    return preview ? [preview] : null;
+  }
+  const expected = applyCvEdit({ data: before, template: "" }, edit);
+  if (!expected.ok || !sameCvContent(expected.content, { data: after, template: "" })) return null;
+  const previews: ScopedEditPreview[] = [];
+  let current = before;
+  for (const operation of edit.edits) {
+    const result = applyCvEdit({ data: current, template: "" }, operation);
+    if (!result.ok) return null;
+    const preview = scopedEditPreview(current, result.content.data, operation);
+    if (!preview) return null;
+    previews.push(preview);
+    current = result.content.data;
+  }
+  return previews;
+}
+
+/** Applied status of a specific operation in a grouped review. It is not
+ * inferred from broad-section equality, and does not mark skipped siblings. */
+const comparableEntry = (row: Record<string, unknown> | null) => row && JSON.stringify(Object.entries(row)
+  .filter(([, value]) => value !== undefined).sort(([a], [b]) => a.localeCompare(b)));
+
+export function scopedOperationApplied(before: CVData, current: CVData, edit: AtomicCvEdit): boolean {
+  const expected = applyCvEdit({ data: before, template: "" }, edit);
+  if (!expected.ok) return false;
+  if (edit.kind === "create-entry") return comparableEntry(entry(current, edit.section, edit.entry.id)) === comparableEntry(entry(expected.content.data, edit.section, edit.entry.id));
+  if (edit.kind === "remove-entry") return entry(current, edit.section, edit.entryId) === null;
+  if (edit.kind === "merge-skill-groups") return entry(current, "skills", edit.sourceId) === null &&
+    comparableEntry(entry(current, "skills", edit.targetId)) === comparableEntry(entry(expected.content.data, "skills", edit.targetId));
+  if (edit.kind === "deduplicate-list" || edit.kind === "list-item" && (edit.action === "remove" || edit.action === "move")) {
+    return JSON.stringify(entry(current, edit.section, edit.entryId)?.[edit.list]) === JSON.stringify(entry(expected.content.data, edit.section, edit.entryId)?.[edit.list]);
+  }
+  if (edit.kind === "list-item" && edit.action === "append" && scopedRewriteApplied(before, edit)) return false;
+  return scopedRewriteApplied(current, edit);
 }
 
 /** A later edit to an unrelated sibling must not make an already applied
