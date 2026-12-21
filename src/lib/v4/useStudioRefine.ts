@@ -137,6 +137,7 @@ export function useStudioRefine() {
       if (guidedStart.kind === "message") { setMessage(guidedStart.message); return; }
       const direct = explicitCvEdit(before, instruction);
       if (direct.kind === "edit") { showEdit(before, direct.edit, target, scope); return; }
+      if (direct.kind === "clarify") { setMessage("Specify the exact entry and confirmed value. No broad rewrite was started."); return; }
     }
     await execute(before, target, scope, guidance);
   }
