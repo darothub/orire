@@ -35,6 +35,9 @@ export const createResource = (content: CvContent, title: string, activate?: { e
   write("POST", { content, title, ...(activate ? { activate: true, expectedActive: ref(activate.expectedActive) } : {}) });
 export const updateResource = (expected: CvResourceRef, content: CvContent, conversationId?: string) =>
   write("PATCH", { expected: { id: expected.id, updatedAt: expected.updatedAt }, content, conversationId });
+/** Persist an approved, single-target proposal against the exact document revision. */
+export const applyScopedResourceEdit = (expected: CvResourceRef, edit: CvEdit, conversationId?: string) =>
+  write("PATCH", { expected: ref(expected), edit, conversationId }, endpoint + "?scopedEdit=true");
 export const commitStudioEdit = (expected: CvResourceRef | null, before: CvContent, after: CvContent, baseline: CvContent["data"] | null, conversationId?: string) =>
   write("PATCH", { expected: ref(expected), before, after, baseline, conversationId }, endpoint + "?approvedEdit=true");
 export const activateResource = (expected: CvResourceRef, expectedActive: CvResourceRef | null) =>
