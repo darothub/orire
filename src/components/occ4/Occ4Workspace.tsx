@@ -36,8 +36,9 @@ import type { CoverLetter } from "@/lib/cv/coverLetter";
 import { getStorageScopeState } from "@/lib/store/applyStorageScope";
 import { useSyncStore } from "@/lib/store/syncStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
-import { sameCvContent, type CvResource } from "@/lib/v4/cvResource";
-import { activateResource, adoptStudioResource, commitStudioEdit, createResource, currentScope, fetchCvResource, studioMatches, studioUnchanged, updateResource, type StudioSnapshot } from "@/lib/v4/cvResourceClient";
+import { sameCvContent, sameResourceRef, type CvResource, type RevisionPreview, type RestoreDirection } from "@/lib/v4/cvResource";
+import { activateResource, adoptStudioResource, commitStudioEdit, createResource, currentScope, fetchCvResource, fetchRevisionPreview, restoreResource, studioMatches, studioUnchanged, updateResource, type StudioSnapshot } from "@/lib/v4/cvResourceClient";
+import { revisionCommand, revisionScopeMatches, type RevisionCommand } from "@/lib/v4/revisionCommand";
 import { type CvField, writeCvField } from "@/lib/occ/versionPatch";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
 import { publishConversationDeleted, subscribeConversationDeleted } from "@/lib/occ/conversationDeletion";
@@ -150,7 +151,7 @@ type DocumentEditor = {
 type ConvSnapshot = {
   studioId?: string | null; linkedJob: boolean;
   input: string; editor: DocumentEditor | null; uploadError: string;
-  original: CVData | null; past: Checkpoint[]; proposals: Proposals | null;
+  original: CVData | null; past: Checkpoint[]; future: Checkpoint[]; proposals: Proposals | null;
   messages: Msg[]; agent: CopilotAgent; cv: string; draft: CVData | null; description: string;
   cvFileName: string; roleFileName: string; coverage: number | null; templateId: string;
   intPhase: "idle" | "question" | "feedback"; intIndex: number; intQuestion: InterviewQuestion | null;
@@ -176,6 +177,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   const [draft, setDraft] = useState<CVData | null>(null);
   const [original, setOriginal] = useState<CVData | null>(null);
   const [past, setPast] = useState<Checkpoint[]>([]);
+  const [future, setFuture] = useState<Checkpoint[]>([]);
   const [proposals, setProposals] = useState<Proposals | null>(null);
   const pathname = usePathname();
   const screen = pathname.startsWith(V4_STUDIO_HREF) ? studioTabFor(pathname) : null;
@@ -190,7 +192,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   const [studioId, setStudioId] = useState<string | null | undefined>();
   const linkedCv = studioReady && studioId !== undefined && studioId === (studioBinding?.id ?? null);
   const [linkedJob, setLinkedJob] = useState(false);
-  const [confirmation, setConfirmation] = useState<{ before: CVData; after: CVData; path?: string; undo?: boolean; template?: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ before: CVData; after: CVData; path?: string; template?: string; restore?: { preview: RevisionPreview; active: boolean } } | null>(null);
   // Only edits belonging to the very same review can be approved in sequence.
   const reviewSources = useRef(new WeakMap<CVData, Proposals>());
   const [description, setDescription] = useState("");
@@ -326,7 +328,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     setOriginal(source);
     setResource(null);
     setResourceNotice("");
-    setPast([]);
+    setPast([]); setFuture([]);
     setProposals(null);
     setConfirmation(null);
   }, []);
@@ -362,7 +364,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     } else if (linkedCv && (studioCv !== draft || studioTemplate !== templateId)) {
       resetDocumentResults();
       setResource(null);
-      setPast([]);
+      setPast([]); setFuture([]);
       setOriginal(studioCv);
       replaceDraft(studioCv, cvDataToText(studioCv), studioId ?? null);
       setTemplateId(studioTemplate);
@@ -523,7 +525,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   }, [autoSave, busy, activeDeleted, loadFailed, transcript, activeChat?.saveError, activeBackendId, activeId, cvDocId, savedJob, savedJobRef, agent, historyStart, draftMissing, temporaryJob]);
 
   function captureSnapshot(): ConvSnapshot {
-    return { studioId, linkedJob, input, editor, uploadError, temporaryJob, missingDraft, jobRef, jobApplicationId, original, past, proposals, messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, sequenceOffset, earlier, historyBefore, cvDocId, resource, feedbackRetry, revision, grounding, historyStart, pending, lastResult, interviewGuidance };
+    return { studioId, linkedJob, input, editor, uploadError, temporaryJob, missingDraft, jobRef, jobApplicationId, original, past, future, proposals, messages, agent, cv, draft, description, cvFileName, roleFileName, coverage, templateId, intPhase, intIndex, intQuestion, lastStructured: lastStructuredRef.current, transcript, sequenceOffset, earlier, historyBefore, cvDocId, resource, feedbackRetry, revision, grounding, historyStart, pending, lastResult, interviewGuidance };
   }
 
   function applySnapshot(s: ConvSnapshot) {
@@ -531,7 +533,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     // Reopening a conversation must not adopt a different chat's role.
     setLinkedJob(s.linkedJob && sameJob({ jd: s.description, workspaceJobRef: s.jobRef, jobApplicationId: s.jobApplicationId }, useTargetStore.getState()));
     setTemporaryJob(s.temporaryJob); setMissingDraft(s.missingDraft); setJobRef(s.jobRef); setJobApplicationId(s.jobApplicationId);
-    setOriginal(s.original); setPast(s.past); setProposals(s.proposals); setConfirmation(null);
+    setOriginal(s.original); setPast(s.past); setFuture(s.future); setProposals(s.proposals); setConfirmation(null);
     setRevision(s.revision); setGrounding(s.grounding);
     setLoadFailed(false); setInput(s.input);
     setMessages(s.messages); setAgent(s.agent); setCv(s.cv); setCvDocId(s.cvDocId); setResource(s.resource); setResourceNotice(""); setDraft(s.draft); setDescription(s.description);
@@ -925,6 +927,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (requestLock.current || actionBlocked.current || liveRevision.current !== revision || liveDraftRef.current !== before) return false;
     const checkpoint = { ...sourceRef.current, draft: before };
     setPast(items => [...items.slice(-19), checkpoint]);
+    setFuture([]);
     // An edited draft no longer matches the saved version. Undo restores its reference.
     replaceDraft(next, cvDataToText(next), null);
     if (!inline) { setEditMode(false); setPreviewOpen(true); }
@@ -970,22 +973,117 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     return true;
   }
 
-  function undoEdit(approved = false) {
-    const prior = past.at(-1);
-    if (!prior || !draft) return sayBot("There are no edits to undo for this CV.");
-    if (busy || loadFailed || draft !== liveDraftRef.current) return;
-    if (linkedCv && !approved) {
-      setPreviewOpen(false);
-      return setConfirmation({ before: draft, after: prior.draft, path: pathname, undo: true, template: prior.templateId });
+  function localRestore(direction: RestoreDirection, scope?: string) {
+    const prior = (direction === "undo" ? past : future).at(-1);
+    if (!prior || !draft) return sayBot("There are no edits to " + direction + " in this working draft.");
+    if (!revisionScopeMatches(scope, { data: draft, template: templateId }, { data: prior.draft, template: prior.templateId })) {
+      return sayBot("The latest edit includes a different scope. I won't change unrelated CV content. Say “" + direction + " the last change” to undo or redo the whole working edit.");
     }
-    setPast(items => items.slice(0, -1));
+    const checkpoint = { ...sourceRef.current, draft };
+    if (direction === "undo") {
+      setPast(items => items.slice(0, -1));
+      setFuture(items => [...items.slice(-19), checkpoint]);
+    } else {
+      setFuture(items => items.slice(0, -1));
+      setPast(items => [...items.slice(-19), checkpoint]);
+    }
     setResource(prior.resource);
     setTemplateId(prior.templateId);
     sourceRef.current = { ...sourceRef.current, resource: prior.resource, templateId: prior.templateId };
     replaceDraft(prior.draft, prior.cv, prior.docId);
     setEditMode(false);
     setPreviewOpen(true);
-    if (!approved) sayBot("Undid the last edit. Saved versions are unchanged.");
+    sayBot(direction === "undo" ? "Undid the last edit. Saved versions are unchanged." : "Redid the last edit. Saved versions are unchanged.");
+  }
+
+  async function requestRestore(command: RevisionCommand) {
+    if (busy || requestLock.current || loadFailed || editor) return;
+    if (!draft || draft !== liveDraftRef.current) return sayBot("Choose the CV whose changes you want to restore first.");
+    const { direction, scope: section } = command;
+    // Keep unsaved working-draft undo/redo separate from persistent history.
+    if (!linkedCv && (direction === "undo" ? past.length : future.length)) return localRestore(direction, section);
+    if (!linkedCv && (!resource || resourceDirty)) return sayBot("There are no edits to " + direction + " in this working draft. Saved CV history is separate.");
+    const studio = useCVStore.getState();
+    const expected = linkedCv ? studio.cloudBinding : resource;
+    if (!expected) return sayBot("This CV has not been saved yet. Saved revision history is not available.");
+    const active = studio.cloudBinding?.id === expected.id;
+    if (active && useSyncStore.getState().status === "saving") return sayBot("Studio is saving. Wait for the save to finish, then ask again.");
+    const scope = getStorageScopeState();
+    if (!currentScope(scope) || scope.userId !== actorId) return;
+    const source = sourceRef.current;
+    setConfirmation(null);
+    setPreviewOpen(false);
+    setRunning(true);
+    try {
+      const result = await fetchRevisionPreview(expected, direction, active);
+      if (!currentScope(scope) || liveDraftRef.current !== draft || sourceRef.current.templateId !== source.templateId) return;
+      if (active && !studioUnchanged(studio)) return sayBot("Studio changed while checking history. Wait for the save to finish and ask again.");
+      if (!result.ok) return sayBot(result.reason === "no-history"
+        ? "There are no saved changes to " + direction + " for this CV."
+        : "This CV changed or its saved history no longer matches. Reopen the latest CV before restoring.");
+      const preview = result.preview;
+      if (!sameCvContent({ data: draft, template: templateId }, preview.before) ||
+        active && !sameCvContent({ data: studio.cv, template: studio.activeTemplate }, preview.before)) {
+        return sayBot("The current draft has unsaved or newer changes. Save or reopen it before restoring saved history.");
+      }
+      if (!revisionScopeMatches(section, preview.before, preview.after)) {
+        return sayBot("The latest saved change doesn't match only that section. I won't restore unrelated content. Say “" + direction + " the last change” to review the whole saved edit.");
+      }
+      setEditMode(false);
+      setConfirmation({ before: draft, after: preview.after.data, template: preview.after.template === templateId ? undefined : preview.after.template,
+        path: linkedCv ? pathname : undefined, restore: { preview, active } });
+    } catch {
+      if (currentScope(scope)) sayBot("Couldn't read saved CV history. No changes were made.");
+    } finally { setRunning(false); }
+  }
+
+  async function applyRestore(restore: { preview: RevisionPreview; active: boolean }, studio: StudioSnapshot) {
+    const { preview, active } = restore;
+    const scope = getStorageScopeState();
+    if (!currentScope(scope) || scope.userId !== actorId) return;
+    const expected = linkedCv ? studio.cloudBinding : resource;
+    if (!sameResourceRef(expected, preview.expected) || active !== (studio.cloudBinding?.id === preview.expected.id) ||
+      !draft || !sameCvContent({ data: draft, template: templateId }, preview.before) ||
+      active && (useSyncStore.getState().status === "saving" || !sameResourceRef(studio.cloudBinding, preview.expected) ||
+        !sameCvContent({ data: studio.cv, template: studio.activeTemplate }, preview.before))) {
+      return sayBot("The CV or Studio changed. Request the restoration again before approving.");
+    }
+    setRunning(true);
+    if (active) useSyncStore.getState().setStatus("saving");
+    try {
+      const result = await restoreResource(preview, active, writers.current.get(activeId)?.backendId ?? activeBackendId);
+      if (!currentScope(scope)) return;
+      if (!result.ok) {
+        if (active) useSyncStore.getState().setStatus("error");
+        return sayBot("The CV or revision history changed before approval. Nothing was restored. Reopen the latest CV and try again.");
+      }
+      const unchanged = studioUnchanged(studio);
+      setPast([]); setFuture([]);
+      setOriginal(result.resource.data);
+      setTemplateId(result.resource.template);
+      setEditMode(false);
+      replaceDraft(result.resource.data, cvDataToText(result.resource.data), result.resource.id);
+      if (active && unchanged) {
+        setStudioId(result.resource.id);
+        setResource(null);
+        adoptStudioResource(result.resource);
+        setPreviewOpen(false);
+      } else {
+        setStudioId(undefined);
+        setResource(result.resource);
+        setPreviewOpen(true);
+        if (active) useSyncStore.getState().setStatus("error");
+        void useLibraryStore.getState().refreshFromCloud();
+      }
+      const action = preview.direction === "undo" ? "Undid" : "Redid";
+      sayBot(active && !unchanged ? action + " the saved change. Studio changed while saving, so its local edits were preserved. Reopen the saved CV before continuing."
+        : action + " the last saved change to your CV.");
+    } catch {
+      if (currentScope(scope)) {
+        if (active) useSyncStore.getState().setStatus("error");
+        sayBot("Could not confirm the restoration. Reopen the saved CV before retrying; your local draft is intact.");
+      }
+    } finally { setRunning(false); }
   }
 
   function compareDraft() {
@@ -1010,24 +1108,23 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
 
   async function applyConfirmation() {
     if (!confirmation || busy || editor || requestLock.current) return;
-    if (confirmation.path && useSyncStore.getState().status === "saving") return;
-    const { before, after, path, undo, template } = confirmation;
+    if ((confirmation.path || confirmation.restore?.active) && useSyncStore.getState().status === "saving") return;
+    const { before, after, path, template, restore } = confirmation;
     const studio = useCVStore.getState();
     const scope = getStorageScopeState();
     setConfirmation(null);
     if (!currentScope(scope) || scope.userId !== actorId || before !== liveDraftRef.current ||
-      (linkedJob && !sameJob({ jd: description, workspaceJobRef: jobRef, jobApplicationId }, useTargetStore.getState())) ||
+      (!restore && linkedJob && !sameJob({ jd: description, workspaceJobRef: jobRef, jobApplicationId }, useTargetStore.getState())) ||
       (path && (!linkedCv || pathname !== path || studio.cv !== before || studio.activeTemplate !== templateId ||
         (studio.cloudBinding?.id ?? null) !== studioId || studio.cloudBinding === undefined || !studio.started))) {
       return sayBot("Your draft or screen changed. Request the edits again.");
     }
+    if (restore) return applyRestore(restore, studio);
     if (!path) {
-      if (undo) undoEdit(true);
-      else if (!commitEdit(before, after)) return sayBot("Your draft has changed. Request the edits again.");
+      if (!commitEdit(before, after)) return sayBot("Your draft has changed. Request the edits again.");
       else if (proposals?.kind === "review") reviewSources.current.set(after, proposals);
       return;
     }
-    const checkpoint = { ...sourceRef.current, draft: before };
     setRunning(true);
     useSyncStore.getState().setStatus("saving");
     try {
@@ -1045,14 +1142,14 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       setPreviewOpen(false);
       replaceDraft(result.resource.data, cvDataToText(result.resource.data), result.resource.id);
       if (unchanged) {
-        setPast(items => undo ? items.slice(0, -1) : [...items.slice(-19), checkpoint]);
+        setPast([]); setFuture([]);
         setResource(null);
         setStudioId(result.resource.id);
-        if (!undo && proposals?.kind === "review") reviewSources.current.set(result.resource.data, proposals);
+        if (proposals?.kind === "review") reviewSources.current.set(result.resource.data, proposals);
         adoptStudioResource(result.resource);
         sayBot("Approved changes applied to your Studio CV.");
       } else {
-        setPast([]);
+        setPast([]); setFuture([]);
         setOriginal(result.resource.data);
         setStudioId(undefined);
         setResource(result.resource);
@@ -1264,6 +1361,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (sourceRef.current.templateId !== id && liveDraftRef.current) {
       const checkpoint = { ...sourceRef.current, draft: liveDraftRef.current };
       setPast(items => [...items.slice(-19), checkpoint]);
+      setFuture([]);
       setCvDocId(null);
       sourceRef.current = { ...sourceRef.current, templateId: id, docId: null };
       resetGrounding();
@@ -1520,7 +1618,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       if (scope.userId !== actorId || !currentScope(scope)) return;
       if (!result.ok) return notice("This saved CV changed or was deleted. Your draft is intact. Save as a new version or reopen the latest CV.");
       setResource(result.resource); setCvDocId(result.resource.id);
-      setPast([]); setOriginal(draft);
+      setPast([]); setFuture([]); setOriginal(draft);
       if (activeHere && studioUnchanged(studio)) {
         adoptStudioResource(result.resource);
         setStudioId(result.resource.id);
@@ -1842,8 +1940,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     }
     if (agent === "interview" && intPhase === "question") return void submitAnswer(value);
     setPending(null);
+    const restoration = revisionCommand(value);
+    if (restoration) return void requestRestore(restoration);
     const command = editRequest(value);
-    if (command === "undo") return undoEdit();
+    if (command === "undo") return void requestRestore({ direction: "undo" });
     if (command === "compare") return compareDraft();
     if (command === "save") return handle("save", value);
     if (command === "invalid") return sayBot("Which edits do you mean? Try “Apply 1 and 3”.");
@@ -2119,15 +2219,16 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
 
         <div className="occ4-composer">
           {confirmation && (
-            <section className="occ4-context" aria-label="Confirm CV changes">
-              <b>{confirmation.path ? "Review changes to your active Studio CV" : "Review selected edits"}</b>
+            <section className={confirmation.restore ? "occ4-context occ4-restore-confirmation" : "occ4-context"} aria-label="Confirm CV changes">
+              <b>{confirmation.restore ? confirmation.restore.preview.direction === "undo" ? "Review undo of saved change" : "Review redo of saved change" : confirmation.path ? "Review changes to your active Studio CV" : "Review selected edits"}</b>
+              {confirmation.restore && <small>{confirmation.restore.preview.source === "studio" ? "Studio" : "Copilot"} edit · {new Date(confirmation.restore.preview.createdAt).toLocaleString()}</small>}
               {confirmation.before !== confirmation.after && <VersionDiff before={confirmation.before} after={confirmation.after} />}
               {confirmation.template && <p>Template: {templateId} → {confirmation.template}</p>}
-              {confirmation.path && <small>Approval updates Studio, including any shared link to this CV.</small>}
+              {confirmation.restore ? <small>Approval restores the exact saved content and updates this CV, including any shared link.</small> : confirmation.path && <small>Approval updates Studio, including any shared link to this CV.</small>}
               <div className="occ4-context-actions">
                 <Button variant="ghost" size="sm" onClick={() => setConfirmation(null)}>Cancel</Button>
-                <Button variant="primary" size="sm" disabled={busy || loadFailed || (!!confirmation.path && studioSaving)} onClick={applyConfirmation}>
-                  {confirmation.path ? "Approve and update Studio" : "Apply to draft"}
+                <Button variant="primary" size="sm" disabled={busy || loadFailed || (!!confirmation.path || !!confirmation.restore?.active) && studioSaving} onClick={applyConfirmation}>
+                  {confirmation.restore ? confirmation.restore.preview.direction === "undo" ? "Approve undo" : "Approve redo" : confirmation.path ? "Approve and update Studio" : "Apply to draft"}
                 </Button>
               </div>
             </section>
@@ -2346,9 +2447,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
             {resourceDirty && <Button size="sm" disabled={busy || loadFailed || !!editor} onClick={() => void runUpdate()} title={resource.shared ? "Changes will also appear on your shared CV link" : undefined}>Update saved CV</Button>}
           </div>}
           {resourceNotice && <p className="occ4-resource-notice" role="status">{resourceNotice}</p>}
-          {draft && (past.length > 0 || resourceDirty) && (
+          {draft && (past.length > 0 || future.length > 0 || resourceDirty || linkedCv && !!studioBinding || !!resource) && (
             <div className="occ4-version-actions">
-              <button type="button" className="occ4-chip" disabled={!past.length || busy || loadFailed || !!editor} onClick={() => undoEdit()}>Undo</button>
+              <button type="button" className="occ4-chip" disabled={(!past.length && !linkedCv && (!resource || resourceDirty)) || busy || loadFailed || !!editor} onClick={() => void requestRestore({ direction: "undo" })}>Undo</button>
+              <button type="button" className="occ4-chip" disabled={(!future.length && !linkedCv && (!resource || resourceDirty)) || busy || loadFailed || !!editor} onClick={() => void requestRestore({ direction: "redo" })}>Redo</button>
               <button type="button" className="occ4-chip" disabled={busy || loadFailed || !!editor} onClick={compareDraft}>Compare</button>
               <button type="button" className="occ4-chip" disabled={busy || loadFailed || !!editor} onClick={() => void runSave()}>Save as new version</button>
             </div>

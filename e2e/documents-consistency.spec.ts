@@ -157,3 +157,62 @@ test("approved linked edit atomically preserves manual work and rejects competin
   expect(await loadWorking(userId)).toMatchObject({ id, data: after.data, baseline: before.data });
   expect((await db.user.findUniqueOrThrow({ where: { id: userId } })).activeDocumentId).toBe(id);
 });
+
+test("saved restoration is exact, audited, owner-bound, conflict-safe and survives a divergent edit", async ({ db, e2eUser }) => {
+  const { updateCvResource, previewCvRestore, restoreCvResource } = await import("../src/modules/documents/infrastructure/sharedCv");
+  const userId = e2eUser.id;
+  const id = await saveWorking(userId, content);
+  const initial = (await loadWorking(userId))!;
+  const manual = { ...sampleCV, basics: { ...sampleCV.basics, summary: "Manual summary" } };
+  const first = await saveBoundWorking(userId, { ...content, data: manual, expected: initial });
+  if (!first.ok) throw new Error("Initial edit failed");
+  const reduced = { ...manual, experience: manual.experience.map((e, i) => i ? e : { ...e, highlights: e.highlights.slice(0, 2) }) };
+  const second = await updateCvResource(userId, first, { data: reduced, template: "noir" });
+  if (!second.ok) throw new Error("Second edit failed");
+  const events = await db.documentRevision.findMany({ where: { documentId: id }, orderBy: { toUpdatedAt: "asc" } });
+  const plan = await previewCvRestore(userId, second.resource, "undo", true);
+  if (!plan.ok) throw new Error("No saved undo preview");
+  expect(plan.preview).toMatchObject({ targetRevisionId: events[1].id, before: { data: reduced, template: "noir" }, after: { data: manual, template: "aurora" } });
+  expect(await db.documentRevision.count({ where: { documentId: id } })).toBe(2);
+  const input = { expected: second.resource, direction: "undo" as const, targetRevisionId: events[1].id, linked: true };
+  expect(await restoreCvResource(userId, { ...input, targetRevisionId: events[0].id })).toEqual({ ok: false, reason: "conflict" });
+  const stranger = await db.user.create({ data: { name: "Other owner" } });
+  try {
+    expect(await previewCvRestore(stranger.id, second.resource, "undo", false)).toEqual({ ok: false, reason: "not-found" });
+    expect(await restoreCvResource(stranger.id, { ...input, linked: false })).toEqual({ ok: false, reason: "not-found" });
+  } finally { await db.user.delete({ where: { id: stranger.id } }); }
+  const simultaneous = await Promise.all([restoreCvResource(userId, input), restoreCvResource(userId, input)]);
+  const undone = simultaneous.find(result => result.ok);
+  if (!undone?.ok) throw new Error("Undo failed");
+  expect(simultaneous.filter(result => result.ok)).toHaveLength(1);
+  expect(undone.resource).toMatchObject({ data: manual, template: "aurora", id });
+  expect(await restoreCvResource(userId, input)).toEqual({ ok: false, reason: "conflict" });
+  const apply = async (direction: "undo" | "redo", expected: { id: string; updatedAt: string }, targetRevisionId: string) => {
+    const p = await previewCvRestore(userId, expected, direction, true);
+    expect(p).toMatchObject({ ok: true, preview: { targetRevisionId } });
+    const result = await restoreCvResource(userId, { expected, direction, targetRevisionId, linked: true });
+    if (!result.ok) throw new Error("Restoration failed");
+    return result.resource;
+  };
+  const original = await apply("undo", undone.resource, events[0].id);
+  expect(original.data).toEqual(sampleCV);
+  expect(await previewCvRestore(userId, original, "undo", true)).toEqual({ ok: false, reason: "no-history" });
+  const redone = await apply("redo", original, events[0].id);
+  expect(redone.data).toEqual(manual);
+  const latest = await apply("redo", redone, events[1].id);
+  expect(latest).toMatchObject({ data: reduced, template: "noir" });
+  expect(await previewCvRestore(userId, latest, "redo", true)).toEqual({ ok: false, reason: "no-history" });
+  const audit = await db.documentRevision.findMany({ where: { documentId: id }, orderBy: { toUpdatedAt: "asc" } });
+  expect(audit.map(r => [r.operation, r.targetRevisionId])).toEqual([
+    ["edit", null], ["edit", null], ["undo", events[1].id], ["undo", events[0].id], ["redo", events[0].id], ["redo", events[1].id],
+  ]);
+  const branch = await apply("undo", latest, events[1].id);
+  const divergent = await updateCvResource(userId, branch, { data: { ...manual, basics: { ...manual.basics, summary: "New branch" } }, template: "aurora" });
+  if (!divergent.ok) throw new Error("New edit failed");
+  expect(await previewCvRestore(userId, divergent.resource, "redo", true)).toEqual({ ok: false, reason: "no-history" });
+  const other = await createLibraryVersion(userId, { ...content, title: "Other document" });
+  expect(await previewCvRestore(userId, divergent.resource, "undo", true)).toEqual({ ok: false, reason: "conflict" });
+  expect(await previewCvRestore(userId, divergent.resource, "undo", false)).toMatchObject({ ok: true });
+  expect(await loadWorking(userId)).toMatchObject({ id: other, data: sampleCV });
+  expect((await db.document.findUniqueOrThrow({ where: { id } })).baseline).toEqual(initial.baseline);
+});

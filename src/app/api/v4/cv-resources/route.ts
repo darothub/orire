@@ -2,7 +2,7 @@ import { expectedActorMatches } from "@/shared/requestActor";
 import { NextResponse } from "next/server";
 import { documents } from "@/composition/documents";
 import { requireV4User, v4AiEnabled } from "@/lib/v4/access";
-import { isCvContent, isResourceRef, type CvResourceRef, type CvResourceResult } from "@/lib/v4/cvResource";
+import { isCvContent, isResourceRef, isRestoreDirection, type CvResourceRef, type CvResourceResult } from "@/lib/v4/cvResource";
 
 export const runtime = "nodejs";
 const send = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -15,6 +15,15 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const id = params.get("id");
   if (id !== null && (!id || id.length > 100)) return invalid();
+  if (params.has("restore")) {
+    if (!v4AiEnabled() || request.headers.get("x-orire-actor") !== actor.userId) return send({ error: "Not available" }, 403);
+    const direction = params.get("restore");
+    const expected = { id, updatedAt: params.get("version") };
+    const active = params.get("active");
+    if (!isRestoreDirection(direction) || !isResourceRef(expected) || active !== "true" && active !== "false") return invalid();
+    const result = await documents.previewCvRestore(actor.userId, expected, direction, active === "true");
+    return send(result, result.ok || result.reason === "no-history" ? 200 : result.reason === "not-found" ? 404 : 409);
+  }
   if (params.get("history") === "true") {
     if (!id || request.headers.get("x-orire-actor") !== actor.userId) return send({ error: "Not available" }, 403);
     const revisionId = params.get("revisionId");
@@ -66,11 +75,20 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   const actor = await requireV4User();
   if (!actor || request.headers.get("x-orire-actor") !== actor.userId) return send({ error: "Not available" }, 403);
-  const linked = new URL(request.url).searchParams.get("approvedEdit") === "true";
-  if (linked && !v4AiEnabled()) return send({ error: "Not available" }, 403);
+  const params = new URL(request.url).searchParams;
+  const linked = params.get("approvedEdit") === "true";
+  const restoring = params.get("restore") === "true";
+  if ((linked || restoring) && !v4AiEnabled()) return send({ error: "Not available" }, 403);
   const b = await body(request, linked ? 750000 : 250000);
   if (!b || (b.conversationId !== undefined && (typeof b.conversationId !== "string" || !b.conversationId || b.conversationId.length > 100))) return invalid();
   const conversationId = typeof b.conversationId === "string" ? b.conversationId : undefined;
+  if (restoring) {
+    if (linked || !isResourceRef(b.expected) || !isRestoreDirection(b.direction) ||
+      typeof b.targetRevisionId !== "string" || !b.targetRevisionId || b.targetRevisionId.length > 100 || typeof b.linked !== "boolean") return invalid();
+    return outcome(await documents.restoreCvResource(actor.userId, {
+      expected: b.expected, direction: b.direction, targetRevisionId: b.targetRevisionId, linked: b.linked, conversationId,
+    }));
+  }
   if (linked) {
     if (b.expected !== null && !isResourceRef(b.expected) || !isCvContent(b.before) || !isCvContent(b.after)) return invalid();
     const baseline = { data: b.baseline, template: b.before.template };

@@ -155,6 +155,9 @@ model DocumentRevision {
   documentId     String
   conversationId String?
   source         String
+  /// Edit, undo or redo; restoring a revision is itself an immutable event.
+  operation      String   @default("edit")
+  targetRevisionId String?
   before         Json
   after          Json
   changedSections String[]

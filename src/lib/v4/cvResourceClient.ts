@@ -5,7 +5,7 @@ import { fetchForActor } from "@/shared/requestActor";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { useSyncStore } from "@/lib/store/syncStore";
-import { sameCvContent, sameResourceRef, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult } from "./cvResource";
+import { sameCvContent, sameResourceRef, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult, type RestoreDirection, type RevisionPreview, type RevisionPreviewResult } from "./cvResource";
 
 const endpoint = "/api/v4/cv-resources";
 export function currentScope(scope: StorageScopeState): boolean {
@@ -39,6 +39,19 @@ export const commitStudioEdit = (expected: CvResourceRef | null, before: CvConte
   write("PATCH", { expected: ref(expected), before, after, baseline, conversationId }, endpoint + "?approvedEdit=true");
 export const activateResource = (expected: CvResourceRef, expectedActive: CvResourceRef | null) =>
   write("PUT", { expected: ref(expected), expectedActive: ref(expectedActive) });
+
+export async function fetchRevisionPreview(expected: CvResourceRef, direction: RestoreDirection, linked: boolean): Promise<RevisionPreviewResult> {
+  const scope = getStorageScopeState();
+  if (!currentScope(scope)) throw new Error("Account changed.");
+  const params = new URLSearchParams({ id: expected.id, version: expected.updatedAt, restore: direction, active: String(linked) });
+  const response = await fetchForActor(scope.userId, endpoint + "?" + params, { cache: "no-store" });
+  if (!currentScope(scope)) throw new Error("Account changed.");
+  if (!response.ok && response.status !== 404 && response.status !== 409) throw new Error("Could not read the CV history.");
+  return response.json();
+}
+export const restoreResource = (preview: RevisionPreview, linked: boolean, conversationId?: string) =>
+  write("PATCH", { expected: ref(preview.expected), direction: preview.direction,
+    targetRevisionId: preview.targetRevisionId, linked, conversationId }, endpoint + "?restore=true");
 
 export type StudioSnapshot = ReturnType<typeof useCVStore.getState>;
 export function studioUnchanged(snapshot: StudioSnapshot): boolean {
