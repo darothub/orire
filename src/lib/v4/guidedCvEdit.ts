@@ -118,14 +118,16 @@ function duplicateReview(cv: CVData, text: string): GuidedStart {
     if (!/^(?:find|review|check)\s+(?:similar|duplicate|near-duplicate)\s+(?:achievements|bullets)\s+across\s+(?:entries|experience|projects|my cv)$/i.test(text)) return nothing;
     const matches = findCrossEntryAchievementCandidates(cv);
     if (!matches.length) return { kind: "message", message: "No strong cross-entry similarity candidates were found. Nothing was changed." };
-    const pair = matches[0];
-    const make = (keep: typeof pair.first, remove: typeof pair.second): GuidedChoice => ({
-      label: "Keep " + keep.label + ": " + keep.text + " · Remove " + remove.label + ": " + remove.text,
-      name: "Keep " + keep.label,
+    const make = (keep: typeof matches[number]["first"], remove: typeof matches[number]["second"], pairIndex: number): GuidedChoice => ({
+      label: "Candidate " + pairIndex + " · Keep " + keep.label + ": " + keep.text + " · Remove " + remove.label + ": " + remove.text,
+      name: "Candidate " + pairIndex + " keep " + keep.label,
       target: { type: "remove", edit: { kind: "list-item", section: remove.section, entryId: remove.entryId, list: "highlights", action: "remove", index: remove.index, expectedValue: remove.text } },
     });
-    return choicesState(cv, [make(pair.first, pair.second), make(pair.second, pair.first)],
-      "These achievements may overlap across different entries. Compare both claims and employers carefully; select a removal only if they describe the same fact, or cancel. Nothing is removed automatically.");
+    const choices = matches.flatMap((pair, index) => [
+      make(pair.first, pair.second, index + 1), make(pair.second, pair.first, index + 1),
+    ]);
+    return choicesState(cv, choices,
+      "Possible cross-entry duplicates, not proven duplicates. Compare employer, role, dates, metrics and evidence in each pair. Choose a specific removal only when both claims are truly identical, or cancel. Nothing is removed automatically.");
   }
   const skills = req[1].toLowerCase() === "skills";
   const lists = skills ? cv.skills.filter(g => equal(g.category, req[2])).map(g => ({ section: "skills" as const, id: g.id, label: g.category, list: "items" as const, values: g.items }))
