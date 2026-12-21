@@ -289,17 +289,34 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("studio-approval", { body: await page.screenshot(), contentType: "image/png" });
     await approval.getByRole("button", { name: "Cancel" }).click();
     await expect(paper).toContainText(sampleCV.basics.summary);
+    expect(await db.documentRevision.count({ where: { documentId: doc.id } })).toBe(0);
     await ask(`Set my summary to ${change}`);
     await expect(approve).toBeVisible();
     await approve.click();
     await expect(paper).toContainText(change);
     await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: change } });
+    await expect(messages.getByText("Approved changes applied to your Studio CV.")).toBeVisible();
+    const revision = await db.documentRevision.findFirstOrThrow({ where: { documentId: doc.id } });
+    expect(revision).toMatchObject({
+      source: "copilot", changedSections: ["basics"],
+      before: { data: sampleCV, template: "aurora" },
+      after: { data: { basics: { summary: change } }, template: "aurora" },
+    });
+    const historyUrl = `/api/v4/cv-resources?id=${doc.id}&history=true`;
+    const headers = { "X-Orire-Actor": e2eUser.id };
+    const history = await page.request.get(historyUrl, { headers });
+    expect(history.ok()).toBe(true);
+    expect(await history.json()).toMatchObject({ revisions: [{ id: revision.id, source: "copilot" }], nextCursor: null });
+    const detail = await page.request.get(historyUrl + "&revisionId=" + revision.id, { headers });
+    expect(await detail.json()).toMatchObject({ revision: { before: revision.before, after: revision.after } });
+    expect((await page.request.get(historyUrl, { headers: { "X-Orire-Actor": "other-account" } })).status()).toBe(403);
     await ask("Change my summary to A change on the wrong screen.");
     await expect(approve).toBeVisible();
     await page.getByRole("navigation", { name: "Studio tools" }).getByRole("link", { name: "Simulate" }).click();
     await expect(panel.getByText("CV Studio · Simulate")).toBeVisible();
     await approve.click();
     await expect(panel.getByText(/draft or screen changed/)).toBeVisible();
+    expect(await db.documentRevision.count({ where: { documentId: doc.id } })).toBe(1);
     const job = page.getByPlaceholder("Paste the full job posting here.");
     const posting = "We are hiring a backend engineer with experience in distributed services.";
     await job.fill(posting);

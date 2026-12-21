@@ -23,18 +23,20 @@ export async function fetchCvResource(id?: string): Promise<CvResource | null> {
   if (!currentScope(scope)) throw new Error("Account changed.");
   return result.resource;
 }
-async function write(method: string, body: object): Promise<CvResourceResult> {
+async function write(method: string, body: object, url = endpoint): Promise<CvResourceResult> {
   const scope = getStorageScopeState();
   if (!currentScope(scope) || !scope.userId) throw new Error("Account changed.");
-  const response = await fetch(endpoint, { method, headers: { "Content-Type": "application/json", "X-Orire-Actor": scope.userId }, body: JSON.stringify(body), cache: "no-store" });
+  const response = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-Orire-Actor": scope.userId }, body: JSON.stringify(body), cache: "no-store" });
   if (!response.ok && response.status !== 404 && response.status !== 409) throw new Error("Could not save the CV resource.");
   return response.json();
 }
 const ref = (value: CvResourceRef | null) => value && ({ id: value.id, updatedAt: value.updatedAt });
 export const createResource = (content: CvContent, title: string, activate?: { expectedActive: CvResourceRef | null }) =>
   write("POST", { content, title, ...(activate ? { activate: true, expectedActive: ref(activate.expectedActive) } : {}) });
-export const updateResource = (expected: CvResourceRef, content: CvContent) =>
-  write("PATCH", { expected: { id: expected.id, updatedAt: expected.updatedAt }, content });
+export const updateResource = (expected: CvResourceRef, content: CvContent, conversationId?: string) =>
+  write("PATCH", { expected: { id: expected.id, updatedAt: expected.updatedAt }, content, conversationId });
+export const commitStudioEdit = (expected: CvResourceRef | null, before: CvContent, after: CvContent, baseline: CvContent["data"] | null, conversationId?: string) =>
+  write("PATCH", { expected: ref(expected), before, after, baseline, conversationId }, endpoint + "?approvedEdit=true");
 export const activateResource = (expected: CvResourceRef, expectedActive: CvResourceRef | null) =>
   write("PUT", { expected: ref(expected), expectedActive: ref(expectedActive) });
 

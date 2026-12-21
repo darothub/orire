@@ -1,7 +1,7 @@
 import { expectedActorMatches } from "@/shared/requestActor";
 import { NextResponse } from "next/server";
 import { documents } from "@/composition/documents";
-import { requireV4User } from "@/lib/v4/access";
+import { requireV4User, v4AiEnabled } from "@/lib/v4/access";
 import { isCvContent, isResourceRef, type CvResourceRef, type CvResourceResult } from "@/lib/v4/cvResource";
 
 export const runtime = "nodejs";
@@ -12,15 +12,29 @@ const invalid = () => send({ error: "Invalid CV resource request" }, 400);
 export async function GET(request: Request) {
   const actor = await requireV4User();
   if (!actor || !expectedActorMatches(request, actor.userId)) return send({ error: "Not available" }, 403);
-  const id = new URL(request.url).searchParams.get("id");
+  const params = new URL(request.url).searchParams;
+  const id = params.get("id");
   if (id !== null && (!id || id.length > 100)) return invalid();
+  if (params.get("history") === "true") {
+    if (!id || request.headers.get("x-orire-actor") !== actor.userId) return send({ error: "Not available" }, 403);
+    const revisionId = params.get("revisionId");
+    const cursor = params.get("before");
+    if (revisionId !== null && (!revisionId || revisionId.length > 100) || cursor !== null && (cursor.length > 40 || !Number.isFinite(Date.parse(cursor))) || revisionId && cursor) return invalid();
+    if (revisionId) {
+      const revision = await documents.readDocumentRevision(actor.userId, id, revisionId);
+      return revision ? send({ revision }) : send({ error: "Not found" }, 404);
+    }
+    // A foreign or missing CV has the same response, with no revision disclosure.
+    if (!await documents.readCvResource(actor.userId, id)) return send({ error: "Not found" }, 404);
+    return send(await documents.listDocumentRevisions(actor.userId, id, cursor ? new Date(cursor) : undefined));
+  }
   const resource = await documents.readCvResource(actor.userId, id ?? undefined);
   return id && !resource ? send({ ok: false, reason: "not-found" }, 404) : send({ resource });
 }
 
-async function body(request: Request): Promise<Record<string, unknown> | null> {
+async function body(request: Request, limit = 250000): Promise<Record<string, unknown> | null> {
   if (!request.headers.get("content-type")?.startsWith("application/json") ||
-      Number(request.headers.get("content-length") || 0) > 250000) return null;
+      Number(request.headers.get("content-length") || 0) > limit) return null;
   try {
     const reader = request.body?.getReader();
     if (!reader) return null;
@@ -30,7 +44,7 @@ async function body(request: Request): Promise<Record<string, unknown> | null> {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > 250000) { await reader.cancel(); return null; }
+      if (total > limit) { await reader.cancel(); return null; }
       chunks.push(value);
     }
     const v: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -52,9 +66,22 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   const actor = await requireV4User();
   if (!actor || request.headers.get("x-orire-actor") !== actor.userId) return send({ error: "Not available" }, 403);
-  const b = await body(request);
-  if (!b || !isCvContent(b.content) || !isResourceRef(b.expected)) return invalid();
-  return outcome(await documents.updateCvResource(actor.userId, b.expected, b.content));
+  const linked = new URL(request.url).searchParams.get("approvedEdit") === "true";
+  if (linked && !v4AiEnabled()) return send({ error: "Not available" }, 403);
+  const b = await body(request, linked ? 750000 : 250000);
+  if (!b || (b.conversationId !== undefined && (typeof b.conversationId !== "string" || !b.conversationId || b.conversationId.length > 100))) return invalid();
+  const conversationId = typeof b.conversationId === "string" ? b.conversationId : undefined;
+  if (linked) {
+    if (b.expected !== null && !isResourceRef(b.expected) || !isCvContent(b.before) || !isCvContent(b.after)) return invalid();
+    const baseline = { data: b.baseline, template: b.before.template };
+    if (b.baseline !== null && !isCvContent(baseline)) return invalid();
+    return outcome(await documents.commitCopilotStudioEdit(actor.userId, {
+      expected: b.expected, before: b.before, after: b.after,
+      baseline: isCvContent(baseline) ? baseline.data : null, conversationId,
+    }));
+  }
+  if (!isCvContent(b.content) || !isResourceRef(b.expected)) return invalid();
+  return outcome(await documents.updateCvResource(actor.userId, b.expected, b.content, conversationId));
 }
 
 export async function PUT(request: Request) {

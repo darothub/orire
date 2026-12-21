@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import type { CVData } from "@/lib/cv/schema";
+import { appendDocumentRevision, nextVersion } from "./documentHistory";
 import { documentTransaction, resolveActiveDocument } from "./activeDocument";
 
 export function saveWorking(userId: string, input: {
@@ -17,10 +18,10 @@ export function saveWorking(userId: string, input: {
       data: input.data as unknown as Prisma.InputJsonValue,
       baseline: (input.baseline ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
     };
-    const where = active ? { id: active.id, userId } : null;
-    const saved = where
-      ? await tx.document.update({ where, data: content, select: { id: true } })
-      : await tx.document.create({ data: { userId, ...content }, select: { id: true } });
+    const saved = active
+      ? await tx.document.update({ where: { id: active.id, userId }, data: { ...content, updatedAt: nextVersion(active) } })
+      : await tx.document.create({ data: { userId, ...content } });
+    if (active) await appendDocumentRevision(tx, userId, active, saved, "studio");
     if (pointer !== saved.id) {
       await tx.user.update({ where: { id: userId }, data: { activeDocumentId: saved.id } });
     }
@@ -60,8 +61,9 @@ export function saveBoundWorking(userId: string, input: {
       baseline: input.baseline === null ? Prisma.DbNull : input.baseline as unknown as Prisma.InputJsonValue,
     };
     const saved = active
-      ? await tx.document.update({ where: { id: active.id, userId }, data: { ...content, updatedAt: new Date(Math.max(Date.now(), active.updatedAt.getTime() + 1)) }, select: { id: true, updatedAt: true } })
-      : await tx.document.create({ data: { userId, ...content }, select: { id: true, updatedAt: true } });
+      ? await tx.document.update({ where: { id: active.id, userId }, data: { ...content, updatedAt: nextVersion(active) } })
+      : await tx.document.create({ data: { userId, ...content } });
+    if (active) await appendDocumentRevision(tx, userId, active, saved, "studio");
     if (pointer !== saved.id) await tx.user.update({ where: { id: userId }, data: { activeDocumentId: saved.id } });
     return { ok: true, id: saved.id, updatedAt: saved.updatedAt.toISOString() } as const;
   });
