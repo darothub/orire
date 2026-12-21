@@ -1,5 +1,6 @@
 "use client";
 
+import type { CvEdit } from "./structuredCvEdit";
 import { getStorageScopeState, type StorageScopeState } from "@/lib/store/applyStorageScope";
 import { fetchForActor } from "@/shared/requestActor";
 import { useCVStore } from "@/lib/store/cvStore";
