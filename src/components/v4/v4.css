@@ -718,9 +718,15 @@ html[data-theme="light"] .v4-cop-body { --copilot-action: var(--or-violet); }
 /* Cover Letter — same account workspace, with the original template sheet. */
 .v4-letter { container-type: inline-size; }
 .v4-letter-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.v4-letter-heading h2 { overflow-wrap: anywhere; }
 .v4-letter-heading p, .v4-letter-preview > div:first-child > p { margin: 5px 0 0; overflow-wrap: anywhere; }
-.v4-letter-context { margin-top: 0; }
-.v4-letter-tone { grid-template-columns: minmax(0, 240px); }
+.v4-letter-setup { background: linear-gradient(120deg, var(--or-violet-ghost), transparent 65%), var(--or-surface); }
+.v4-letter .v4-letter-context { display: grid; grid-template-columns: minmax(0, 1fr) 220px; align-items: start; gap: 20px; margin: 0; }
+.v4-letter-job { display: grid; min-width: 0; gap: 10px; }
+.v4-letter-context .v4-letter-tone { grid-template-columns: minmax(0, 1fr); }
+.v4-letter-switch { display: none; }
+.v4-letter-switch button { flex: 1; padding: 10px; border-radius: var(--or-radius-md); font-weight: 600; cursor: pointer; }
+.v4-letter-switch button[aria-pressed=true] { background: var(--or-violet-ghost); color: var(--or-violet-soft); }
 .v4-letter-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .v4-letter-confirm { border: 1px solid var(--or-line-strong); padding: 14px; border-radius: var(--or-radius-md); }
 .v4-letter-confirm p { margin: 0 0 10px; }
@@ -730,9 +736,16 @@ html[data-theme="light"] .v4-cop-body { --copilot-action: var(--or-violet); }
 .v4-letter-legend { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
 .v4-letter-fields .v4-fields { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
 .v4-letter-paragraph { display: grid; gap: 6px; min-width: 0; }
-.v4-letter-preview { min-width: 0; }
+.v4-letter-preview { min-width: 0; position: sticky; top: 12px; background: var(--or-violet-ghost); }
 .v4-letter-paper { overflow: hidden; border-radius: 8px; width: 100%; }
 .v4-letter-paper > .cl-paper { width: 794px; max-width: none; margin: 0 auto; zoom: var(--letter-scale, 1); overflow-wrap: anywhere; box-shadow: none; }
 @container (max-width: 760px) {
+  .v4-letter .v4-letter-context { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .v4-letter-switch { display: flex; width: 100%; padding: 4px; border-radius: var(--or-radius-lg); border: 1px solid var(--or-line); }
   .v4-letter-grid { grid-template-columns: minmax(0, 1fr); }
+  .v4-letter-grid[data-preview=true] > :first-child { display: none; }
+  /* PDF export measures the live sheet even while editing. */
+  .v4-letter-grid[data-preview=false] > .v4-letter-preview {
+    position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%);
+  }
 }

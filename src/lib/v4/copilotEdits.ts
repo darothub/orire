@@ -61,7 +61,7 @@ export function selectedDraft(source: Proposals, selection: Selection): CVData |
 
 // Saved CVs may have different employers and lengths. Compare complete sections
 // without pairing unrelated jobs by position or showing internal record IDs.
-function sections(cv: CVData) {
+export function sections(cv: CVData) {
   const b = cv.basics;
   const line = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ");
   return [

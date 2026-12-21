@@ -85,10 +85,20 @@ test.describe("v4 Copilot", () => {
     await expect(page.locator("#cl-paper")).toContainText(revised);
     await expect(page.locator("#cl-paper")).toHaveCSS("background-color", "rgb(255, 255, 255)");
     await expect(page.locator("#cl-paper .cl-body")).toHaveCSS("color", "rgb(26, 29, 36)");
+    await page.evaluate(() => window.scrollTo(0, 0));
     await testInfo.attach("cover-letter-desktop", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await testInfo.attach("cover-letter-mobile", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
+    const views = page.getByRole("group", { name: "Letter view" });
+    await views.getByRole("button", { name: "Preview" }).click();
+    await expect(page.locator("#cl-paper")).toBeVisible();
+    await expect(page.locator("#cl-paper")).toContainText(revised);
+    await views.getByRole("button", { name: "Edit" }).click();
+    await expect(page.getByRole("textbox", { name: "Opening", exact: true })).toHaveValue(revised);
+    await page.getByRole("button", { name: "Edit brief" }).click();
+    await expect(page.getByRole("textbox", { name: "Job description" })).toHaveValue(job);
+    await page.getByRole("button", { name: "Hide brief" }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("button", { name: "Regenerate letter" }).click();
     await page.getByRole("button", { name: "Replace draft" }).click();
@@ -245,6 +255,67 @@ test.describe("v4 Copilot", () => {
     expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(doc.id);
   });
 
+  test("docked Copilot reads Studio and writes only after approval on the same screen", async ({ page, db, e2eUser }, testInfo) => {
+    const doc = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Active CV", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)),
+    } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    const paper = page.getByRole("region", { name: "CV preview", exact: true });
+    await expect(paper).toContainText(sampleCV.basics.summary);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Career Copilot" });
+    const input = panel.getByRole("textbox", { name: "Message the Career Copilot" });
+    const ask = async (message: string) => {
+      await input.fill(message);
+      await input.press("Enter");
+      await expect(panel.getByRole("button", { name: "Upload new CV" })).toBeVisible();
+      await panel.getByRole("button", { name: "Use active Studio CV" }).click();
+    };
+    await expect(panel.getByText("CV Studio · Edit")).toBeVisible();
+    await ask("Read my summary");
+    const messages = panel.getByRole("log", { name: "Conversation messages" });
+    await expect(messages.getByText(sampleCV.basics.summary, { exact: true })).toBeVisible();
+    const change = "I build accessible products and reliable services.";
+    const approval = panel.getByRole("region", { name: "Confirm CV changes" });
+    await ask(`Set my summary to ${change}`);
+    await expect(approval).toContainText(change);
+    await expect(paper).not.toContainText(change);
+    const approve = approval.getByRole("button", { name: "Approve and update Studio" });
+    await expect(approve).toBeVisible();
+    await testInfo.attach("studio-approval", { body: await page.screenshot(), contentType: "image/png" });
+    await approval.getByRole("button", { name: "Cancel" }).click();
+    await expect(paper).toContainText(sampleCV.basics.summary);
+    await ask(`Set my summary to ${change}`);
+    await expect(approve).toBeVisible();
+    await approve.click();
+    await expect(paper).toContainText(change);
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: change } });
+    await ask("Change my summary to A change on the wrong screen.");
+    await expect(approve).toBeVisible();
+    await page.getByRole("navigation", { name: "Studio tools" }).getByRole("link", { name: "Simulate" }).click();
+    await expect(panel.getByText("CV Studio · Simulate")).toBeVisible();
+    await approve.click();
+    await expect(panel.getByText(/draft or screen changed/)).toBeVisible();
+    const job = page.getByPlaceholder("Paste the full job posting here.");
+    const posting = "We are hiring a backend engineer with experience in distributed services.";
+    await job.fill(posting);
+    await ask("Write a cover letter");
+    const editor = panel.getByRole("group", { name: "Job attachment" });
+    await expect(editor.getByRole("textbox", { name: "Job description" })).toHaveValue(posting);
+    await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(panel.getByRole("button", { name: "Cancel request" })).toHaveCount(0);
+    const revisedJob = `${posting} SQL is required.`;
+    await input.fill(`Set the job description to ${revisedJob}`);
+    await input.press("Enter");
+    await expect(job).toHaveValue(posting);
+    await editor.getByRole("button", { name: "Approve and update Studio" }).click();
+    await expect(job).toHaveValue(revisedJob);
+    await page.getByRole("navigation", { name: "Studio tools" }).getByRole("link", { name: "Edit" }).click();
+    await expect(paper).toContainText(change);
+  });
+
   test("Studio and Copilot share the current job and linked application both ways", async ({ page, db, e2eUser }, testInfo) => {
     const app = await db.occApplication.create({ data: { userId: e2eUser.id, company: "Example Payments", role: "Backend Engineer" } });
     const first = "Backend engineer experienced with Java, Kotlin, SQL and secure payment services.";
@@ -267,6 +338,7 @@ test.describe("v4 Copilot", () => {
     await openJob(page);
     const editor = page.getByRole("group", { name: "Job attachment" });
     const panel = editor.getByRole("region", { name: "Workspace job" });
+    await expect(editor.getByPlaceholder("…or paste the role's job description")).toHaveValue(first);
     await panel.getByRole("button", { name: "Workspace job options" }).click();
     await panel.getByRole("button", { name: "Use saved workspace job" }).click();
     const field = editor.getByPlaceholder("…or paste the role's job description");
@@ -287,7 +359,13 @@ test.describe("v4 Copilot", () => {
     expect(updated.applicationId).toBe(app.id);
     await editor.getByRole("button", { name: "Done", exact: true }).click();
     await page.getByRole("button", { name: "Close Copilot" }).click();
-    await expect(job).toHaveValue(first);
+    await expect(job).toHaveValue(second);
+    await job.fill(first);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Preview job description" }).click();
+    await expect(field).toHaveValue(first);
+    await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Close Copilot" }).click();
     await studio.getByRole("button", { name: "Use saved workspace job" }).click();
     await studio.getByRole("button", { name: "Replace local job" }).click();
     await expect(job).toHaveValue(second);
@@ -1084,6 +1162,7 @@ test.describe("v4 Copilot", () => {
     const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
     await composer.fill("Simulate fit");
     await composer.press("Enter");
+    await page.getByRole("button", { name: "Use active Studio CV" }).click();
     await expect(page.getByRole("button", { name: "Use Studio benchmark", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Use Studio benchmark", exact: true }).click();
     await expect(page.getByText("Full simulation benchmark", { exact: true })).toHaveCount(1);
@@ -1143,6 +1222,7 @@ test.describe("v4 Copilot", () => {
     const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
     await composer.fill("Simulate fit");
     await composer.press("Enter");
+    await page.getByRole("button", { name: "Use active Studio CV" }).click();
     await page.getByRole("button", { name: "Run full simulation", exact: true }).click();
     const benchmark = page.locator(".or-rcard").filter({ has: page.getByText("Full simulation benchmark", { exact: true }) });
     await expect(benchmark.getByRole("button", { name: "Preview Technical rewrite" })).toBeVisible();
@@ -1177,9 +1257,12 @@ test.describe("v4 Copilot", () => {
     await preview.getByRole("button", { name: "Apply 1 change", exact: true }).scrollIntoViewIfNeeded();
     await testInfo.attach("batch5-voice-review", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await preview.getByRole("button", { name: "Apply 1 change", exact: true }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText(original);
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+    await page.getByRole("button", { name: "Approve and update Studio" }).click();
     await expect(page.locator("#copilot-cv-paper")).toContainText(wording);
     await expect(preview.locator(".occ4-applied")).toBeVisible();
-    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: wording, title: cv.basics.title } });
     expect(rewrites).toBe(1);
     expect(simulations).toBe(1);
   });
@@ -1209,6 +1292,7 @@ test.describe("v4 Copilot", () => {
     const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
     await composer.fill("Simulate fit");
     await composer.press("Enter");
+    await page.getByRole("button", { name: "Use chat CV" }).click();
     await page.getByRole("button", { name: "See the full simulation in Studio →", exact: true }).click();
     await expect(page.getByText("Open in Studio?", { exact: true })).toBeVisible();
     // Simulate another tab updating the canonical job after the consent card.
@@ -1233,6 +1317,7 @@ test.describe("v4 Copilot", () => {
     await expect(editor).toBeHidden();
     await composer.fill("Simulate fit");
     await composer.press("Enter");
+    await page.getByRole("button", { name: "Use chat CV" }).click();
     const simulationActions = page.getByRole("button", { name: "See the full simulation in Studio →", exact: true });
     await expect(simulationActions).toHaveCount(2);
     await simulationActions.nth(1).click();

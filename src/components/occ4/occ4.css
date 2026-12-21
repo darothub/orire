@@ -167,6 +167,13 @@
   color: var(--or-ink-soft);
 }
 .occ4-input-hint { margin: 0 2px 6px; font-size: 12px; color: var(--or-ink-soft); }
+.occ4-studio-bar {
+  display: flex; align-items: center; gap: 10px; padding: 7px 14px;
+  font-size: 12px; color: var(--or-ink-soft); background: var(--or-violet-ghost);
+}
+.occ4-studio-bar span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.occ4-studio-bar span:first-child { font-weight: 600; flex: none; }
+.occ4-studio-bar button { margin-left: auto; flex: none; cursor: pointer; text-decoration: underline; color: inherit; }
 .occ4-composer { padding: 14px 24px 22px; width: 100%; max-width: 820px; margin: 0 auto; }
 .occ4-chip {
   font-size: 12.5px; font-weight: 500; color: var(--or-ink-soft);
