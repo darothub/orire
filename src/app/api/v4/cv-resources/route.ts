@@ -1,9 +1,9 @@
-import { isCvEdit } from "@/lib/v4/structuredCvEdit";
+import { applyCvEdit, isCvEdit } from "@/lib/v4/structuredCvEdit";
 import { expectedActorMatches } from "@/shared/requestActor";
 import { NextResponse } from "next/server";
 import { documents } from "@/composition/documents";
 import { requireV4User, v4AiEnabled } from "@/lib/v4/access";
-import { isCvContent, isResourceRef, isRestoreDirection, type CvResourceRef, type CvResourceResult } from "@/lib/v4/cvResource";
+import { isCvContent, sameCvContent, isResourceRef, isRestoreDirection, type CvResourceRef, type CvResourceResult } from "@/lib/v4/cvResource";
 
 export const runtime = "nodejs";
 const send = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -99,6 +99,13 @@ export async function PATCH(request: Request) {
   }
   if (linked) {
     if (b.expected !== null && !isResourceRef(b.expected) || !isCvContent(b.before) || !isCvContent(b.after)) return invalid();
+    // Scoped approvals must exactly match the deterministic preview; a caller
+    // cannot submit unrelated changes disguised as a one-item approval.
+    if (b.edit !== undefined) {
+      if (!isCvEdit(b.edit)) return invalid();
+      const planned = applyCvEdit(b.before, b.edit);
+      if (!planned.ok || !sameCvContent(planned.content, b.after)) return invalid();
+    }
     const baseline = { data: b.baseline, template: b.before.template };
     if (b.baseline !== null && !isCvContent(baseline)) return invalid();
     return outcome(await documents.commitCopilotStudioEdit(actor.userId, {

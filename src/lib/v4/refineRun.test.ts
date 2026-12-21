@@ -36,3 +36,30 @@ describe("runRefine", () => {
     expect((await runRefine(cv, "role")).kind).toBe("stopped");
   });
 });
+
+describe("scoped bullet refinement", () => {
+  const full = {
+    basics: { fullName: "Jane Example", title: "Engineer", summary: "Experienced developer.", email: "", phone: "", location: "", links: [] },
+    experience: [{ id: "e1", company: "Example", role: "Engineer", highlights: ["Built reports using SQL.", "Developed payment services using Java."] }],
+    projects: [], education: [], skills: [], certifications: [], order: ["summary", "experience"],
+  } satisfies CVData;
+
+  it("clarifies ambiguous singular requests before authorization", async () => {
+    expect(await runRefine(full, "", { instruction: "Improve this bullet" })).toMatchObject({ kind: "stopped" });
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
+  it("uses only the selected replacement and preserves siblings despite broader model output", async () => {
+    authorize.mockResolvedValue({ ok: true, token: "t" });
+    const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+      expect(JSON.parse(String(options.body)).cv.experience[0].highlights).toEqual(["Developed payment services using Java."]);
+      return { json: async () => ({ ok: true, raw: JSON.stringify({ summary: "Not approved", experience: [{ ref: 0, highlights: ["Developed Java payment services."] }] }) }) };
+    });
+    vi.stubGlobal("fetch", fetch);
+    const result = await runRefine(full, "", { instruction: "Improve Example bullet 2" });
+    expect(result.kind).toBe("changes");
+    if (result.kind !== "changes") return;
+    expect(result.after).toEqual({ ...full, experience: [{ ...full.experience[0], highlights: ["Built reports using SQL.", "Developed Java payment services."] }] });
+    expect(result.edit).toMatchObject({ action: "replace", index: 1, entryId: "e1" });
+  });
+});

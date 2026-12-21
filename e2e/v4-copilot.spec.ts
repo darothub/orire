@@ -1827,6 +1827,53 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("review-stale-approval", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  test("one-bullet Refine and explicit append preserve the linked Studio CV", async ({ page, db, e2eUser }, testInfo) => {
+    test.setTimeout(60_000);
+    const cv = structuredClone(sampleCV);
+    cv.experience = [{ id: "scoped-e1", company: "Example", role: "Engineer", highlights: [
+      "Built reports using SQL.", "Developed payment services using Java.", "Maintained existing services.",
+    ] }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Scoped edits", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    let requests = 0;
+    await page.route("**/api/ai/refine", async route => {
+      requests++;
+      expect(route.request().postDataJSON().cv.experience[0].highlights).toEqual(["Developed payment services using Java."]);
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: "Unrequested summary", experience: [{ ref: 0, highlights: ["Developed Java payment services."] }] }) } });
+    });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    const paper = page.getByRole("region", { name: "CV preview", exact: true });
+    await expect(paper).toContainText(cv.experience[0].highlights[0]);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Career Copilot" });
+    const input = panel.getByRole("textbox", { name: "Message the Career Copilot" });
+    const ask = async (value: string) => { await input.fill(value); await input.press("Enter"); };
+    await ask("Improve Example bullet 2");
+    await panel.getByRole("button", { name: "Use active Studio CV" }).click();
+    await expect(panel.getByText("Refine — suggested edits", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "Apply 1 change", exact: true }).click();
+    const approval = panel.getByRole("region", { name: "Confirm CV changes" });
+    await expect(approval).toContainText("Developed Java payment services.");
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+    await testInfo.attach("scoped-bullet-review-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await approval.getByRole("button", { name: "Approve and update Studio" }).click();
+    const expected = structuredClone(cv);
+    expected.experience[0].highlights[1] = "Developed Java payment services.";
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(expected);
+    await expect(paper).toContainText(expected.experience[0].highlights[1]);
+    await ask("Add bullet to Example: Automated build checks.");
+    await expect(approval).toContainText("Automated build checks.");
+    await approval.getByRole("button", { name: "Approve and update Studio" }).click();
+    expected.experience[0].highlights.push("Automated build checks.");
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(expected);
+    await expect(paper).toContainText("Automated build checks.");
+    expect(requests).toBe(1);
+    expect(await db.documentRevision.count({ where: { documentId: doc.id, source: "copilot" } })).toBe(2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await testInfo.attach("scoped-bullet-append-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
   test("full CV Refine applies only accepted changes and refuses stale proposals", async ({ page }, testInfo) => {
     const original = "Developed Java payment services for clients.";
     const replacement = "Developed payment services using Java for clients.";

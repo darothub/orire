@@ -26,6 +26,8 @@ import type { ParsedCV } from "@/lib/ingest/parse";
 import { cvDataFromParsed } from "@/lib/cv/fromParsed";
 import { cvDataToText } from "@/lib/cv/cvDataToText";
 import { parseCVText } from "@/lib/ingest/parse";
+import { explicitCvEdit, previewScopedEdit } from "@/lib/v4/scopedRefine";
+import type { CvEdit } from "@/lib/v4/structuredCvEdit";
 import { editRequest, sections, selectedDraft, type Proposals, type Selection } from "@/lib/v4/copilotEdits";
 import { LiveDraft, VersionDiff, type SavedDoc } from "./Occ4Versions";
 import { exportCVtoPDF } from "@/lib/export/pdf";
@@ -192,7 +194,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   const [studioId, setStudioId] = useState<string | null | undefined>();
   const linkedCv = studioReady && studioId !== undefined && studioId === (studioBinding?.id ?? null);
   const [linkedJob, setLinkedJob] = useState(false);
-  const [confirmation, setConfirmation] = useState<{ before: CVData; after: CVData; path?: string; template?: string; restore?: { preview: RevisionPreview; active: boolean } } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ before: CVData; after: CVData; path?: string; template?: string; edit?: CvEdit; restore?: { preview: RevisionPreview; active: boolean } } | null>(null);
   // Only edits belonging to the very same review can be approved in sequence.
   const reviewSources = useRef(new WeakMap<CVData, Proposals>());
   const [description, setDescription] = useState("");
@@ -909,8 +911,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     try {
       const outcome = await refineCv(draft, description, guidance, "Copilot", actorId);
       if (outcome.kind !== "changes") return sayBot(outcome.message);
-      const { before, after, changes } = outcome;
-      const result: Proposals = { kind: "refine", skipped: new Set(), before, after, changes };
+      const { before, after, changes, edit } = outcome;
+      const result: Proposals = { kind: "refine", skipped: new Set(), before, after, changes, edit };
       setProposals(result);
       remember("refine", guidance, JSON.stringify(changes.map(c => ({ field: c.label, wording: c.after }))));
       push(<CardRow><Occ4Refine exclusions={result.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} before={before} targeted={roleReady} changes={changes}
@@ -965,7 +967,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (!next || !current || outdated(false)) return false;
     if (linkedCv) {
       setPreviewOpen(false);
-      setConfirmation({ before: current, after: next, path: pathname });
+      setConfirmation({ before: current, after: next, path: pathname, edit: source.kind === "refine" ? source.edit : undefined });
       return true;
     }
     if (!commitEdit(current, next)) return false;
@@ -1103,13 +1105,13 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (!after) return sayBot("I couldn’t apply that selection safely. Choose numbers with distinct, supported rewrites. No changes were made.");
     setEditMode(false);
     setPreviewOpen(false);
-    setConfirmation({ before: draft, after, path: linkedCv ? pathname : undefined });
+    setConfirmation({ before: draft, after, path: linkedCv ? pathname : undefined, edit: proposals.kind === "refine" ? proposals.edit : undefined });
   }
 
   async function applyConfirmation() {
     if (!confirmation || busy || editor || requestLock.current) return;
     if ((confirmation.path || confirmation.restore?.active) && useSyncStore.getState().status === "saving") return;
-    const { before, after, path, template, restore } = confirmation;
+    const { before, after, path, template, restore, edit } = confirmation;
     const studio = useCVStore.getState();
     const scope = getStorageScopeState();
     setConfirmation(null);
@@ -1130,7 +1132,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     try {
       const result = await commitStudioEdit(studio.cloudBinding ?? null,
         { data: before, template: templateId }, { data: after, template: template ?? templateId },
-        studio.baseline, writers.current.get(activeId)?.backendId ?? activeBackendId);
+        studio.baseline, writers.current.get(activeId)?.backendId ?? activeBackendId, edit);
       if (!currentScope(scope)) return;
       if (!result.ok) {
         useSyncStore.getState().setStatus("error");
@@ -1855,9 +1857,11 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
           <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{section ? section[1].join("\n") || "Not filled in yet." : cv}</div>
         </CopilotCard></CardRow>);
       }
-      const after = { ...draft, basics: { ...draft.basics, [request.field]: request.value } };
+      const edit: CvEdit = { kind: "set-field", section: "basics", field: request.field, expectedValue: draft.basics[request.field], value: request.value };
+      const after = previewScopedEdit(draft, edit);
+      if (!after) return sayBot("That edit did not match the current CV or would make no change.");
       setPreviewOpen(false);
-      return setConfirmation({ before: draft, after, path: linkedCv ? pathname : undefined });
+      return setConfirmation({ before: draft, after, path: linkedCv ? pathname : undefined, edit });
     }
     if (intent in CHAT_ACTION_LABEL) {
       if (!ensureContext(intent, text)) return;
@@ -1865,7 +1869,21 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     }
     if (intent === "simulate") return plan === "career" ? void runSimulate(guidanceFor(intent, text, previous)) : void runFullSimulation();
     if (intent === "review") return void runReview(guidanceFor(intent, text, previous));
-    if (intent === "refine") return void runRefine(guidanceFor(intent, text, previous));
+    if (intent === "refine") {
+      if (draft) {
+        const explicit = explicitCvEdit(draft, text);
+        if (explicit.kind === "clarify") return sayBot("Identify exactly one CV entry and provide the new wording. For example: Add bullet to Mastercard: your achievement, or Set education University degree to BSc.");
+        if (explicit.kind === "edit") {
+          const after = previewScopedEdit(draft, explicit.edit);
+          if (!after) return sayBot("That edit did not match the current CV or would make no change.");
+          setProposals(null);
+          setPreviewOpen(false);
+          setEditMode(false);
+          return setConfirmation({ before: draft, after, path: linkedCv ? pathname : undefined, edit: explicit.edit });
+        }
+      }
+      return void runRefine(guidanceFor(intent, text, previous));
+    }
     if (intent === "match") return void runMatch();
     if (intent === "template") return runTemplates();
     if (intent === "interview") return void askQuestion(0, guidanceFor(intent, text, previous));
