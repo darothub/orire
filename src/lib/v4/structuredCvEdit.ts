@@ -41,12 +41,13 @@ const validText = (v: unknown): v is string => typeof v === "string" && v.length
 const validId = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 30000;
 
 export function isCvEdit(v: unknown): v is CvEdit {
-  if (!record(v) || typeof v.section !== "string" || !fieldAllowlist[v.section]) return false;
+  if (!record(v)) return false;
   if (v.kind === "set-link") {
     return validId(v.entryId) && ["label", "url"].includes(String(v.field)) &&
       validText(v.expectedValue) && validText(v.value) &&
       Object.keys(v).every(k => ["kind", "entryId", "field", "expectedValue", "value"].includes(k));
   }
+  if (typeof v.section !== "string" || !fieldAllowlist[v.section]) return false;
   if (v.kind === "remove-entry") {
     return ["education", "projects", "skills", "certifications"].includes(v.section) &&
       validId(v.entryId) && record(v.expectedEntry) && v.expectedEntry.id === v.entryId &&
