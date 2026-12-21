@@ -82,11 +82,11 @@ describe("serializable transaction retry", () => {
     await expect(retrySerializable(unknown)).rejects.toMatchObject({ code: "P2028" });
     expect(unknown).toHaveBeenCalledTimes(1);
   });
-  it("stops after three attempts and propagates the final conflict", async () => {
+  it("stops after six attempts and propagates the final conflict", async () => {
     const conflict = error("P2034");
     const operation = vi.fn().mockRejectedValue(conflict);
     await expect(retrySerializable(operation)).rejects.toBe(conflict);
-    expect(operation).toHaveBeenCalledTimes(3);
+    expect(operation).toHaveBeenCalledTimes(6);
   });
   it("does not retry uniqueness errors, ambiguous connection failures or arbitrary errors", async () => {
     for (const failure of [error("P2002"), error("P2028"), new Error("Unexpected failure"), { code: "P2034" }]) {
