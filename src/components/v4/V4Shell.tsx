@@ -13,7 +13,7 @@ import { setClassicChosen } from "@/lib/v4/classic";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
 import { V4CoverLetterDraftProvider } from "./V4CoverLetterDraftProvider";
 import "./v4.css";
-import { CAREER_DATA_PAGE_VISIBLE } from "@/lib/privacy/visibility";
+import { CAREER_DATA_PAGE_VISIBLE } from "@/lib/legal/visibility";
 
 // The authenticated conversation is not an SSR/SEO surface. Do not expose a
 // server-rendered composer before its lazy client state can retain typed input.

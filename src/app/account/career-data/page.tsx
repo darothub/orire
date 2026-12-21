@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { identity } from "@/composition/identity";
 import { CareerDataPanel } from "@/components/privacy/CareerDataPanel";
-import { CAREER_DATA_PAGE_VISIBLE } from "@/lib/privacy/visibility";
+import { CAREER_DATA_PAGE_VISIBLE } from "@/lib/legal/visibility";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Career Data & Privacy | Orire", robots: { index: false, follow: false } };
