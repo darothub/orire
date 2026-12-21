@@ -78,3 +78,46 @@ describe("Batch 2 summary and experience operations", () => {
       .toEqual({ ok: false, reason: "conflict" });
   });
 });
+
+describe("Batch 3 remaining sections", () => {
+  it("updates education and certification independently", () => {
+    const current = fixture();
+    current.data.education = [{ id: "edu-1", institution: "University", degree: "BSc" }];
+    current.data.certifications = [{ id: "cert-1", name: "Cloud Practitioner", issuer: "AWS" }];
+    const education = applyCvEdit(current, { kind: "set-field", section: "education",
+      entryId: "edu-1", field: "degree", expectedValue: "BSc", value: "MSc" });
+    expect(education.ok && education.content.data.education[0].degree).toBe("MSc");
+    expect(education.ok && education.content.data.certifications).toEqual(current.data.certifications);
+    const certification = applyCvEdit(current, { kind: "set-field", section: "certifications",
+      entryId: "cert-1", field: "issuer", expectedValue: "AWS", value: "Amazon Web Services" });
+    expect(certification.ok && certification.content.data.certifications[0].issuer).toBe("Amazon Web Services");
+  });
+  it("edits only the chosen contact link", () => {
+    const current = fixture();
+    current.data.basics.links = [{ id: "link-1", label: "GitHub", url: "https://github.com/old" },
+      { id: "link-2", label: "Portfolio", url: "https://example.com" }];
+    const result = applyCvEdit(current, { kind: "set-link", entryId: "link-1", field: "url",
+      expectedValue: "https://github.com/old", value: "https://github.com/new" });
+    expect(result.ok && result.content.data.basics.links[0].url).toBe("https://github.com/new");
+    expect(result.ok && result.content.data.basics.links[1]).toEqual(current.data.basics.links[1]);
+  });
+  it("moves only a selected project bullet", () => {
+    const current = fixture();
+    const result = applyCvEdit(current, { kind: "list-item", section: "projects",
+      entryId: "prj-1", list: "highlights", action: "move", index: 1, toIndex: 0,
+      expectedValue: "Project two" });
+    expect(result.ok && result.content.data.projects[0].highlights).toEqual(["Project two", "Project one"]);
+    expect(result.ok && result.content.data.experience).toEqual(current.data.experience);
+  });
+  it("removes a precisely matched skill group and rejects stale entry snapshots", () => {
+    const current = fixture();
+    const expectedEntry = structuredClone(current.data.skills[0]);
+    const result = applyCvEdit(current, { kind: "remove-entry", section: "skills",
+      entryId: "skl-1", expectedEntry });
+    expect(result.ok && result.content.data.skills).toEqual([]);
+    expect(result.ok && result.content.data.projects).toEqual(current.data.projects);
+    expect(applyCvEdit(current, { kind: "remove-entry", section: "skills",
+      entryId: "skl-1", expectedEntry: { ...expectedEntry, category: "Other" } }))
+      .toEqual({ ok: false, reason: "conflict" });
+  });
+});
