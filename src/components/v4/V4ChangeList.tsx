@@ -13,6 +13,7 @@ export function V4ChangeList({ changes, skipped, onToggle }: { changes: CvChange
         return (
           <div key={c.id} className={`v4-change${off ? " skipped" : ""}`}>
             <b>{c.label}</b>
+            {c.evidence && <p className="v4-hint">Your confirmed facts: {c.evidence}</p>}
             <p className="v4-was">{c.before.join("\n")}</p>
             <p className="v4-now">{c.after.join("\n")}</p>
             {onToggle && <button type="button" className="or-btn" onClick={() => onToggle(c.id)}>{off ? "Accept" : "Skip"}</button>}

@@ -1619,6 +1619,35 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByRole("dialog", { name: "Current CV preview" })).toContainText(replacement);
   });
 
+  test("Studio Refine previews and applies only a formatted education field", async ({ page, db, e2eUser }, testInfo) => {
+    const cv = structuredClone(sampleCV);
+    cv.education = [{ id: "education-format", institution: "University", degree: "msc", details: "Studied distributed systems." }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Scoped education", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await page.route("**/api/ai/refine", async route => {
+      const body = route.request().postDataJSON();
+      expect(body.scoped).toEqual({ mode: "format", evidence: "msc" });
+      expect(body.cv).toBeUndefined();
+      await route.fulfill({ json: { ok: true, raw: '{"value":"MSc"}' } });
+    });
+    await page.goto("/app/studio/refine");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Refine your CV", exact: true })).toBeVisible();
+    await page.getByLabel("Instructions (optional)").fill("Format education University degree");
+    await page.getByRole("button", { name: "Run Refine", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "1 change proposed", exact: true })).toBeVisible();
+    await expect(page.locator(".v4-change")).toContainText("Education · University · Degree");
+    await expect(page.locator(".v4-change .v4-was")).toHaveText("msc");
+    await expect(page.locator(".v4-change .v4-now")).toHaveText("MSc");
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+    await testInfo.attach("grounded-education-studio", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Apply 1 change", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Current CV preview" })).toContainText("MSc");
+    const expected = structuredClone(cv);
+    expected.education[0].degree = "MSc";
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(expected);
+  });
+
   test("in-chat interview retries exactly the failed feedback payload without another answer bubble", async ({ page }, testInfo) => {
     const requests: unknown[] = [];
     const answer = "I taught mathematics using practical examples and paired exercises.";
@@ -1940,6 +1969,72 @@ test.describe("v4 Copilot", () => {
     expected.projects.pop();
     await expect.poll(read).toEqual(expected);
     expect(await db.documentRevision.count({ where: { documentId: doc.id, source: "copilot" } })).toBe(4);
+  });
+
+  test("grounded achievement drafting asks for facts, rejects fabrication and appends only on approval", async ({ page, db, e2eUser }, testInfo) => {
+    test.setTimeout(60_000);
+    const cv = structuredClone(sampleCV);
+    cv.experience = [{ id: "evidence-e1", company: "Example", role: "Engineer", highlights: ["Built reports using SQL.", "Maintained systems."] }];
+    cv.certifications = [{ id: "evidence-cert", name: "aws certified developer", issuer: "AWS" }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Grounded achievement", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const evidence = "I reduced build time by 30% using Java.";
+    const command = "Draft bullet for Example: " + evidence;
+    let requests = 0;
+    await page.route("**/api/ai/refine", async route => {
+      const body = route.request().postDataJSON();
+      requests++;
+      expect(body.cv).toBeUndefined();
+      expect(body.jobDescription).toBe("");
+      expect(body.guidance).toBeUndefined();
+      expect(body.scoped).toEqual(requests < 3 ? { mode: "achievement", evidence } : { mode: "format", evidence: "aws certified developer" });
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ value: requests === 1 ? "Reduced build time by 50% using Java." : requests === 2 ? "Reduced build time by 30% using Java." : "AWS Certified Developer" }) } });
+    });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    const paper = page.getByRole("region", { name: "CV preview", exact: true });
+    await expect(paper).toContainText(cv.experience[0].highlights[0]);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Career Copilot" });
+    const input = panel.getByRole("textbox", { name: "Message the Career Copilot" });
+    const ask = async (value: string) => { await input.fill(value); await input.press("Enter"); };
+    const read = async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data;
+    const approval = panel.getByRole("region", { name: "Confirm CV changes" });
+    await ask("Draft bullet for Example");
+    await panel.getByRole("button", { name: "Use active Studio CV" }).click();
+    await expect(panel.getByRole("log")).toContainText("your confirmed facts");
+    expect(requests).toBe(0);
+    await ask(command);
+    await expect(panel.getByRole("log")).toContainText("No safe improvement was returned");
+    expect(await read()).toEqual(cv);
+    await ask(command);
+    const apply = panel.getByRole("button", { name: "Apply 1 change", exact: true });
+    await expect(apply).toBeVisible();
+    await expect(panel.getByRole("log")).toContainText("Your confirmed facts: " + evidence);
+    await expect(panel.locator(".occ4-rec .or-diff__new")).toHaveText("Reduced build time by 30% using Java.");
+    await apply.click();
+    await expect(approval.locator(".or-diff__old")).toHaveText("Not present");
+    await expect(approval.locator(".or-diff__new")).toHaveText("Reduced build time by 30% using Java.");
+    expect(await read()).toEqual(cv);
+    await testInfo.attach("grounded-achievement-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await approval.getByRole("button", { name: "Approve and update Studio" }).click();
+    const expected = structuredClone(cv);
+    expected.experience[0].highlights.push("Reduced build time by 30% using Java.");
+    await expect.poll(read).toEqual(expected);
+    await expect(panel.locator(".occ4-applied")).toHaveCount(1);
+    await ask("Format certification aws certified developer name");
+    await expect(apply).toBeVisible();
+    await apply.click();
+    await expect(approval.locator(".or-diff__old")).toHaveText("aws certified developer");
+    await expect(approval.locator(".or-diff__new")).toHaveText("AWS Certified Developer");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await testInfo.attach("grounded-certification-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await approval.getByRole("button", { name: "Approve and update Studio" }).click();
+    expected.certifications[0].name = "AWS Certified Developer";
+    await expect.poll(read).toEqual(expected);
+    expect(requests).toBe(3);
+    expect(await db.documentRevision.count({ where: { documentId: doc.id, source: "copilot" } })).toBe(2);
   });
 
   test("full CV Refine applies only accepted changes and refuses stale proposals", async ({ page }, testInfo) => {

@@ -27,6 +27,7 @@ import { cvDataFromParsed } from "@/lib/cv/fromParsed";
 import { cvDataToText } from "@/lib/cv/cvDataToText";
 import { parseCVText } from "@/lib/ingest/parse";
 import { explicitCvEdit, previewScopedEdit } from "@/lib/v4/scopedRefine";
+import { resolveEvidenceEdit } from "@/lib/v4/evidenceScopedEdit";
 import type { CvEdit } from "@/lib/v4/structuredCvEdit";
 import { editRequest, sections, selectedDraft, type Proposals, type Selection } from "@/lib/v4/copilotEdits";
 import { LiveDraft, VersionDiff, type SavedDoc } from "./Occ4Versions";
@@ -1871,6 +1872,9 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (intent === "review") return void runReview(guidanceFor(intent, text, previous));
     if (intent === "refine") {
       if (draft) {
+        const evidence = resolveEvidenceEdit(draft, text);
+        if (evidence.kind === "clarify") return sayBot(evidence.message);
+        if (evidence.kind === "edit") return void runRefine(guidanceFor(intent, text, previous));
         const explicit = explicitCvEdit(draft, text);
         if (explicit.kind === "clarify") return sayBot("Identify exactly one CV entry and provide the required details. Examples: Add bullet to Mastercard: your achievement; Add education: University | BSc; Remove bullet 2 from Mastercard; Deduplicate skills in Backend.");
         if (explicit.kind === "edit") {

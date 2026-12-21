@@ -71,7 +71,8 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
               {applied ? (appliedIds.has(c.id) ? "Applied" : "Skipped") : rejected.has(c.id) ? "Skipped" : "Accepted"}
             </button>
           </div>
-          <Diff oldText={c.before.join("\n")} newText={c.after.join("\n")} why="Fact-grounded — rephrases evidence already in your CV." />
+          {c.evidence && <p className="occ4-advice-summary">Your confirmed facts: {c.evidence}</p>}
+          <Diff oldText={c.before.join("\n")} newText={c.after.join("\n")} why={c.evidence ? "Based on the facts you supplied. Verify the wording." : "Fact-grounded — rephrases evidence already in your CV."} />
         </div>
       ))}
       <div className="occ4-rec-apply">
@@ -85,7 +86,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
       </div>
       {conflict && <p role="alert">{voice ? "Your CV or job has changed. Preview the tone rewrite again before applying these changes." : "Your draft has changed. Run Refine again before applying these changes."}</p>}
       <p className="occ4-disclaimer">
-        {voice ? "Tone rewrite is intended to change wording only. Verify each claim before saving." : <>Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
+        {changes.some(c => c.evidence) ? "New achievements use your supplied facts, not the job description. Verify each claim before saving." : voice ? "Tone rewrite is intended to change wording only. Verify each claim before saving." : <>Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
         already in your CV. Verify before saving.</>}
       </p>
     </CopilotCard>

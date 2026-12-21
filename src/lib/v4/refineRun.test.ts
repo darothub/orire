@@ -65,3 +65,48 @@ describe("scoped bullet refinement", () => {
     expect(result.changes[0]).toMatchObject({ label: "Experience · Example · bullet 2", before: ["Developed payment services using Java."], after: ["Developed Java payment services."] });
   });
 });
+
+describe("evidence-only refinement", () => {
+  const original = {
+    basics: { fullName: "Jane Example", title: "Engineer", summary: "Private summary.", email: "", phone: "", location: "", links: [] },
+    experience: [{ id: "e1", company: "Example", role: "Engineer", highlights: ["Built reports using SQL."] }],
+    projects: [], education: [{ id: "edu", institution: "University", degree: "msc" }], skills: [], certifications: [], order: ["summary", "experience", "education"],
+  } satisfies CVData;
+
+  it("clarifies missing achievement evidence without authorizing a paid run", async () => {
+    const result = await runRefine(original, "JD", { instruction: "Draft bullet for Example" });
+    expect(result).toMatchObject({ kind: "stopped", message: expect.stringContaining("confirmed facts") });
+    expect(authorize).not.toHaveBeenCalled();
+  });
+  it("sends no CV, JD or stale prior context; reconstructs only the append", async () => {
+    authorize.mockResolvedValue({ ok: true, token: "t" });
+    const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+      const body = JSON.parse(String(options.body));
+      expect(body.scoped).toEqual({ mode: "achievement", evidence: "I built payment services using Java." });
+      expect(body.jobDescription).toBe("");
+      expect(body.cv).toBeUndefined();
+      expect(body.guidance).toBeUndefined();
+      return { json: async () => ({ ok: true, raw: '{"value":"Built Java payment services."}' }) };
+    });
+    vi.stubGlobal("fetch", fetch);
+    const result = await runRefine(original, "Must have AWS", { instruction: "Draft bullet for Example: I built payment services using Java.", previousInstruction: "Use AWS" });
+    expect(result.kind).toBe("changes");
+    if (result.kind !== "changes") return;
+    expect(result.after).toEqual({ ...original, experience: [{ ...original.experience[0], highlights: ["Built reports using SQL.", "Built Java payment services."] }] });
+    expect(result.changes[0]).toMatchObject({ label: "Experience · Example · add bullet", evidence: "I built payment services using Java.", before: ["Not present"], after: ["Built Java payment services."] });
+    expect(result.edit).toMatchObject({ action: "append", entryId: "e1" });
+  });
+  it("rejects extra output fields and allows only the intended field format", async () => {
+    authorize.mockResolvedValue({ ok: true, token: "t" });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce({ json: async () => ({ ok: true, raw: '{"value":"MSc","summary":"Invented"}' }) })
+      .mockResolvedValueOnce({ json: async () => ({ ok: true, raw: '{"value":"MSc"}' }) }));
+    const guidance = { instruction: "Format education University degree" };
+    expect((await runRefine(original, "", guidance)).kind).toBe("none");
+    const result = await runRefine(original, "", guidance);
+    expect(result.kind).toBe("changes");
+    if (result.kind !== "changes") return;
+    expect(result.after).toEqual({ ...original, education: [{ ...original.education[0], degree: "MSc" }] });
+    expect(result.edit).toMatchObject({ kind: "set-field", section: "education", field: "degree", entryId: "edu" });
+  });
+});

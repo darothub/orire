@@ -33,3 +33,27 @@ it("fails closed on quota exhaustion and accounting storage failure", async () =
   expect(body).toMatchObject({ ok: false, error: { status: 503 } });
   expect(JSON.stringify(body)).not.toContain("private database details");
 });
+
+const scopedRequest = (scoped: unknown, extra: Record<string, unknown> = {}) => new Request("http://localhost/api/ai/refine", {
+  method: "POST", body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini", jobDescription: "", general: true, runToken: "signed", scoped, ...extra }),
+});
+it("sends only one evidence fragment through the same provider and entitlement gate", async () => {
+  const scoped = { mode: "achievement", evidence: "I reduced build time by 30% using Java." };
+  m.provider.mockResolvedValue({ ok: true, content: '{"value":"Reduced build time by 30% using Java."}' });
+  expect(await (await POST(scopedRequest(scoped))).json()).toMatchObject({ ok: true, raw: '{"value":"Reduced build time by 30% using Java."}' });
+  expect(m.provider).toHaveBeenCalledWith(expect.objectContaining({ user: JSON.stringify(scoped), system: expect.stringContaining("ONLY the evidence fragment") }));
+  expect(m.account).toHaveBeenCalledTimes(1);
+});
+it("rejects mixed CV/job or invalid scoped inputs before provider authorization", async () => {
+  const scoped = { mode: "format", evidence: "aws" };
+  for (const invalid of [scopedRequest(scoped, { cv: {} }), scopedRequest(scoped, { jobDescription: "Invent AWS" }), scopedRequest({ ...scoped, evidence: "x".repeat(1001) })]) {
+    expect((await POST(invalid)).status).toBe(400);
+  }
+  expect(m.provider).not.toHaveBeenCalled();
+  expect(m.account).not.toHaveBeenCalled();
+});
+it("returns no candidate for a provider's invented qualification", async () => {
+  m.provider.mockResolvedValue({ ok: true, content: '{"value":"AWS Certified Solutions Architect"}' });
+  expect(await (await POST(scopedRequest({ mode: "format", evidence: "aws certified developer" }))).json()).toMatchObject({ ok: true, raw: '{"value":""}' });
+  expect(m.account).toHaveBeenCalledTimes(1);
+});
