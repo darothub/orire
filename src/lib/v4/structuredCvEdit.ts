@@ -67,7 +67,6 @@ export function applyCvEdit(current: CvContent, edit: unknown): CvEditResult {
     if (data.basics[edit.field] !== edit.expectedValue) return { ok: false, reason: "conflict" };
     data.basics[edit.field] = edit.value;
   } else {
-    if (edit.section === "basics") return { ok: false, reason: "invalid" };
     const entries = data[edit.section];
     const matches = entries.filter(entry => entry.id === edit.entryId);
     if (matches.length !== 1) return { ok: false, reason: matches.length ? "conflict" : "not-found" };
