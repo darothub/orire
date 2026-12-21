@@ -1851,8 +1851,10 @@ test.describe("v4 Copilot", () => {
     const ask = async (value: string) => { await input.fill(value); await input.press("Enter"); };
     await ask("Improve Example bullet 2");
     await panel.getByRole("button", { name: "Use active Studio CV" }).click();
-    await expect(panel.getByText("Refine — suggested edits", { exact: true })).toBeVisible();
-    await panel.getByRole("button", { name: "Apply 1 change", exact: true }).click();
+    await expect(panel.getByRole("log", { name: "Conversation messages" })).toContainText("Refine — suggested edits");
+    const apply = panel.getByRole("button", { name: "Apply 1 change", exact: true });
+    await expect(apply).toBeVisible();
+    await apply.click();
     const approval = panel.getByRole("region", { name: "Confirm CV changes" });
     await expect(approval).toContainText("Developed Java payment services.");
     expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
