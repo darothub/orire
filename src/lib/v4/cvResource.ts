@@ -7,6 +7,14 @@ export type CvResource = CvResourceRef & {
   title: string; company: string | null; template: string; data: CVData; baseline: CVData | null; shared: boolean;
 };
 export type CvContent = { data: CVData; template: string };
+export type RestoreDirection = "undo" | "redo";
+export const isRestoreDirection = (value: unknown): value is RestoreDirection => value === "undo" || value === "redo";
+export type RevisionPreview = {
+  direction: RestoreDirection; expected: CvResourceRef; targetRevisionId: string;
+  source: string; createdAt: string; before: CvContent; after: CvContent;
+};
+export type RevisionPreviewResult = { ok: true; preview: RevisionPreview } |
+  { ok: false; reason: "conflict" | "not-found" | "no-history" };
 export type CvResourceResult = { ok: true; resource: CvResource } | { ok: false; reason: "conflict" | "not-found" };
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);

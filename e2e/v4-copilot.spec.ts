@@ -255,6 +255,87 @@ test.describe("v4 Copilot", () => {
     expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(doc.id);
   });
 
+  test("conversational undo restores removed experience bullets and redo survives a refresh", async ({ page, db, e2eUser }, testInfo) => {
+    test.setTimeout(60_000);
+    const { updateCvResource } = await import("../src/modules/documents/infrastructure/sharedCv");
+    const doc = await db.document.create({ data: {
+      userId: e2eUser.id, title: "Active CV", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)),
+    } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const removed = sampleCV.experience[0].highlights[2];
+    const reduced = { ...sampleCV, experience: sampleCV.experience.map((e, i) => i ? e : { ...e, highlights: e.highlights.slice(0, 2) }) };
+    const edited = await updateCvResource(e2eUser.id, { id: doc.id, updatedAt: doc.updatedAt.toISOString() }, { data: reduced, template: "aurora" });
+    if (!edited.ok) throw new Error("Could not save edited experience");
+    const revision = await db.documentRevision.findFirstOrThrow({ where: { documentId: doc.id } });
+    let aiCalls = 0;
+    await page.route("**/api/occ/chat", route => { aiCalls++; return route.fulfill({ json: { intent: null, reply: "Unexpected AI request" } }); });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    const paper = page.getByRole("region", { name: "CV preview", exact: true });
+    await expect(paper).toContainText(sampleCV.basics.summary);
+    await expect(paper).not.toContainText(removed);
+    const panel = page.getByRole("complementary", { name: "Career Copilot" });
+    const input = panel.getByRole("textbox", { name: "Message the Career Copilot" });
+    const ask = async (message: string) => {
+      await input.fill(message);
+      await input.press("Enter");
+    };
+    const linkStudio = async () => {
+      await page.getByRole("button", { name: "Copilot", exact: true }).click();
+      await ask("Read my summary");
+      await panel.getByRole("button", { name: "Use active Studio CV" }).click();
+      await expect(panel.getByRole("log").getByText(sampleCV.basics.summary, { exact: true })).toBeVisible();
+    };
+    await linkStudio();
+    const approval = panel.getByRole("region", { name: "Confirm CV changes" });
+    await ask("Revert the changes you just made");
+    await expect(approval).toContainText("Review undo of saved change");
+    await expect(approval).toContainText(removed);
+    await expect(paper).not.toContainText(removed);
+    await testInfo.attach("revision-undo-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await approval.getByRole("button", { name: "Cancel" }).click();
+    expect(await db.documentRevision.count({ where: { documentId: doc.id } })).toBe(1);
+    await ask("Revert the changes you made to my Monzo experience on the CV");
+    await expect(approval.getByRole("button", { name: "Approve undo" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Use active Studio CV" })).toHaveCount(0);
+    await approval.getByRole("button", { name: "Approve undo" }).click();
+    await expect(paper).toContainText(removed);
+    await expect(panel.getByText("Undid the last saved change to your CV.")).toBeVisible();
+    const undone = await db.document.findUniqueOrThrow({ where: { id: doc.id } });
+    expect(undone.data).toEqual(sampleCV);
+    expect(await db.documentRevision.count({ where: { documentId: doc.id, operation: "undo", targetRevisionId: revision.id } })).toBe(1);
+    await page.reload();
+    await expect(paper).toContainText(removed);
+    const headers = { "X-Orire-Actor": e2eUser.id };
+    const redoUrl = "/api/v4/cv-resources?" + new URLSearchParams({ id: doc.id, version: undone.updatedAt.toISOString(), restore: "redo", active: "true" });
+    const response = await page.request.get(redoUrl, { headers });
+    expect(response.ok()).toBe(true);
+    expect(await response.json()).toMatchObject({ ok: true, preview: { targetRevisionId: revision.id, after: { data: reduced } } });
+    // The redo preview is read independently of the conversation, and no
+    // pending approval survives a refresh.
+    expect((await page.request.get(redoUrl, { headers: { "X-Orire-Actor": "other-account" } })).status()).toBe(403);
+    // Reopen the linked CV in a fresh Copilot conversation.
+    if (!await panel.isVisible()) await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await ask("Read my summary");
+    const useCv = panel.getByRole("button", { name: "Use active Studio CV" });
+    const summaryMessage = panel.getByRole("log").getByText(sampleCV.basics.summary, { exact: true }).last();
+    await expect(useCv.or(summaryMessage).first()).toBeVisible();
+    if (await useCv.isVisible()) await useCv.click();
+    await expect(summaryMessage).toBeVisible();
+    await ask("Redo the last change");
+    await expect(approval.getByRole("button", { name: "Approve redo" })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(approval.getByRole("button", { name: "Approve redo" })).toBeVisible();
+    await approval.getByRole("button", { name: "Approve redo" }).scrollIntoViewIfNeeded();
+    await testInfo.attach("revision-redo-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await approval.getByRole("button", { name: "Approve redo" }).click();
+    await expect(paper).not.toContainText(removed);
+    await expect(panel.getByText("Redid the last saved change to your CV.")).toBeVisible();
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(reduced);
+    expect(aiCalls).toBe(0);
+  });
+
   test("docked Copilot reads Studio and writes only after approval on the same screen", async ({ page, db, e2eUser }, testInfo) => {
     const doc = await db.document.create({ data: {
       userId: e2eUser.id, title: "Active CV", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)),

@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import type { CVData } from "@/lib/cv/schema";
-import { sameCvContent, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult } from "@/lib/v4/cvResource";
+import { isCvContent, sameCvContent, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult, type RestoreDirection, type RevisionPreviewResult } from "@/lib/v4/cvResource";
+import { revisionTarget } from "@/lib/v4/revisionStack";
 import { appendDocumentRevision, nextVersion } from "./documentHistory";
 import { documentTransaction, resolveActiveDocument } from "./activeDocument";
 
@@ -75,6 +76,54 @@ export function commitCopilotStudioEdit(userId: string, input: {
     });
     await appendDocumentRevision(tx, userId, row, updated, "copilot", input.conversationId);
     if (pointer !== updated.id) await tx.user.update({ where: { id: userId }, data: { activeDocumentId: updated.id } });
+    return { ok: true, resource: resource(updated) };
+  });
+}
+
+/**
+ * Replay lightweight journal metadata (not CV snapshots). A new edit clears
+ * redo; undo/redo append audit events and move the logical cursor. Resolve
+ * only the selected snapshot, then prove it matches the current CV exactly.
+ */
+async function resolveRestore(tx: Prisma.TransactionClient, userId: string, expected: CvResourceRef,
+  direction: RestoreDirection, linked: boolean): Promise<RevisionPreviewResult> {
+  const row = await tx.document.findUnique({ where: { id: expected.id, userId }, select });
+  if (!row) return missing;
+  if (!matches(row, expected)) return conflict;
+  if (linked && !matches((await resolveActiveDocument(tx, userId)).document, expected)) return conflict;
+  const events = await tx.documentRevision.findMany({
+    where: { documentId: row.id }, orderBy: { toUpdatedAt: "asc" },
+    select: { id: true, operation: true, targetRevisionId: true },
+  });
+  const result = revisionTarget(events, direction);
+  if (!result.ok) return result;
+  const target = await tx.documentRevision.findFirst({ where: { id: result.id, documentId: row.id, operation: "edit" } });
+  if (!target || !isCvContent(target.before) || !isCvContent(target.after)) return conflict;
+  const before = direction === "undo" ? target.after : target.before;
+  const after = direction === "undo" ? target.before : target.after;
+  if (!sameCvContent(resource(row), before) || sameCvContent(before, after)) return conflict;
+  return { ok: true, preview: { direction, expected, targetRevisionId: target.id, source: target.source,
+    createdAt: target.createdAt.toISOString(), before, after } };
+}
+
+export function previewCvRestore(userId: string, expected: CvResourceRef, direction: RestoreDirection, linked: boolean) {
+  return documentTransaction(tx => resolveRestore(tx, userId, expected, direction, linked));
+}
+
+/** The client supplies only the approved target and expected version, never restored content. */
+export function restoreCvResource(userId: string, input: { expected: CvResourceRef; direction: RestoreDirection; targetRevisionId: string; linked: boolean; conversationId?: string }): Promise<CvResourceResult> {
+  return documentTransaction(async tx => {
+    const planned = await resolveRestore(tx, userId, input.expected, input.direction, input.linked);
+    if (!planned.ok) return planned.reason === "not-found" ? missing : conflict;
+    if (planned.preview.targetRevisionId !== input.targetRevisionId) return conflict;
+    const row = await tx.document.findUniqueOrThrow({ where: { id: input.expected.id, userId }, select });
+    const after = planned.preview.after;
+    const updated = await tx.document.update({
+      where: { id: row.id, userId }, select,
+      data: { data: after.data as unknown as Prisma.InputJsonValue, template: after.template, updatedAt: nextVersion(row) },
+    });
+    await appendDocumentRevision(tx, userId, row, updated, "copilot", input.conversationId,
+      { direction: input.direction, targetRevisionId: input.targetRevisionId });
     return { ok: true, resource: resource(updated) };
   });
 }
