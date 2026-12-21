@@ -122,3 +122,45 @@ Remaining: richer in-conversation target/evidence collection (guided choices
 rather than self-contained commands), multi-target approvals, semantic
 duplicate merging and broader profession-diverse factual evaluation. Do not
 claim automatic verification of career claims: users confirm their own facts.
+
+## Batch 7 — guided conversations and grouped scoped approvals
+
+Copilot keeps a pending request tied to the exact attached CV and conversation.
+Where two employers share a name, or a bullet or field is ambiguous, it offers
+labelled choices with role/date, existing wording and section where available.
+Pick a numbered option or its exact label, then reply with confirmed facts in
+your own words. No paid generation runs until the target and evidence are
+available. Choose Cancel request (or type cancel) to discard the pending
+request. Pending selections are in-memory per conversation, not replayed on
+reload; changing the CV or account invalidates them.
+
+Use an explicit bounded edit list when you want independent changes together:
+
+```text
+Edit list:
+Set summary to Payment engineer.
+Add skill to Backend: Kotlin
+Draft bullet for Employer: I built an accessible editor.
+```
+
+All 2–5 operations resolve against one immutable draft before any AI call.
+One monthly refine is charged per AI-assisted item, with an explicit generation
+confirmation. If any generation fails or targets overlap, the group does not
+produce a partial result. Earlier successful generation can still consume
+quota. Review or skip each item and approve the selected subset together.
+The selected operations and exact after-state are checked by the existing
+server-side ownership and revision guards; one successful grouped approval
+creates one revision. Nested/overlapping batches and stale positional
+operations are rejected. The same shared apply contract protects the Studio
+resource, and its revision can be undone through existing history.
+
+`Find similar bullets in Employer` and `Find similar skills in Backend` offer
+the highest overlapping-word candidate pair in that one list. This is a
+conservative lexical candidate finder, **not** semantic equivalence detection.
+Choose which fact to retain or cancel; the exact proposed removal requires
+confirmation and never automatically combines or deletes achievements.
+
+Remaining: broader natural-language multi-edit intent and guided choices in
+Studio Refine, cross-entry/semantic merging only with evidence and evaluation,
+profession-diverse factual benchmark and final Copilot/Studio parity review.
+No schema migration, rollout, quota-policy or CI-policy change.

@@ -69,7 +69,7 @@ export function classify(text: string, previous?: ChatIntent): Intent {
   const t = text.trim().toLowerCase().replaceAll("’", "'");
   if (/^(?:why|how (?:do|can|should) i|what (?:is|are)|explain|should i)\b/.test(t)) return "default";
   if (/\b(?:do not|don't|never) (?:rewrite|refine|save|export)\b/.test(t)) return /\breview\b/.test(t) ? "review" : "default";
-  if (isEvidenceDraftCommand(text)) return "refine";
+  if (isEvidenceDraftCommand(text) || /^edit list\s*:/i.test(text.trim()) || /^(?:find|review|check)\s+(?:similar|duplicate|near-duplicate)\s+(?:bullets|skills)\b/i.test(text.trim())) return "refine";
   if (/\bcover[ -]letter\b/.test(t)) return "cover";
   if (/\b(?:mock interview|interview (?:me|practice|coach)|practi[cs]e .*interview|conduct .*interview|start .*interview)\b/.test(t) || t === "interview") return "interview";
   if (/\b(simulate|simulation|gap analysis|how do i stack up)\b/.test(t)) return "simulate";

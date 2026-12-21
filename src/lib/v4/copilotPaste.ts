@@ -12,7 +12,7 @@ const section = /(?:^|\n)\s*(?:professional summary|work experience|employment h
 
 export function detectPaste(raw: string): PasteCandidate | null {
   const value = raw.trim();
-  if (value.length < 30 || isEvidenceDraftCommand(value)) return null;
+  if (value.length < 30 || isEvidenceDraftCommand(value) || /^edit list\s*:/i.test(value)) return null;
   let text = value;
   let instruction = "";
   // Split only at a visible boundary. Leave the entire candidate editable.

@@ -1,6 +1,6 @@
 import { applyReviewed, diffCv, type CvChange } from "@/lib/ai/cvDiff";
 import { previewScopedEdit } from "./scopedRefine";
-import type { CvEdit } from "./structuredCvEdit";
+import { packCvEdits, type CvEdit } from "./structuredCvEdit";
 import type { CVData } from "@/lib/cv/schema";
 import { validateEvidenceRewrite } from "@/lib/occ/evidenceRewrite";
 import type { OccAdvice, OccRecommendation } from "@/lib/occ/recommendations";
@@ -38,6 +38,19 @@ export function reviewField(cv: CVData, item: OccRecommendation) {
     ? exactCvFieldForEvidence(cv, item.cvEvidence) : null;
 }
 
+/** Return exactly the selected structured operations for persistence, not the
+ * original full batch. No partial or conflicting selection is accepted. */
+export function selectedCvEdit(source: Proposals, selection: Selection): CvEdit | null {
+  if (source.kind !== "refine" || !source.edit) return null;
+  const count = source.changes.length;
+  const picks = selection === "all" ? Array.from({ length: count }, (_, i) => i + 1).filter(n => !source.skipped?.has(n)) : selection;
+  if (!picks.length || new Set(picks).size !== picks.length || picks.some(n => !Number.isInteger(n) || n < 1 || n > count || source.skipped?.has(n))) return null;
+  if (source.edit.kind !== "batch") return picks.length === 1 && picks[0] === 1 ? source.edit : null;
+  if (source.edit.edits.length !== count) return null;
+  // Preserve planned order (important for independent appends).
+  return packCvEdits(source.edit.edits.filter((_, i) => picks.includes(i + 1)));
+}
+
 // Multi-item approval is atomic, even if two recommendations target the same field.
 export function selectedDraft(source: Proposals, selection: Selection): CVData | null {
   const { before } = source;
@@ -45,7 +58,7 @@ export function selectedDraft(source: Proposals, selection: Selection): CVData |
   const picks = selection === "all" ? Array.from({ length: count }, (_, i) => i + 1).filter(n => !source.skipped?.has(n)) : selection;
   if (!picks.length || picks.some(n => source.skipped?.has(n) || !Number.isInteger(n) || n < 1 || n > count)) return null;
   if (source.kind === "refine") {
-    if (source.edit) return picks.length === 1 && picks[0] === 1 ? previewScopedEdit(before, source.edit) : null;
+    if (source.edit) { const edit = selectedCvEdit(source, selection); return edit ? previewScopedEdit(before, edit) : null; }
     const rejected = source.changes.filter((_, i) => !picks.includes(i + 1)).map(c => c.id);
     const next = applyReviewed(before, source.after, rejected);
     return diffCv(before, next).length === picks.length ? next : null;

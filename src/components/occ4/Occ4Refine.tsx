@@ -3,7 +3,7 @@
 import { useContext, useState } from "react";
 import { LiveDraft } from "./Occ4Versions";
 import type { CVData } from "@/lib/cv/schema";
-import { scopedRewriteApplied } from "@/lib/v4/scopedEditPreview";
+import { scopedOperationApplied, scopedRewriteApplied } from "@/lib/v4/scopedEditPreview";
 import type { CvEdit } from "@/lib/v4/structuredCvEdit";
 import { diffCv, type CvChange } from "@/lib/ai/cvDiff";
 import { CopilotCard } from "@/components/ui/CopilotCard";
@@ -34,7 +34,8 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
   const [rejected, setRejected] = useState(() => new Set(changes.filter((_, i) => exclusions?.has(i + 1)).map(c => c.id)));
   const current = useContext(LiveDraft);
   const edits = current ? diffCv(before, current) : [];
-  const appliedIds = new Set(changes.filter(c => edit && current ? scopedRewriteApplied(current, edit) : edits.some(e =>
+  const appliedIds = new Set(changes.filter((c, i) => edit && current ? edit.kind === "batch"
+    ? !!edit.edits[i] && scopedOperationApplied(before, current, edit.edits[i]) : scopedRewriteApplied(current, edit) : edits.some(e =>
     e.id === c.id && JSON.stringify(e.after) === JSON.stringify(c.after))).map(c => c.id));
   const applied = appliedIds.size > 0;
   const [conflict, setConflict] = useState(false);
@@ -52,7 +53,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
   }
 
   return (
-    <CopilotCard title={voice ? "Tone rewrite — suggested edits" : targeted ? "Refine — tailored to the JD" : "Refine — suggested edits"} icon={<Spark />} tag={`${changes.length} change${changes.length === 1 ? "" : "s"}`}>
+    <CopilotCard title={edit?.kind === "batch" ? "Scoped edits — review changes" : voice ? "Tone rewrite — suggested edits" : targeted ? "Refine — tailored to the JD" : "Refine — suggested edits"} icon={<Spark />} tag={`${changes.length} change${changes.length === 1 ? "" : "s"}`}>
       <p className="occ4-advice-summary">
         Review each change, drop any you don&rsquo;t want, then apply the
         rest to your working draft.
@@ -72,7 +73,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
             </button>
           </div>
           {c.evidence && <p className="occ4-advice-summary">Your confirmed facts: {c.evidence}</p>}
-          <Diff oldText={c.before.join("\n")} newText={c.after.join("\n")} why={c.evidence ? "Based on the facts you supplied. Verify the wording." : "Fact-grounded — rephrases evidence already in your CV."} />
+          <Diff oldText={c.before.join("\n")} newText={c.after.join("\n")} grounded={edit?.kind !== "batch" || !!c.evidence} why={c.evidence ? "Based on the facts you supplied. Verify the wording." : edit?.kind === "batch" ? "Review this individual change before applying." : "Fact-grounded — rephrases evidence already in your CV."} />
         </div>
       ))}
       <div className="occ4-rec-apply">
@@ -86,7 +87,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
       </div>
       {conflict && <p role="alert">{voice ? "Your CV or job has changed. Preview the tone rewrite again before applying these changes." : "Your draft has changed. Run Refine again before applying these changes."}</p>}
       <p className="occ4-disclaimer">
-        {changes.some(c => c.evidence) ? "New achievements use your supplied facts, not the job description. Verify each claim before saving." : voice ? "Tone rewrite is intended to change wording only. Verify each claim before saving." : <>Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
+        {edit?.kind === "batch" ? "Only selected edits will be applied. Verify every change." : changes.some(c => c.evidence) ? "New achievements use your supplied facts, not the job description. Verify each claim before saving." : voice ? "Tone rewrite is intended to change wording only. Verify each claim before saving." : <>Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
         already in your CV. Verify before saving.</>}
       </p>
     </CopilotCard>
