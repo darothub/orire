@@ -1854,9 +1854,13 @@ test.describe("v4 Copilot", () => {
     await expect(panel.getByRole("log", { name: "Conversation messages" })).toContainText("Refine — suggested edits");
     const apply = panel.getByRole("button", { name: "Apply 1 change", exact: true });
     await expect(apply).toBeVisible();
+    await expect(panel.locator(".occ4-rec .or-diff__old")).toHaveText("Developed payment services using Java.");
+    await expect(panel.locator(".occ4-rec .or-diff__new")).toHaveText("Developed Java payment services.");
     await apply.click();
     const approval = panel.getByRole("region", { name: "Confirm CV changes" });
-    await expect(approval).toContainText("Developed Java payment services.");
+    await expect(approval).toContainText("Experience · Example · bullet 2");
+    await expect(approval.locator(".or-diff__old")).toHaveText("Developed payment services using Java.");
+    await expect(approval.locator(".or-diff__new")).toHaveText("Developed Java payment services.");
     expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
     await testInfo.attach("scoped-bullet-review-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await approval.getByRole("button", { name: "Approve and update Studio" }).click();
@@ -1865,15 +1869,77 @@ test.describe("v4 Copilot", () => {
     await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(expected);
     await expect(paper).toContainText(expected.experience[0].highlights[1]);
     await ask("Add bullet to Example: Automated build checks.");
-    await expect(approval).toContainText("Automated build checks.");
+    await expect(approval.locator(".or-diff__old")).toHaveText("Not present");
+    await expect(approval.locator(".or-diff__new")).toHaveText("Automated build checks.");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await testInfo.attach("scoped-item-append-preview-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1280, height: 900 });
     await approval.getByRole("button", { name: "Approve and update Studio" }).click();
     expected.experience[0].highlights.push("Automated build checks.");
     await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(expected);
     await expect(paper).toContainText("Automated build checks.");
+    await expect(panel.locator(".occ4-applied")).toHaveCount(1);
     expect(requests).toBe(1);
     expect(await db.documentRevision.count({ where: { documentId: doc.id, source: "copilot" } })).toBe(2);
     await page.setViewportSize({ width: 390, height: 844 });
     await testInfo.attach("scoped-bullet-append-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
+  test("explicit entry lifecycle requires approval and preserves unrelated Studio content", async ({ page, db, e2eUser }, testInfo) => {
+    test.setTimeout(60_000);
+    const cv = structuredClone(sampleCV);
+    cv.skills = [
+      { id: "lifecycle-backend", category: "Backend", items: ["Java", "Java", "Kotlin"] },
+      { id: "lifecycle-tools", category: "Tools", items: ["Kotlin", "Git"] },
+      { id: "lifecycle-other", category: "Other", items: ["SQL"] },
+    ];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Entry lifecycle", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText(cv.basics.fullName);
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Career Copilot" });
+    const input = panel.getByRole("textbox", { name: "Message the Career Copilot" });
+    const approval = panel.getByRole("region", { name: "Confirm CV changes" });
+    const ask = async (value: string) => { await input.fill(value); await input.press("Enter"); };
+    const read = async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data;
+    const approve = async () => { await approval.getByRole("button", { name: "Approve and update Studio" }).click(); await expect(approval).toHaveCount(0); };
+    await ask("Deduplicate skills in Backend");
+    await panel.getByRole("button", { name: "Use active Studio CV" }).click();
+    await expect(approval).toContainText("remove exact duplicates");
+    expect(await read()).toEqual(cv);
+    await approval.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(await read()).toEqual(cv);
+    await ask("Deduplicate skills in Backend");
+    await expect(approval).toContainText("remove exact duplicates");
+    await approve();
+    const expected = structuredClone(cv);
+    expected.skills[0].items = ["Java", "Kotlin"];
+    await expect.poll(read).toEqual(expected);
+    await ask("Merge skill group Tools into Backend");
+    await expect(approval).toContainText("Merge skill groups");
+    await approve();
+    expected.skills[0].items.push("Git");
+    expected.skills.splice(1, 1);
+    await expect.poll(read).toEqual(expected);
+    await ask("Add project: Portfolio | Creator");
+    await expect(approval).toContainText("Add Project · Portfolio");
+    await expect(approval.locator(".or-diff__old")).toHaveText("Not present");
+    await testInfo.attach("scoped-entry-create-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await approve();
+    await expect.poll(async () => (await read() as unknown as typeof cv).projects).toHaveLength(cv.projects.length + 1);
+    const created = (await read() as unknown as typeof cv).projects.at(-1)!;
+    expect(created).toEqual({ id: expect.any(String), name: "Portfolio", role: "Creator", highlights: [] });
+    expected.projects.push(created);
+    expect(await read()).toEqual(expected);
+    await ask("Remove project Portfolio");
+    await expect(approval).toContainText("Remove Project · Portfolio");
+    await expect(approval.locator(".or-diff__new")).toHaveText("Removed");
+    await approve();
+    expected.projects.pop();
+    await expect.poll(read).toEqual(expected);
+    expect(await db.documentRevision.count({ where: { documentId: doc.id, source: "copilot" } })).toBe(4);
   });
 
   test("full CV Refine applies only accepted changes and refuses stale proposals", async ({ page }, testInfo) => {

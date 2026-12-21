@@ -61,5 +61,7 @@ describe("scoped bullet refinement", () => {
     if (result.kind !== "changes") return;
     expect(result.after).toEqual({ ...full, experience: [{ ...full.experience[0], highlights: ["Built reports using SQL.", "Developed Java payment services."] }] });
     expect(result.edit).toMatchObject({ action: "replace", index: 1, entryId: "e1" });
+    expect(result.changes).toHaveLength(1);
+    expect(result.changes[0]).toMatchObject({ label: "Experience · Example · bullet 2", before: ["Developed payment services using Java."], after: ["Developed Java payment services."] });
   });
 });

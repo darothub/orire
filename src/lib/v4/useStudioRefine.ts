@@ -5,6 +5,8 @@ import { applyReviewed, type CvChange } from "@/lib/ai/cvDiff";
 import type { CVData } from "@/lib/cv/schema";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
+import type { CvEdit } from "./structuredCvEdit";
+import { previewScopedEdit } from "./scopedRefine";
 import { runRefine } from "./refineRun";
 import { useIsRunning } from "@/lib/store/runStore";
 import { getStorageScopeState, type StorageScopeState } from "@/lib/store/applyStorageScope";
@@ -16,6 +18,7 @@ interface Review {
   before: CVData;
   after: CVData;
   changes: CvChange[];
+  edit?: CvEdit;
   target: ReturnType<typeof useTargetStore.getState>;
   scope: StorageScopeState;
 }
@@ -42,7 +45,9 @@ export function useStudioRefine() {
   const [message, setMessage] = useState("");
 
   const hasJob = jd.trim().length > 0;
-  const selectedCv = useMemo(() => review ? applyReviewed(review.before, review.after, skipped) : null, [review, skipped]);
+  const selectedCv = useMemo(() => review ? review.edit
+    ? skipped.has(review.changes[0].id) ? review.before : previewScopedEdit(review.before, review.edit)
+    : applyReviewed(review.before, review.after, skipped) : null, [review, skipped]);
 
   async function run(guidance?: TaskGuidance) {
     if (running) return;

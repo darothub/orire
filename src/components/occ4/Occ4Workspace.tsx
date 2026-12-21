@@ -915,7 +915,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       const result: Proposals = { kind: "refine", skipped: new Set(), before, after, changes, edit };
       setProposals(result);
       remember("refine", guidance, JSON.stringify(changes.map(c => ({ field: c.label, wording: c.after }))));
-      push(<CardRow><Occ4Refine exclusions={result.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} before={before} targeted={roleReady} changes={changes}
+      push(<CardRow><Occ4Refine exclusions={result.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} before={before} targeted={roleReady} changes={changes} edit={edit}
         onApply={rejected => approve(result, changes.flatMap((c, i) => rejected.has(c.id) ? [] : [i + 1]))} /></CardRow>);
     } finally {
       setRunning(false);
@@ -1872,7 +1872,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (intent === "refine") {
       if (draft) {
         const explicit = explicitCvEdit(draft, text);
-        if (explicit.kind === "clarify") return sayBot("Identify exactly one CV entry and provide the new wording. For example: Add bullet to Mastercard: your achievement, or Set education University degree to BSc.");
+        if (explicit.kind === "clarify") return sayBot("Identify exactly one CV entry and provide the required details. Examples: Add bullet to Mastercard: your achievement; Add education: University | BSc; Remove bullet 2 from Mastercard; Deduplicate skills in Backend.");
         if (explicit.kind === "edit") {
           const after = previewScopedEdit(draft, explicit.edit);
           if (!after) return sayBot("That edit did not match the current CV or would make no change.");
@@ -2240,7 +2240,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
             <section className={confirmation.restore ? "occ4-context occ4-restore-confirmation" : "occ4-context"} aria-label="Confirm CV changes">
               <b>{confirmation.restore ? confirmation.restore.preview.direction === "undo" ? "Review undo of saved change" : "Review redo of saved change" : confirmation.path ? "Review changes to your active Studio CV" : "Review selected edits"}</b>
               {confirmation.restore && <small>{confirmation.restore.preview.source === "studio" ? "Studio" : "Copilot"} edit · {new Date(confirmation.restore.preview.createdAt).toLocaleString()}</small>}
-              {confirmation.before !== confirmation.after && <VersionDiff before={confirmation.before} after={confirmation.after} />}
+              {confirmation.before !== confirmation.after && <VersionDiff before={confirmation.before} after={confirmation.after} edit={confirmation.edit} />}
               {confirmation.template && <p>Template: {templateId} → {confirmation.template}</p>}
               {confirmation.restore ? <small>Approval restores the exact saved content and updates this CV, including any shared link.</small> : confirmation.path && <small>Approval updates Studio, including any shared link to this CV.</small>}
               <div className="occ4-context-actions">
