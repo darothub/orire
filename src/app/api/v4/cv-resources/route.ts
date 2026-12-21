@@ -1,3 +1,4 @@
+import { isCvEdit } from "@/lib/v4/structuredCvEdit";
 import { expectedActorMatches } from "@/shared/requestActor";
 import { NextResponse } from "next/server";
 import { documents } from "@/composition/documents";
@@ -76,12 +77,19 @@ export async function PATCH(request: Request) {
   const actor = await requireV4User();
   if (!actor || request.headers.get("x-orire-actor") !== actor.userId) return send({ error: "Not available" }, 403);
   const params = new URL(request.url).searchParams;
+  const scoped = params.get("scopedEdit") === "true";
   const linked = params.get("approvedEdit") === "true";
   const restoring = params.get("restore") === "true";
-  if ((linked || restoring) && !v4AiEnabled()) return send({ error: "Not available" }, 403);
+  if ((linked || restoring || scoped) && !v4AiEnabled()) return send({ error: "Not available" }, 403);
   const b = await body(request, linked ? 750000 : 250000);
   if (!b || (b.conversationId !== undefined && (typeof b.conversationId !== "string" || !b.conversationId || b.conversationId.length > 100))) return invalid();
   const conversationId = typeof b.conversationId === "string" ? b.conversationId : undefined;
+  if (scoped) {
+    if (linked || restoring || !isResourceRef(b.expected) || !isCvEdit(b.edit)) return invalid();
+    const result = await documents.applyStructuredCvResourceEdit(actor.userId, b.expected, b.edit, conversationId);
+    return result.ok ? send(result) : send(result, result.reason === "not-found" ? 404 :
+      result.reason === "invalid" ? 400 : result.reason === "no-change" ? 422 : 409);
+  }
   if (restoring) {
     if (linked || !isResourceRef(b.expected) || !isRestoreDirection(b.direction) ||
       typeof b.targetRevisionId !== "string" || !b.targetRevisionId || b.targetRevisionId.length > 100 || typeof b.linked !== "boolean") return invalid();

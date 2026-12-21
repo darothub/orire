@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import type { CVData } from "@/lib/cv/schema";
 import { isCvContent, sameCvContent, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult, type RestoreDirection, type RevisionPreviewResult } from "@/lib/v4/cvResource";
+import { applyCvEdit, type CvEdit } from "@/lib/v4/structuredCvEdit";
 import { revisionTarget } from "@/lib/v4/revisionStack";
 import { appendDocumentRevision, nextVersion } from "./documentHistory";
 import { documentTransaction, resolveActiveDocument } from "./activeDocument";
@@ -42,6 +43,30 @@ export function updateCvResource(userId: string, expected: CvResourceRef, conten
     });
     await appendDocumentRevision(tx, userId, row, updated, "copilot", conversationId);
     return { ok: true, resource: resource(updated) };
+  });
+}
+
+/**
+ * Apply a single scoped CV edit to an owned resource at an exact revision.
+ * The client never supplies the replacement CV snapshot; the server computes
+ * the mutation inside the same transaction that records its revision.
+ */
+export function applyStructuredCvResourceEdit(
+  userId: string, expected: CvResourceRef, edit: CvEdit, conversationId?: string,
+): Promise<CvResourceResult | { ok: false; reason: "invalid" | "no-change" }> {
+  return documentTransaction(async tx => {
+    const row = await tx.document.findUnique({ where: { id: expected.id, userId }, select });
+    if (!row) return missing;
+    if (!matches(row, expected)) return conflict;
+    const planned = applyCvEdit({ data: resource(row).data, template: row.template }, edit);
+    if (!planned.ok) return planned;
+    if (!isCvContent(planned.content)) return { ok: false, reason: "invalid" } as const;
+    const updated = await tx.document.update({
+      where: { id: row.id, userId }, select,
+      data: { data: planned.content.data as unknown as Prisma.InputJsonValue, updatedAt: nextVersion(row) },
+    });
+    await appendDocumentRevision(tx, userId, row, updated, "copilot", conversationId);
+    return { ok: true, resource: resource(updated) } as const;
   });
 }
 
