@@ -86,3 +86,39 @@ revision of non-bullet fields and skill items; ambiguous target selection and
 explicit multi-target edits; semantic or cross-entry merging with individual
 review; additional parity and acceptance evaluation. The approved visual
 design and shared revision history remain unchanged.
+
+## Batch 6 — evidence-grounded targeted AI editing
+
+A new achievement is never generated from an employer name or job description
+alone. Ask `Draft bullet for Employer` or `Draft bullet for Project` to
+collect evidence; Copilot asks the user to confirm the action, tools, outcome
+and any figures they actually know. Respond with the self-contained command
+`Draft bullet for Employer: I reduced build time by 30% using Java.`.
+The same command works in Studio Refine's instruction field. The explicit
+`Add bullet to Employer: exact wording` operation remains unmetered and
+does not invoke AI.
+
+Other supported single-target commands:
+- `Improve education University details` (existing wording only).
+- `Format education University degree`, `Format certification AWS Certified Developer name`,
+  `Format project Orire role`, `Format skill Java in Backend`,
+  `Format skill group Backend category`, `Format contact link Portfolio label`.
+- Existing numbered/quoted experience and project bullet refinement remains
+  available. Missing or ambiguous named targets are clarified, not guessed.
+
+The new single-evidence Refine mode uses the existing authorization, quota,
+provider failover and rate-limit path. It sends only a bounded evidence fragment,
+not the full CV, JD or previous conversation. The provider returns one value
+and cannot select a target. Server and client reject extra output fields,
+new or dropped substantive terms and changed quantitative strings. Factual
+identifiers (credentials, skill names, roles, labels) permit case/whitespace
+normalization only; actual new facts use the explicit editing commands.
+The lexical guard may reject good paraphrases and cannot prove semantic
+equivalence, so the original facts remain visible and user approval mandatory.
+All updates use one deterministic operation with current-reference/revision
+checks and preserve sibling records. No schema or rollout changes.
+
+Remaining: richer in-conversation target/evidence collection (guided choices
+rather than self-contained commands), multi-target approvals, semantic
+duplicate merging and broader profession-diverse factual evaluation. Do not
+claim automatic verification of career claims: users confirm their own facts.

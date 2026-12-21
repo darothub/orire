@@ -11,7 +11,7 @@
 
 import type { CVData } from "@/lib/cv/schema";
 
-export type CvChangeKind = "title" | "summary" | "experience" | "project" | "skills";
+export type CvChangeKind = "title" | "summary" | "experience" | "project" | "skills" | "scoped";
 
 export interface CvChange {
   /** Stable id: "title" | "summary" | "exp:<i>" | "prj:<i>" | "skills". */
@@ -23,6 +23,8 @@ export interface CvChange {
   before: string[];
   /** Proposed lines. */
   after: string[];
+  /** Explicit candidate-supplied evidence for a new achievement. */
+  evidence?: string;
 }
 
 function clone<T>(v: T): T {

@@ -81,8 +81,14 @@ export function scopedEditPreview(before: CVData, after: CVData, edit: CvEdit): 
 /** A later edit to an unrelated sibling must not make an already applied
  * single-item proposal appear actionable again. Undo restores the old value. */
 export function scopedRewriteApplied(current: CVData, edit: CvEdit): boolean {
-  if (edit.kind !== "list-item" || edit.action !== "replace") return false;
+  if (edit.kind === "set-field" && edit.section === "basics") return current.basics[edit.field] === edit.value && edit.expectedValue !== edit.value;
+  if (edit.kind === "set-field" || edit.kind === "set-link") {
+    const row = entry(current, edit.kind === "set-link" ? "links" : edit.section, edit.entryId);
+    return row?.[edit.field] === edit.value && edit.expectedValue !== edit.value;
+  }
+  if (edit.kind !== "list-item" || (edit.action !== "replace" && edit.action !== "append")) return false;
   const row = entry(current, edit.section, edit.entryId);
   const values = row?.[edit.list];
+  if (edit.action === "append") return Array.isArray(values) && values.includes(edit.value);
   return Array.isArray(values) && typeof edit.value === "string" && edit.value !== edit.expectedValue && values[edit.index] === edit.value;
 }

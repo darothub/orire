@@ -59,17 +59,23 @@ export function guidanceFor(intent: ChatIntent, text: string, last?: LastResult)
   return { instruction, previousInstruction: last.instruction, previousResult: last.result.slice(0, RESULT_MAX) };
 }
 
+/** Inline user-confirmed facts are instruction payload, not a pasted JD/CV. */
+export function isEvidenceDraftCommand(text: string): boolean {
+  return /^(?:(?:please|can you|could you)\s+)?(?:draft|generate|suggest|write|create|add|append|insert)\s+(?:(?:a|new|another)\s+)*(?:bullet(?: point|in)?|achievement)\b/i.test(text.trim());
+}
+
 // General questions and ambiguous requests go to conversational chat.
 export function classify(text: string, previous?: ChatIntent): Intent {
   const t = text.trim().toLowerCase().replaceAll("’", "'");
   if (/^(?:why|how (?:do|can|should) i|what (?:is|are)|explain|should i)\b/.test(t)) return "default";
   if (/\b(?:do not|don't|never) (?:rewrite|refine|save|export)\b/.test(t)) return /\breview\b/.test(t) ? "review" : "default";
+  if (isEvidenceDraftCommand(text)) return "refine";
   if (/\bcover[ -]letter\b/.test(t)) return "cover";
   if (/\b(?:mock interview|interview (?:me|practice|coach)|practi[cs]e .*interview|conduct .*interview|start .*interview)\b/.test(t) || t === "interview") return "interview";
   if (/\b(simulate|simulation|gap analysis|how do i stack up)\b/.test(t)) return "simulate";
   if (/\b(keyword coverage|check keywords|match my cv|compare my cv)\b/.test(t)) return "match";
   if (/\b(review|critique|assess)\b/.test(t) && !/\b(rewrite|refine)\b/.test(t)) return "review";
-  if (/\b(refine|rewrite|tailor|rephrase|revise)\b/.test(t) || /\b(improve|edit|update|set|change|replace|add|append|insert|remove|delete|move|merge|create|deduplicate|shorten)\b.*\b(summary|headline|experience|bullet(?:in)?s?|skills?|projects?|education|certifications?|contact link)\b/.test(t)) return "refine";
+  if (/\b(refine|rewrite|tailor|rephrase|revise)\b/.test(t) || /\b(improve|edit|update|set|change|replace|add|append|insert|remove|delete|move|merge|create|deduplicate|shorten|draft|generate|suggest|write|format|polish)\b.*\b(summary|headline|experience|bullet(?:in)?s?|achievements?|skills?|projects?|education|certifications?|contact link)\b/.test(t)) return "refine";
   if (/\b(templates?|change layout)\b/.test(t)) return "template";
   if (/\b(track applications|my applications|application tracker|kanban)\b/.test(t)) return "applications";
   if (/\b(export|download|copy as text)\b/.test(t)) return "export";

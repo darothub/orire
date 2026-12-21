@@ -6,6 +6,8 @@ import type { TaskGuidance } from "@/lib/ai/taskGuidance";
 import { bulletRewriteEdit, focusedBulletInput, previewScopedEdit, resolveBulletScope } from "./scopedRefine";
 import type { CvEdit } from "./structuredCvEdit";
 import { scopedEditPreview } from "./scopedEditPreview";
+import { resolveEvidenceEdit } from "./evidenceScopedEdit";
+import { scopedRewriteValue } from "@/lib/ai/scopedRewrite";
 import { refineScope } from "./copilotTask";
 import { applyReviewed, diffCv, type CvChange } from "@/lib/ai/cvDiff";
 import type { CVData } from "@/lib/cv/schema";
@@ -35,12 +37,14 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
         const now = getStorageScopeState();
         return now.generation === account.generation && now.ready === account.ready && now.userId === account.userId;
       };
-      if (/^(?:please |can you |could you )?(?:add|append|insert|delete|remove|move|merge|create|deduplicate)\b/i.test(guidance?.instruction ?? "")) {
+      const targeted = resolveEvidenceEdit(before, guidance?.instruction ?? "");
+      if (targeted.kind === "clarify") return { kind: "stopped", message: targeted.message };
+      if (targeted.kind !== "edit" && /^(?:please |can you |could you )?(?:add|append|insert|delete|remove|move|merge|create|deduplicate)\b/i.test(guidance?.instruction ?? "")) {
         return { kind: "stopped", message: "For an addition or removal, specify the exact entry and wording in Copilot or use the Studio editor. No existing content was changed." };
       }
-      const focus = resolveBulletScope(before, guidance?.instruction ?? "", guidance?.previousInstruction);
+      const focus = targeted.kind === "edit" ? { kind: "general" as const } : resolveBulletScope(before, guidance?.instruction ?? "", guidance?.previousInstruction);
       if (focus.kind === "clarify") return { kind: "stopped", message: "Please identify one bullet by its exact text, or name the employer or project and bullet number. To add a bullet, provide its exact wording in Copilot: Add bullet to Employer: your wording." };
-      const scope = focus.kind === "bullet" ? undefined : refineScope(before, guidance);
+      const scope = targeted.kind === "edit" || focus.kind === "bullet" ? undefined : refineScope(before, guidance);
       const input = focus.kind === "bullet" ? focusedBulletInput(before, focus.target) : before;
       const task = focus.kind === "bullet" ? { instruction: `Rewrite only the isolated bullet at ${focus.target.section} ref ${focus.target.ref}. Return exactly one highlight for that entry, using only its existing facts and substantive words. ` + (guidance?.instruction ?? "").slice(0, 700) } : guidance;
       if (scope?.size === 0) return { kind: "stopped", message: "Which section should I refine? Name a summary, headline, skill section, employer or project from your CV." };
@@ -54,13 +58,27 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
       const response = await fetchForActor(actorId ?? account.userId, "/api/ai/refine", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, model, jobDescription, cv: input, runToken: authz.token, facts: [], guidance: task, general: jobDescription === "" }),
+        body: JSON.stringify(targeted.kind === "edit"
+          ? { provider, model, jobDescription: "", general: true, runToken: authz.token, scoped: targeted.request }
+          : { provider, model, jobDescription, cv: input, runToken: authz.token, facts: [], guidance: task, general: jobDescription === "" }),
         cache: "no-store",
       });
       const data = await response.json();
       if (!sameAccount()) return { kind: "stopped", message: "Your account changed. Start again in the current workspace." };
       if (!data?.ok || !data.raw) {
         return { kind: "stopped", message: typeof data?.error?.message === "string" ? data.error.message : "Couldn’t refine the CV. Try again in a moment." };
+      }
+      if (targeted.kind === "edit") {
+        const value = scopedRewriteValue(targeted.request, data.raw);
+        const edit = value ? targeted.makeEdit(value) : null;
+        const after = edit && previewScopedEdit(before, edit);
+        const preview = edit && after && scopedEditPreview(before, after, edit);
+        if (!edit || !after || !preview) return { kind: "none", message: "No safe improvement was returned. Your CV is unchanged." };
+        const newAchievement = targeted.request.mode === "achievement";
+        return { kind: "changes", before, after, edit, changes: [{
+          id: "scoped", kind: "scoped", label: preview.label, before: [preview.oldText || "Not present"], after: [preview.newText],
+          ...(newAchievement ? { evidence: targeted.request.evidence } : {}),
+        }] };
       }
       const patch = parseModelJSON(data.raw);
       if (focus.kind === "bullet") {

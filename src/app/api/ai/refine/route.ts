@@ -12,6 +12,7 @@ import { NextResponse } from "next/server";
 import type { CVData } from "@/lib/cv/schema";
 import { sanitizePromptFacts } from "@/lib/tailor/facts";
 import { PATCH_SYSTEM, buildPatchPrompt } from "@/lib/ai/prompt";
+import { SCOPED_REWRITE_SYSTEM, validScopedRewrite, scopedRewriteValue } from "@/lib/ai/scopedRewrite";
 import { PROVIDERS, type ProviderId, type RefineResponse } from "@/lib/ai/types";
 import { runProvider, DETERMINISTIC, type ProviderCall } from "@/lib/ai/server/providerCall";
 import { serverKeyFor, notConfiguredMessage } from "@/lib/ai/server/serverKey";
@@ -28,6 +29,7 @@ export const runtime = "nodejs";
 
 interface Body {
   guidance?: TaskGuidance;
+  scoped?: unknown;
   provider?: ProviderId;
   model?: string;
   jobDescription?: string;
@@ -53,7 +55,7 @@ export async function POST(req: Request) {
   // token's authorized set) so a two-assistant comparison actually runs two
   // different providers instead of being silently collapsed onto one. The model
   // is plan-gated by modelAllowedOnPlan further down.
-  const provider = body.provider;
+  const provider = body?.provider;
   if (!provider || !(provider in PROVIDERS)) {
     return NextResponse.json(fail("openai", "Unknown assistant."), { status: 400 });
   }
@@ -68,7 +70,11 @@ export async function POST(req: Request) {
   if (!fakeAiFor(provider) && !apiKey) {
     return NextResponse.json(fail(provider, notConfiguredMessage(provider), 503), { status: 200 });
   }
-  if (!body.cv) {
+  const scoped = body.scoped === undefined ? undefined : validScopedRewrite(body.scoped) ? body.scoped : null;
+  if (scoped === null || scoped && (body.cv !== undefined || body.guidance !== undefined || body.facts !== undefined || body.jobDescription !== "" || body.general !== true)) {
+    return NextResponse.json(fail(provider, "Invalid single-evidence request."), { status: 400 });
+  }
+  if (!scoped && !body.cv) {
     return NextResponse.json(fail(provider, "Missing CV data."), { status: 400 });
   }
   const general = body.general === true && body.jobDescription === "";
@@ -120,15 +126,16 @@ export async function POST(req: Request) {
     );
   }
 
-  const user = buildPatchPrompt(body.cv, body.jobDescription!, sanitizePromptFacts(body.facts)) + guidancePrompt(body.guidance);
-  const system = (body.guidance ? PATCH_SYSTEM + "\n" + GUIDANCE_POLICY + " Limit the patch to the requested sections and entries. Omit unchanged fields." : PATCH_SYSTEM)
+  const user = scoped ? JSON.stringify(scoped) : buildPatchPrompt(body.cv!, body.jobDescription!, sanitizePromptFacts(body.facts)) + guidancePrompt(body.guidance);
+  const system = scoped ? SCOPED_REWRITE_SYSTEM : (body.guidance ? PATCH_SYSTEM + "\n" + GUIDANCE_POLICY + " Limit the patch to the requested sections and entries. Omit unchanged fields." : PATCH_SYSTEM)
     + (general ? " No job description is supplied. Improve clarity, concision and impact using the CV alone. Ignore role matching and never invent a target role or new facts." : "");
 
   // One provider attempt on orire's managed key (or the dev mock). The prompt
   // is provider-agnostic and deterministic, so a failover produces a comparable,
   // identically fact-grounded patch.
   const callOnce = async (p: ProviderId, m: string): Promise<ProviderCall> => {
-    if (fakeAiFor(p)) return { ok: true, content: fakeRefinePatch(body.cv!, body.jobDescription!) };
+    if (fakeAiFor(p)) return { ok: true, content: scoped
+      ? JSON.stringify({ value: scoped.evidence.trim().replace(/\s+/g, " ") }) : fakeRefinePatch(body.cv!, body.jobDescription!) };
     const key = serverKeyFor(p);
     if (!key) return { ok: false, status: 503, body: notConfiguredMessage(p) };
     return runProvider({ provider: p, apiKey: key, model: m, system, user, opts: DETERMINISTIC });
@@ -186,7 +193,7 @@ export async function POST(req: Request) {
         ok: true,
         provider,
         model: served.model,
-        raw: served.call.content,
+        raw: scoped ? JSON.stringify({ value: scopedRewriteValue(scoped, served.call.content) ?? "" }) : served.call.content,
         ...(fellBack ? { servedBy: served.provider } : {}),
       } as RefineResponse,
       { status: 200 }

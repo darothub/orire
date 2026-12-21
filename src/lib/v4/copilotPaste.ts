@@ -1,5 +1,5 @@
 import { looksLikeCV, looksLikeJobDescription } from "@/lib/occ/document-validation";
-import type { AttachmentKind } from "./copilotTask";
+import { isEvidenceDraftCommand, type AttachmentKind } from "./copilotTask";
 
 export type PasteCandidate = { kind: AttachmentKind; text: string; instruction: string };
 
@@ -12,7 +12,7 @@ const section = /(?:^|\n)\s*(?:professional summary|work experience|employment h
 
 export function detectPaste(raw: string): PasteCandidate | null {
   const value = raw.trim();
-  if (value.length < 30) return null;
+  if (value.length < 30 || isEvidenceDraftCommand(value)) return null;
   let text = value;
   let instruction = "";
   // Split only at a visible boundary. Leave the entire candidate editable.
