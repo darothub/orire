@@ -69,7 +69,7 @@ export function classify(text: string, previous?: ChatIntent): Intent {
   if (/\b(simulate|simulation|gap analysis|how do i stack up)\b/.test(t)) return "simulate";
   if (/\b(keyword coverage|check keywords|match my cv|compare my cv)\b/.test(t)) return "match";
   if (/\b(review|critique|assess)\b/.test(t) && !/\b(rewrite|refine)\b/.test(t)) return "review";
-  if (/\b(refine|rewrite|tailor|rephrase|revise)\b/.test(t) || /\b(improve|edit|update|set|change|replace|add|append|insert|remove|delete|move|merge|shorten)\b.*\b(summary|headline|experience|bullet(?:in)?s?|skills?|projects?|education|certifications?|contact link)\b/.test(t)) return "refine";
+  if (/\b(refine|rewrite|tailor|rephrase|revise)\b/.test(t) || /\b(improve|edit|update|set|change|replace|add|append|insert|remove|delete|move|merge|create|deduplicate|shorten)\b.*\b(summary|headline|experience|bullet(?:in)?s?|skills?|projects?|education|certifications?|contact link)\b/.test(t)) return "refine";
   if (/\b(templates?|change layout)\b/.test(t)) return "template";
   if (/\b(track applications|my applications|application tracker|kanban)\b/.test(t)) return "applications";
   if (/\b(export|download|copy as text)\b/.test(t)) return "export";

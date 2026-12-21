@@ -52,3 +52,37 @@ linked saved Studio CV, mocked AI and real persistence; it verifies the
 original data before approval, the complete post-edit content, append without
 replacement, and two Copilot revisions, with desktop/mobile evidence.
 Authoritative acceptance requires full branch CI and PR integration gate.
+
+## Batch 5 — scoped previews and explicit entry lifecycle
+
+The existing Refine review and linked-CV confirmation now display only the
+target item (or the explicitly selected groups for a merge). A narrow preview
+is allowed only if the entire candidate matches the deterministic operation;
+otherwise the full diff is retained. A previously applied bullet rewrite
+remains marked applied after an unrelated append, and undo checks the target
+value. Studio Refine uses the same deterministic selected-edit application.
+
+Copilot supports explicit commands, with a review before committing:
+
+- `Add education: College | MSc`, `Add experience: Employer | Role`,
+  `Add project: Portfolio | Creator`, `Add certification: Name | Issuer`,
+  `Add skill group: Backend | Java, Kotlin`, `Add contact link: Portfolio | https://example.com`
+- `Remove project Portfolio`, `Remove bullet 2 from Employer`,
+  `Move bullet 2 to 1 in Employer`, `Replace bullet 2 in Employer with ...`,
+  `Remove skill Java from Backend`.
+- `Deduplicate bullets in Employer`, `Deduplicate skills in Backend`,
+  `Merge skill group Tools into Backend`.
+
+Create uses only explicit user facts and new IDs. Remove and merge validate
+the selected entries and dedup validates the entire selected list. Duplicate
+removal is exact-string only and preserves first occurrence and ordering;
+merging skill groups preserves all distinct skills, with the destination
+group's identity and ordering first. It does not merge unrelated career
+records or infer missing facts. Linked writes still use ownership,
+revision and deterministic after-state checks; no migration is needed.
+
+Remaining: grounded AI-assisted additions with evidence gathering; AI
+revision of non-bullet fields and skill items; ambiguous target selection and
+explicit multi-target edits; semantic or cross-entry merging with individual
+review; additional parity and acceptance evaluation. The approved visual
+design and shared revision history remain unchanged.

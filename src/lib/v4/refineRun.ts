@@ -5,6 +5,7 @@ import { parseModelJSON, factGround } from "@/lib/ai/guardrails";
 import type { TaskGuidance } from "@/lib/ai/taskGuidance";
 import { bulletRewriteEdit, focusedBulletInput, previewScopedEdit, resolveBulletScope } from "./scopedRefine";
 import type { CvEdit } from "./structuredCvEdit";
+import { scopedEditPreview } from "./scopedEditPreview";
 import { refineScope } from "./copilotTask";
 import { applyReviewed, diffCv, type CvChange } from "@/lib/ai/cvDiff";
 import type { CVData } from "@/lib/cv/schema";
@@ -34,7 +35,7 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
         const now = getStorageScopeState();
         return now.generation === account.generation && now.ready === account.ready && now.userId === account.userId;
       };
-      if (/^(?:please |can you |could you )?(?:add|append|insert|delete|remove|move|merge)\b/i.test(guidance?.instruction ?? "")) {
+      if (/^(?:please |can you |could you )?(?:add|append|insert|delete|remove|move|merge|create|deduplicate)\b/i.test(guidance?.instruction ?? "")) {
         return { kind: "stopped", message: "For an addition or removal, specify the exact entry and wording in Copilot or use the Studio editor. No existing content was changed." };
       }
       const focus = resolveBulletScope(before, guidance?.instruction ?? "", guidance?.previousInstruction);
@@ -65,8 +66,12 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
       if (focus.kind === "bullet") {
         const edit = bulletRewriteEdit(focus.target, patch);
         const after = edit && previewScopedEdit(before, edit);
-        return edit && after ? { kind: "changes", before, after, changes: diffCv(before, after), edit }
-          : { kind: "none", message: "No safe single-bullet rewrite was returned. Your existing bullets are unchanged." };
+        const preview = edit && after && scopedEditPreview(before, after, edit);
+        const changes = after ? diffCv(before, after) : [];
+        return edit && after && preview && changes.length === 1 ? {
+          kind: "changes", before, after, edit,
+          changes: [{ ...changes[0], label: preview.label, before: [preview.oldText], after: [preview.newText] }],
+        } : { kind: "none", message: "No safe single-bullet rewrite was returned. Your existing bullets are unchanged." };
       }
       const candidate = factGround(before, applyRefinePatch(before, patch)).cv;
       const outside = scope ? diffCv(before, candidate).filter(change => !scope.has(change.id)) : [];

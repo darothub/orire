@@ -1,0 +1,88 @@
+import type { CVData } from "@/lib/cv/schema";
+import { sameCvContent } from "./cvResource";
+import { applyCvEdit, type CvEdit, type CvEntrySection } from "./structuredCvEdit";
+
+export type ScopedEditPreview = { label: string; oldText: string; newText: string };
+const sectionLabels = {
+  experience: "Experience", education: "Education", projects: "Project",
+  skills: "Skills", certifications: "Certification", links: "Contact link",
+};
+const names = { experience: "company", education: "institution", projects: "name", skills: "category", certifications: "name", links: "label" };
+const fieldLabels: Record<string, string> = {
+  fullName: "Name", title: "Headline", summary: "Summary", email: "Email", phone: "Phone",
+  company: "Employer", role: "Role", location: "Location", startDate: "Start date", endDate: "End date",
+  institution: "Institution", degree: "Degree", field: "Field of study", details: "Details",
+  category: "Category", name: "Name", issuer: "Issuer", date: "Date", url: "URL", label: "Label",
+  current: "Current role", highlights: "Bullets", items: "Skills",
+};
+
+function entry(cv: CVData, section: CvEntrySection, id: string) {
+  const values = section === "links" ? cv.basics.links : cv[section];
+  const matches = values.filter(item => item.id === id);
+  return matches.length === 1 ? matches[0] as unknown as Record<string, unknown> : null;
+}
+
+function heading(section: CvEntrySection, row: Record<string, unknown>) {
+  const name = row[names[section]];
+  return sectionLabels[section] + (typeof name === "string" && name.trim() ? " · " + name : "");
+}
+
+function describeEntry(row: Record<string, unknown>) {
+  return Object.entries(row).flatMap(([key, value]) => {
+    if (key === "id" || value === undefined || value === "" || Array.isArray(value) && !value.length) return [];
+    const text = Array.isArray(value) ? value.join("\n") : typeof value === "boolean" ? value ? "Yes" : "No" : String(value);
+    return [(fieldLabels[key] ?? key) + ": " + text];
+  }).join("\n");
+}
+
+/** The review may omit unchanged siblings only when the complete candidate
+ * exactly equals the deterministic operation. Otherwise use the full diff. */
+export function scopedEditPreview(before: CVData, after: CVData, edit: CvEdit): ScopedEditPreview | null {
+  const source = { data: before, template: "" };
+  const expected = applyCvEdit(source, edit);
+  if (!expected.ok || !sameCvContent(expected.content, { data: after, template: "" })) return null;
+  if (edit.kind === "set-field" && edit.section === "basics") {
+    return { label: fieldLabels[edit.field], oldText: edit.expectedValue, newText: edit.value };
+  }
+  if (edit.kind === "create-entry") {
+    const row = entry(after, edit.section, edit.entry.id);
+    return row && { label: "Add " + heading(edit.section, row), oldText: "", newText: describeEntry(row) };
+  }
+  if (edit.kind === "merge-skill-groups") {
+    const source = entry(before, "skills", edit.sourceId);
+    const target = entry(before, "skills", edit.targetId);
+    const merged = entry(after, "skills", edit.targetId);
+    return source && target && merged && {
+      label: "Merge skill groups",
+      oldText: describeEntry(source) + "\n\n" + describeEntry(target),
+      newText: describeEntry(merged),
+    };
+  }
+  const section = edit.kind === "set-link" ? "links" : edit.section;
+  const row = entry(before, section, edit.entryId);
+  if (!row) return null;
+  const label = heading(section, row);
+  if (edit.kind === "remove-entry") return { label: "Remove " + label, oldText: describeEntry(row), newText: "" };
+  if (edit.kind === "set-field" || edit.kind === "set-link") {
+    return { label: label + " · " + (fieldLabels[edit.field] ?? edit.field), oldText: edit.expectedValue, newText: edit.value };
+  }
+  if (edit.kind === "deduplicate-list") return {
+    label: label + " · remove exact duplicates",
+    oldText: edit.expectedValues.join("\n"), newText: [...new Set(edit.expectedValues)].join("\n"),
+  };
+  const itemLabel = edit.section === "skills" ? "skill" : "bullet";
+  if (edit.action === "append") return { label: label + " · add " + itemLabel, oldText: "", newText: edit.value };
+  if (edit.action === "move") return { label: label + " · move " + itemLabel,
+    oldText: (edit.index + 1) + ". " + edit.expectedValue, newText: (edit.toIndex + 1) + ". " + edit.expectedValue };
+  return { label: label + " · " + itemLabel + " " + (edit.index + 1),
+    oldText: edit.expectedValue, newText: edit.action === "replace" ? edit.value ?? "" : "" };
+}
+
+/** A later edit to an unrelated sibling must not make an already applied
+ * single-item proposal appear actionable again. Undo restores the old value. */
+export function scopedRewriteApplied(current: CVData, edit: CvEdit): boolean {
+  if (edit.kind !== "list-item" || edit.action !== "replace") return false;
+  const row = entry(current, edit.section, edit.entryId);
+  const values = row?.[edit.list];
+  return Array.isArray(values) && typeof edit.value === "string" && edit.value !== edit.expectedValue && values[edit.index] === edit.value;
+}

@@ -1,6 +1,6 @@
-import type { CVData } from "@/lib/cv/schema";
+import { uid, type CVData } from "@/lib/cv/schema";
 import { validateEvidenceRewrite } from "@/lib/occ/evidenceRewrite";
-import { applyCvEdit, isCvEdit, type CvEdit } from "./structuredCvEdit";
+import { applyCvEdit, isCvEdit, type CvEdit, type CvEntrySection } from "./structuredCvEdit";
 
 type BulletTarget = { section: "experience" | "projects"; entryId: string; ref: number; index: number; expectedValue: string };
 type Scope = { kind: "bullet"; target: BulletTarget } | { kind: "clarify" } | { kind: "general" };
@@ -81,12 +81,87 @@ export function bulletRewriteEdit(target: BulletTarget, patch: Record<string, un
     action: "replace", index: target.index, expectedValue: target.expectedValue, value };
 }
 
+const entryNames = { education: "education", project: "projects", experience: "experience", "skill group": "skills", certification: "certifications", "contact link": "links" } as const;
+const displayKeys = { education: "institution", projects: "name", experience: "company", skills: "category", certifications: "name", links: "label" } as const;
+function namedEntry(cv: CVData, section: CvEntrySection, name: string) {
+  const values = section === "links" ? cv.basics.links : cv[section];
+  const matches = values.filter(entry => normalize(String((entry as unknown as Record<string, unknown>)[displayKeys[section]])) === normalize(name));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 type ExplicitRequest = { kind: "edit"; edit: CvEdit } | { kind: "clarify" } | { kind: "none" };
 
 /** User-supplied wording/facts, not generated claims. Require an exact named
  * entry and explicit value; no fuzzy association or guessed field. */
 export function explicitCvEdit(cv: CVData, instruction: string): ExplicitRequest {
   const text = instruction.trim().replace(/^(?:please |can you |could you )/i, "");
+  // A record is created only from explicit user-supplied values, never model guesses.
+  // Pipe separates fields; omitted optional fields stay absent.
+  const create = /^(?:add|create)\s+(?:a\s+)?(?:new\s+)?(education|project|experience|skill group|certification|contact link)\s*:\s*([\s\S]+)$/i.exec(text);
+  if (create) {
+    const section = entryNames[create[1].toLowerCase() as keyof typeof entryNames];
+    const parts = create[2].split("|").map(part => part.trim());
+    const [name, detail] = parts;
+    if (!name || parts.length > 2 || parts.some(part => !part)) return { kind: "clarify" };
+    const id = uid(section);
+    if (section === "education") return detail ? checked({ kind: "create-entry", section, entry: { id, institution: name, degree: detail } }) : { kind: "clarify" };
+    if (section === "experience") return detail ? checked({ kind: "create-entry", section, entry: { id, company: name, role: detail, highlights: [] } }) : { kind: "clarify" };
+    if (section === "projects") return checked({ kind: "create-entry", section, entry: { id, name, ...(detail ? { role: detail } : {}), highlights: [] } });
+    if (section === "certifications") return checked({ kind: "create-entry", section, entry: { id, name, ...(detail ? { issuer: detail } : {}) } });
+    if (section === "links") return detail ? checked({ kind: "create-entry", section, entry: { id, label: name, url: detail } }) : { kind: "clarify" };
+    const items = detail?.split(",").map(value => value.trim());
+    return items?.length && items.every(Boolean) ? checked({ kind: "create-entry", section, entry: { id, category: name, items: [...new Set(items)] } }) : { kind: "clarify" };
+  }
+  const merge = /^merge\s+skill group\s+(.+?)\s+into\s+(.+)$/i.exec(text);
+  if (merge) {
+    const source = cv.skills.filter(group => normalize(group.category) === normalize(merge[1]));
+    const target = cv.skills.filter(group => normalize(group.category) === normalize(merge[2]));
+    if (source.length !== 1 || target.length !== 1) return { kind: "clarify" };
+    return checked({ kind: "merge-skill-groups", sourceId: source[0].id, targetId: target[0].id,
+      expectedSource: structuredClone(source[0]), expectedTarget: structuredClone(target[0]) });
+  }
+  const dedup = /^(?:deduplicate|remove duplicate)\s+(bullets?|skills)\s+(?:in|from|under)\s+(.+)$/i.exec(text);
+  if (dedup) {
+    if (dedup[1].toLowerCase() === "skills") {
+      const match = cv.skills.filter(group => normalize(group.category) === normalize(dedup[2]));
+      return match.length === 1 ? checked({ kind: "deduplicate-list", section: "skills", entryId: match[0].id, list: "items", expectedValues: [...match[0].items] }) : { kind: "clarify" };
+    }
+    const rows = entries(cv).filter(row => normalize(row.name) === normalize(dedup[2]));
+    return rows.length === 1 ? checked({ kind: "deduplicate-list", section: rows[0].section, entryId: rows[0].entry.id,
+      list: "highlights", expectedValues: [...rows[0].entry.highlights] }) : { kind: "clarify" };
+  }
+  const removeEntry = /^(?:remove|delete)\s+(education|project|experience|skill group|certification|contact link)\s+(.+)$/i.exec(text);
+  if (removeEntry) {
+    const section = entryNames[removeEntry[1].toLowerCase() as keyof typeof entryNames];
+    const entry = namedEntry(cv, section, removeEntry[2]);
+    return entry ? checked({ kind: "remove-entry", section, entryId: entry.id, expectedEntry: structuredClone(entry) }) : { kind: "clarify" };
+  }
+  const removeBullet = /^(?:remove|delete)\s+bullet(?: point|in)?\s+#?(\d+)\s+(?:from|at|under|in)\s+(.+)$/i.exec(text);
+  const moveBullet = /^move\s+bullet(?: point|in)?\s+#?(\d+)\s+to\s+#?(\d+)\s+(?:at|under|in)\s+(.+)$/i.exec(text);
+  const replaceBullet = /^(?:replace|set)\s+bullet(?: point|in)?\s+#?(\d+)\s+(?:at|under|in)\s+(.+?)\s+(?:with|to)\s+([\s\S]+)$/i.exec(text);
+  if (removeBullet || moveBullet || replaceBullet) {
+    const match = (removeBullet ?? moveBullet ?? replaceBullet)!;
+    const label = moveBullet ? moveBullet[3] : match[2];
+    const rows = entries(cv).filter(row => normalize(row.name) === normalize(label));
+    const index = Number(match[1]) - 1;
+    if (rows.length !== 1 || !Number.isSafeInteger(index) || index < 0 || index >= rows[0].entry.highlights.length) return { kind: "clarify" };
+    const row = rows[0];
+    const base = { kind: "list-item", section: row.section, entryId: row.entry.id, list: "highlights", index, expectedValue: row.entry.highlights[index] };
+    if (moveBullet) {
+      const toIndex = Number(moveBullet[2]) - 1;
+      return toIndex >= 0 && toIndex < row.entry.highlights.length ? checked({ ...base, action: "move", toIndex }) : { kind: "clarify" };
+    }
+    return checked(replaceBullet ? { ...base, action: "replace", value: replaceBullet[3].trim() } : { ...base, action: "remove" });
+  }
+  const removeSkill = /^(?:remove|delete)\s+skill\s+(.+?)\s+from\s+(.+)$/i.exec(text);
+  if (removeSkill) {
+    const group = cv.skills.filter(item => normalize(item.category) === normalize(removeSkill[2]));
+    if (group.length !== 1) return { kind: "clarify" };
+    const indices = group[0].items.flatMap((item, index) => normalize(item) === normalize(removeSkill[1]) ? [index] : []);
+    if (indices.length !== 1) return { kind: "clarify" };
+    return checked({ kind: "list-item", section: "skills", entryId: group[0].id, list: "items", action: "remove",
+      index: indices[0], expectedValue: group[0].items[indices[0]] });
+  }
   const append = /^(?:add|append|insert)\s+(?:(?:a|new|another)\s+)*(?:bullet(?:\s+point)?|bulletin)\s+(?:to|for|under)\s+(.+?)\s*:\s*([\s\S]+)$/i.exec(text);
   if (append) {
     const label = normalize(append[1]);
@@ -104,13 +179,11 @@ export function explicitCvEdit(cv: CVData, instruction: string): ExplicitRequest
   const field = /^(?:set|change|update|replace)\s+(education|project|experience|skill group|certification|contact link)\s+(.+?)\s+(institution|degree|field|details|name|role|company|location|start date|end date|issuer|date|url|category|label)\s+(?:to|with)\s+([\s\S]+)$/i.exec(text);
   if (field) {
     const [, label, name, key, value] = field;
-    const section = ({ education: "education", project: "projects", experience: "experience", "skill group": "skills", certification: "certifications", "contact link": "links" } as const)[label.toLowerCase() as "education" | "project" | "experience" | "skill group" | "certification" | "contact link"];
-    const list = section === "links" ? cv.basics.links : cv[section];
-    const displayKey = ({ education: "institution", projects: "name", experience: "company", skills: "category", certifications: "name", links: "label" } as const)[section];
-    const matches = list.filter(entry => normalize(String((entry as unknown as Record<string, unknown>)[displayKey])) === normalize(name));
-    if (matches.length !== 1) return { kind: "clarify" };
+    const section = entryNames[label.toLowerCase() as keyof typeof entryNames];
+    const match = namedEntry(cv, section, name);
+    if (!match) return { kind: "clarify" };
     const property = key.toLowerCase().replace(/ (\w)/g, (_, c: string) => c.toUpperCase());
-    const entry = matches[0] as unknown as Record<string, unknown>;
+    const entry = match as unknown as Record<string, unknown>;
     return checked({ kind: section === "links" ? "set-link" : "set-field",
       ...(section === "links" ? {} : { section }), entryId: entry.id, field: property, expectedValue: entry[property] ?? "", value: value.trim() });
   }

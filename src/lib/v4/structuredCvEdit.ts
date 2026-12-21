@@ -1,4 +1,4 @@
-import type { CVData } from "@/lib/cv/schema";
+import type { CVData, Link } from "@/lib/cv/schema";
 import { sameCvContent, type CvContent } from "./cvResource";
 
 /**
@@ -9,10 +9,21 @@ import { sameCvContent, type CvContent } from "./cvResource";
  * expectedValue is therefore mandatory for positional edits. A concurrent
  * reorder or rewrite is rejected instead of silently editing another item.
  */
+export type CvEntrySection = "experience" | "education" | "projects" | "skills" | "certifications" | "links";
+type EntryMap = { [K in Exclude<CvEntrySection, "links">]: CVData[K][number] } & { links: Link };
+type Entry = EntryMap[CvEntrySection];
+type CreateEntry = { [K in CvEntrySection]: { kind: "create-entry"; section: K; entry: EntryMap[K] } }[CvEntrySection];
+type DeduplicateList =
+  | { kind: "deduplicate-list"; section: "experience" | "projects"; entryId: string; list: "highlights"; expectedValues: string[] }
+  | { kind: "deduplicate-list"; section: "skills"; entryId: string; list: "items"; expectedValues: string[] };
+
 export type CvEdit =
+  | CreateEntry
+  | DeduplicateList
+  | { kind: "merge-skill-groups"; sourceId: string; targetId: string; expectedSource: CVData["skills"][number]; expectedTarget: CVData["skills"][number] }
   | { kind: "set-link"; entryId: string; field: "label" | "url"; expectedValue: string; value: string }
   | { kind: "list-item"; section: "experience" | "projects" | "skills"; entryId: string; list: "highlights" | "items"; action: "move"; index: number; toIndex: number; expectedValue: string }
-  | { kind: "remove-entry"; section: "education" | "projects" | "skills" | "certifications"; entryId: string; expectedEntry: Record<string, unknown> }
+  | { kind: "remove-entry"; section: CvEntrySection; entryId: string; expectedEntry: Record<string, unknown> }
   | { kind: "set-field"; section: "basics"; field: "summary" | "title" | "fullName" | "email" | "phone" | "location"; expectedValue: string; value: string }
   | { kind: "set-field"; section: "experience"; entryId: string; field: "company" | "role" | "location" | "startDate" | "endDate"; expectedValue: string; value: string }
   | { kind: "set-field"; section: "education"; entryId: string; field: "institution" | "degree" | "field" | "startDate" | "endDate" | "details"; expectedValue: string; value: string }
@@ -40,6 +51,33 @@ const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
 const validText = (v: unknown): v is string => typeof v === "string" && v.length <= 30000;
 const validId = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 30000;
 
+const entryShape = {
+  experience: { required: ["company", "role"], optional: ["location", "startDate", "endDate"], lists: ["highlights"], bools: ["current"] },
+  education: { required: ["institution", "degree"], optional: ["field", "startDate", "endDate", "details"], lists: [], bools: [] },
+  projects: { required: ["name"], optional: ["role", "url", "startDate", "endDate"], lists: ["highlights"], bools: [] },
+  skills: { required: ["category"], optional: [], lists: ["items"], bools: [] },
+  certifications: { required: ["name"], optional: ["issuer", "date", "url"], lists: [], bools: [] },
+  links: { required: ["label", "url"], optional: [], lists: [], bools: [] },
+};
+const entrySection = (value: unknown): value is CvEntrySection => typeof value === "string" && Object.hasOwn(entryShape, value);
+const validList = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 500 && value.every(validText);
+function validEntry(section: CvEntrySection, value: unknown): boolean {
+  if (!record(value) || !validId(value.id)) return false;
+  const { required, optional, lists, bools } = entryShape[section];
+  if (section === "links" && (typeof value.url !== "string" || !/^https?:\/\/[^\s]+$/i.test(value.url))) return false;
+  return required.every(key => { const val = value[key]; return validText(val) && !!val.trim(); }) &&
+    optional.every(key => value[key] === undefined || validText(value[key])) &&
+    lists.every(key => validList(value[key])) &&
+    bools.every(key => value[key] === undefined || typeof value[key] === "boolean") &&
+    Object.keys(value).every(key => ["id", ...required, ...optional, ...lists, ...bools].includes(key));
+}
+function entriesFor(data: CVData, section: CvEntrySection): Entry[] {
+  return section === "links" ? data.basics.links : data[section];
+}
+const canonicalEntry = (value: object, omitId = false) => JSON.stringify(Object.entries(value)
+  .filter(([key, val]) => val !== undefined && (!omitId || key !== "id")).sort(([a], [b]) => a.localeCompare(b)));
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, i) => value === b[i]);
+
 export function isCvEdit(v: unknown): v is CvEdit {
   if (!record(v)) return false;
   if (v.kind === "set-link") {
@@ -47,12 +85,23 @@ export function isCvEdit(v: unknown): v is CvEdit {
       validText(v.expectedValue) && validText(v.value) &&
       Object.keys(v).every(k => ["kind", "entryId", "field", "expectedValue", "value"].includes(k));
   }
-  if (typeof v.section !== "string" || !Object.hasOwn(fieldAllowlist, v.section)) return false;
+  if (v.kind === "merge-skill-groups") {
+    return validId(v.sourceId) && validId(v.targetId) && v.sourceId !== v.targetId &&
+      validEntry("skills", v.expectedSource) && validEntry("skills", v.expectedTarget) &&
+      record(v.expectedSource) && record(v.expectedTarget) && v.expectedSource.id === v.sourceId && v.expectedTarget.id === v.targetId &&
+      Object.keys(v).every(key => ["kind", "sourceId", "targetId", "expectedSource", "expectedTarget"].includes(key));
+  }
+  if (v.kind === "create-entry") return entrySection(v.section) && validEntry(v.section, v.entry) &&
+    Object.keys(v).every(key => ["kind", "section", "entry"].includes(key));
   if (v.kind === "remove-entry") {
-    return ["education", "projects", "skills", "certifications"].includes(v.section) &&
+    return entrySection(v.section) &&
       validId(v.entryId) && record(v.expectedEntry) && v.expectedEntry.id === v.entryId &&
       Object.keys(v).every(k => ["kind", "section", "entryId", "expectedEntry"].includes(k));
   }
+  if (typeof v.section !== "string" || !Object.hasOwn(fieldAllowlist, v.section)) return false;
+  if (v.kind === "deduplicate-list") return ["experience", "projects", "skills"].includes(v.section) && validId(v.entryId) &&
+    v.list === (v.section === "skills" ? "items" : "highlights") && validList(v.expectedValues) &&
+    Object.keys(v).every(key => ["kind", "section", "entryId", "list", "expectedValues"].includes(key));
   if (v.kind === "set-field") {
     return typeof v.field === "string" && fieldAllowlist[v.section].includes(v.field) &&
       (v.section === "basics" ? v.entryId === undefined : validId(v.entryId)) &&
@@ -87,13 +136,29 @@ export function applyCvEdit(current: CvContent, edit: unknown): CvEditResult {
     const link = matches[0];
     if (link[edit.field] !== edit.expectedValue) return { ok: false, reason: "conflict" };
     link[edit.field] = edit.value;
+  } else if (edit.kind === "create-entry") {
+    const entries = entriesFor(data, edit.section);
+    const all = (Object.keys(entryShape) as CvEntrySection[]).flatMap(section => entriesFor(data, section));
+    if (entries.length >= 500 || all.some(entry => entry.id === edit.entry.id) ||
+        entries.some(entry => canonicalEntry(entry, true) === canonicalEntry(edit.entry, true))) return { ok: false, reason: "conflict" };
+    entries.push(structuredClone(edit.entry));
+  } else if (edit.kind === "merge-skill-groups") {
+    const sources = data.skills.filter(group => group.id === edit.sourceId);
+    const targets = data.skills.filter(group => group.id === edit.targetId);
+    if (!sources.length || !targets.length) return { ok: false, reason: "not-found" };
+    if (sources.length !== 1 || targets.length !== 1 ||
+        canonicalEntry(sources[0]) !== canonicalEntry(edit.expectedSource) ||
+        canonicalEntry(targets[0]) !== canonicalEntry(edit.expectedTarget)) return { ok: false, reason: "conflict" };
+    const merged = [...new Set([...targets[0].items, ...sources[0].items])];
+    if (merged.length > 500) return { ok: false, reason: "invalid" };
+    targets[0].items = merged;
+    data.skills.splice(data.skills.indexOf(sources[0]), 1);
   } else if (edit.kind === "remove-entry") {
-    const entries = data[edit.section];
+    const entries = entriesFor(data, edit.section);
     const index = entries.findIndex(entry => entry.id === edit.entryId);
     if (index < 0) return { ok: false, reason: "not-found" };
     if (entries.filter(entry => entry.id === edit.entryId).length !== 1 ||
-        JSON.stringify(Object.entries(entries[index]).sort(([a], [b]) => a.localeCompare(b))) !==
-        JSON.stringify(Object.entries(edit.expectedEntry).sort(([a], [b]) => a.localeCompare(b))))
+        canonicalEntry(entries[index]) !== canonicalEntry(edit.expectedEntry))
       return { ok: false, reason: "conflict" };
     entries.splice(index, 1);
   } else if (edit.kind === "set-field" && edit.section === "basics") {
@@ -112,7 +177,13 @@ export function applyCvEdit(current: CvContent, edit: unknown): CvEditResult {
       const list = entry[edit.list];
       if (!Array.isArray(list)) return { ok: false, reason: "invalid" };
       const values = list as string[];
-      if (edit.action === "append") values.push(edit.value);
+      if (edit.kind === "deduplicate-list") {
+        if (!sameList(values, edit.expectedValues)) return { ok: false, reason: "conflict" };
+        entry[edit.list] = [...new Set(values)];
+      } else if (edit.action === "append") {
+        if (values.length >= 500) return { ok: false, reason: "invalid" };
+        values.push(edit.value);
+      }
       else if (edit.action === "move") {
         if (edit.index >= values.length || edit.toIndex >= values.length ||
             values[edit.index] !== edit.expectedValue) return { ok: false, reason: "conflict" };

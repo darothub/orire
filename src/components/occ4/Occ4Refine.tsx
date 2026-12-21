@@ -3,6 +3,8 @@
 import { useContext, useState } from "react";
 import { LiveDraft } from "./Occ4Versions";
 import type { CVData } from "@/lib/cv/schema";
+import { scopedRewriteApplied } from "@/lib/v4/scopedEditPreview";
+import type { CvEdit } from "@/lib/v4/structuredCvEdit";
 import { diffCv, type CvChange } from "@/lib/ai/cvDiff";
 import { CopilotCard } from "@/components/ui/CopilotCard";
 import { Button } from "@/components/ui/Button";
@@ -19,8 +21,9 @@ const Spark = () => (
  * accepted or rejected; applying writes the accepted set into the working draft
  * (via onApply). Fact-grounded: changes only rephrase evidence already in the CV.
  */
-export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, targeted = true, voice = false }: {
+export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, targeted = true, voice = false, edit }: {
   before: CVData;
+  edit?: CvEdit;
   targeted?: boolean;
   voice?: boolean;
   changes: CvChange[];
@@ -31,7 +34,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
   const [rejected, setRejected] = useState(() => new Set(changes.filter((_, i) => exclusions?.has(i + 1)).map(c => c.id)));
   const current = useContext(LiveDraft);
   const edits = current ? diffCv(before, current) : [];
-  const appliedIds = new Set(changes.filter(c => edits.some(e =>
+  const appliedIds = new Set(changes.filter(c => edit && current ? scopedRewriteApplied(current, edit) : edits.some(e =>
     e.id === c.id && JSON.stringify(e.after) === JSON.stringify(c.after))).map(c => c.id));
   const applied = appliedIds.size > 0;
   const [conflict, setConflict] = useState(false);
