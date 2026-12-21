@@ -87,7 +87,7 @@ export function V4Refine() {
                   placeholder="What did you do, which tools did you use, and what was the outcome?" />
               </label>
               <button type="button" className="or-btn gold" disabled={!evidence.trim() || running}
-                onClick={() => void refine.choose(refine.guided!.choice, evidence.trim())}>Prepare grounded suggestion</button>
+                onClick={() => { const pending = refine.guided; if (pending?.phase === "evidence") void refine.choose(pending.choice, evidence.trim()); }}>Prepare grounded suggestion</button>
             </div>
           )}
           <button type="button" className="or-btn" onClick={refine.cancelPending}>Cancel request</button>
