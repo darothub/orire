@@ -2182,7 +2182,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
           <span className="occ4-ctx">
             {cvReady ? "CV ✓" : "CV —"} · {roleReady ? "JD ✓" : "JD —"}
           </span>
-          {draft && (linkedCv ? studioBinding : resource) && <CvRevisionHistory source="copilot" className="occ4-pv-toggle" iconOnly
+          {draft && (linkedCv ? studioBinding : resource) && <CvRevisionHistory source="copilot" className="occ4-history-toggle" iconOnly
             disabled={busy || loadFailed || !!editor || !!confirmation}
             working={{ data: draft, template: templateId, expected: (linkedCv ? studioBinding : resource)! }}
             getWorking={() => {

@@ -399,7 +399,7 @@
 .occ4-refine-toggle:disabled { cursor: default; }
 
 /* ---- working-draft preview (toggle) ---- */
-.occ4-pv-toggle {
+.occ4-pv-toggle, .occ4-history-toggle {
   font-family: var(--or-font-sans); font-size: 12px; color: var(--or-ink-soft);
   background: var(--or-surface-2); border: 1px solid var(--or-line);
   border-radius: var(--or-radius-md); padding: 6px 11px; cursor: pointer;
