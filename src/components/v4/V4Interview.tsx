@@ -10,6 +10,7 @@ import { useCVStore } from "@/lib/store/cvStore";
 import { useUsageStore } from "@/lib/store/usageStore";
 import { useTargetStore, isIdealStale } from "@/lib/store/targetStore";
 import { StudioWorkspaceJob } from "./StudioWorkspaceJob";
+import { V4JobContext, V4ToolHero } from "./V4ToolHero";
 import { cvDataToText } from "@/lib/cv/cvDataToText";
 import { useHydrated } from "@/lib/v4/useHydrated";
 import { useInterview } from "@/lib/v4/useInterview";
@@ -50,15 +51,22 @@ export function V4Interview() {
 
   return (
     <div className="v4-stack">
-      <Card pad className="v4-int-role">
-        <div>
-          <b>{roleReady ? `Practising for ${label || "this role"}` : "Choose the role to practise for"}</b>
-          <div className="v4-hint">Questions come from this job description{started ? " and your CV" : ""}.</div>
-        </div>
-        {roleReady && phase === "idle" && !editRole && (
+      <V4ToolHero
+        eyebrow="Interview practice"
+        title={roleReady ? `Practising for ${label || "this role"}` : "Choose the role to practise for"}
+        sub={`Questions come from this job description${started ? " and your CV" : ""}. Five topics, one question at a time, with feedback on each answer.`}
+        chips={<>
+          <Pill tone={roleReady ? "interview" : "neutral"}>{roleReady ? "Job description ready" : "No job description yet"}</Pill>
+          {left !== null && <Pill>{left} of {allowance?.cap} questions left this month</Pill>}
+        </>}
+        actions={roleReady && phase === "idle" && !editRole ? (
           <button type="button" className="or-btn" onClick={() => setEditRole(true)}>Change role</button>
-        )}
-      </Card>
+        ) : undefined}
+      >
+        {phase !== "idle" && phase !== "done" ? <Stepper index={index} /> : <TopicList />}
+      </V4ToolHero>
+
+      <V4JobContext />
 
       {(!roleReady || editRole) && phase === "idle" && (
         <Card pad>
@@ -71,8 +79,6 @@ export function V4Interview() {
           {roleReady && <button type="button" className="or-btn" onClick={() => setEditRole(false)}>Done</button>}
         </Card>
       )}
-
-      {phase !== "idle" && phase !== "done" && <Stepper index={index} />}
 
       {phase === "idle" && roleReady && !editRole && (
         <Card pad className="v4-int-start">
@@ -167,6 +173,14 @@ function Stepper({ index }: { index: number }) {
           {t}
         </li>
       ))}
+    </ol>
+  );
+}
+
+function TopicList() {
+  return (
+    <ol className="v4-int-steps v4-int-topics" aria-label="Interview topics">
+      {TOPICS.map((t, i) => <li key={t}><span aria-hidden>{i + 1}</span>{t}</li>)}
     </ol>
   );
 }

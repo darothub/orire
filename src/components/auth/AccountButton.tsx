@@ -7,6 +7,7 @@ import { useUIStore } from "@/lib/store/uiStore";
 import { useViewStore } from "@/lib/store/viewStore";
 import { clearExplored } from "@/components/auth/AuthOverlay";
 import { deleteAccount, exportAccountData } from "@/app/actions/account";
+import { CAREER_DATA_PAGE_VISIBLE } from "@/lib/legal/visibility";
 
 /**
  * Account control in the app bar. Signed out → opens the full-screen login /
@@ -108,7 +109,7 @@ export function AccountButton() {
               >
                 View profile
               </button>
-              <a className="flow-btn ghost sm" href="/account/career-data">Career Data &amp; Privacy</a>
+              {CAREER_DATA_PAGE_VISIBLE && <a className="flow-btn ghost sm" href="/account/career-data">Career Data &amp; Privacy</a>}
               <a
                 className="flow-btn ghost sm"
                 href="/support"

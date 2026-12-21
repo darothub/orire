@@ -1191,6 +1191,45 @@ test.describe("v4 Copilot", () => {
     expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
   });
 
+  test("the standalone job description feeds Simulate, which shows the ideal CV beside yours", async ({ page, db, e2eUser }, testInfo) => {
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Ideal CV fixture", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const posting = "Senior product designer. You will lead research, accessibility reviews and design systems work. Kubernetes experience is a plus. Figma, prototyping and accessibility are required for this design role.";
+    await page.route("**/api/ai/simulate", route => route.fulfill({ json: { ok: true, raw: JSON.stringify({ ...sampleCV, basics: { ...sampleCV.basics, fullName: "Ideal Candidate" }, skills: [...sampleCV.skills, { id: "k8s", category: "Tools", items: ["Kubernetes"] }] }) } }));
+    await page.goto("/app/studio/job");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(page.getByRole("navigation", { name: "Studio tools" }).getByRole("link", { name: "Job description" })).toHaveAttribute("aria-current", "page");
+    await page.getByPlaceholder("Paste the full job posting here.").fill(posting);
+    await expect(page.locator(".v4-jobdesc-terms")).toContainText("accessibility");
+    await testInfo.attach("studio-job-description-desktop", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
+    await page.getByRole("navigation", { name: "Studio tools" }).getByRole("link", { name: "Simulate" }).click();
+    await expect(page.getByPlaceholder("Paste the full job posting here.")).toHaveValue(posting);
+    await page.getByRole("button", { name: "Run simulation", exact: true }).click();
+    const ideal = page.getByRole("region", { name: "Ideal CV" });
+    await expect(ideal.getByText("Ideal Candidate").first()).toBeVisible();
+    await expect(ideal.getByText("Your CV", { exact: true })).toBeVisible();
+    await expect(ideal.getByText("Kubernetes", { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("group", { name: "Role in use" })).toContainText("words");
+    await ideal.scrollIntoViewIfNeeded();
+    await testInfo.attach("simulate-ideal-cv-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await ideal.getByRole("button", { name: "Ideal CV", exact: true }).click();
+    await expect(ideal.getByText("Your CV", { exact: true })).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await ideal.scrollIntoViewIfNeeded();
+    await testInfo.attach("simulate-ideal-cv-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    for (const tool of ["refine", "interview"]) {
+      await page.goto(`/app/studio/${tool}`);
+      await expect(page.getByRole("group", { name: "Role in use" }).getByRole("link", { name: "Open job description" })).toBeVisible();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await testInfo.attach(`studio-${tool}-desktop`, { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await testInfo.attach(`studio-${tool}-mobile`, { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
+    }
+  });
+
   test("Copilot exports the benchmark and previews a voice rewrite without replacing the CV", async ({ page, db, e2eUser }, testInfo) => {
     const original = "Developed Java payment services for clients.";
     const wording = "Developed payment services using Java for clients.";
@@ -1859,12 +1898,12 @@ test.describe("v4 Copilot", () => {
       await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What is next?");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await started;
-      await other.goto("/account/career-data");
+      await other.goto("/app/copilot");
       const otherConsent = other.getByRole("dialog", { name: "Cookie consent" });
       if (await otherConsent.isVisible()) await otherConsent.getByRole("button", { name: "Decline", exact: true }).click();
-      await other.getByRole("button", { name: "Delete conversation Cross-tab privacy fixture", exact: true }).click();
-      await other.getByRole("button", { name: "Delete permanently", exact: true }).click();
-      await expect(other.getByText("Selected data deleted.")).toBeVisible();
+      await other.getByRole("button", { name: "Delete Cross-tab privacy fixture", exact: true }).click();
+      await other.getByRole("button", { name: "Delete", exact: true }).click();
+      await expect(other.getByRole("button", { name: /^Cross-tab privacy fixture/ })).toHaveCount(0);
       await expect(page.getByText("Private cross-tab history")).toHaveCount(0);
       await expect(page.getByText("Pending private response")).toHaveCount(0);
       release();

@@ -6,6 +6,7 @@ export const V4_BASE = "/app";
 export const V4_HOME_HREF = V4_BASE;
 export const V4_COPILOT_HREF = `${V4_BASE}/copilot`;
 export const V4_STUDIO_HREF = `${V4_BASE}/studio`;
+export const V4_JOB_HREF = `${V4_STUDIO_HREF}/job`;
 export const V4_SIMULATE_HREF = `${V4_STUDIO_HREF}/simulate`;
 /** Open the job-description form even when a simulation target already exists. */
 export const V4_SIMULATE_EDIT_HREF = `${V4_SIMULATE_HREF}?edit=job-description`;
@@ -36,7 +37,7 @@ export const V4_NAV: readonly V4NavItem[] = [
   { key: "plan", href: V4_PLAN_HREF, label: "Plan & billing", icon: "M3 7a2 2 0 012-2h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2zM3 10h18M7 15h4" },
 ];
 
-export type V4StudioKey = "edit" | "simulate" | "refine" | "interview";
+export type V4StudioKey = "edit" | "job" | "simulate" | "refine" | "interview";
 
 export interface V4StudioTab {
   key: V4StudioKey;
@@ -50,6 +51,7 @@ export interface V4StudioTab {
 /** The CV Studio's own tools, in the order the sub-navigation lists them. */
 export const V4_STUDIO_TABS: readonly V4StudioTab[] = [
   { key: "edit", href: V4_STUDIO_HREF, label: "Edit", blurb: "Edit, simulate and refine your CV in one place.", icon: "M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" },
+  { key: "job", href: V4_JOB_HREF, label: "Job description", blurb: "One job description for Simulate, Refine, Interview and Copilot.", icon: "M4 7h16a1 1 0 011 1v11a1 1 0 01-1 1H4a1 1 0 01-1-1V8a1 1 0 011-1zM9 7V5a2 2 0 012-2h2a2 2 0 012 2v2M3 13h18" },
   { key: "simulate", href: V4_SIMULATE_HREF, label: "Simulate", blurb: "Compare your CV with an ideal candidate for the role.", icon: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 16a4 4 0 100-8 4 4 0 000 8zM12 3v3M12 18v3M3 12h3M18 12h3" },
   { key: "refine", href: V4_REFINE_HREF, label: "Refine", blurb: "Improve your CV generally or tailor it to a job description.", icon: "M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4zM19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" },
   { key: "interview", href: V4_INTERVIEW_HREF, label: "Interview", blurb: "Practise answers for the role and get feedback.", icon: "M9 3h6v11H9zM5 11a7 7 0 0014 0M12 18v3" },

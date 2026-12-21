@@ -9,7 +9,7 @@ import { usePlanStore } from "@/lib/store/planStore";
 import { useTargetStore, isIdealStale } from "@/lib/store/targetStore";
 import { useUsageStore } from "@/lib/store/usageStore";
 import { planQualityLabel, remainingNote } from "@/lib/plan/plan";
-import { SECTION_LABELS, type SectionKey } from "@/lib/cv/schema";
+import { SECTION_LABELS, type CVData, type SectionKey } from "@/lib/cv/schema";
 import { gapAnalysis, targetMatch } from "@/lib/ai/simulate";
 import { rankMissingSections, rankMissingSkills } from "@/lib/ai/simulateImpact";
 import { printGapReport } from "@/lib/ai/simulateReport";
@@ -18,16 +18,26 @@ import { TONE_OPTIONS, useRetone } from "@/lib/ai/useRetone";
 import { useSimulateRun } from "@/lib/ai/useSimulateRun";
 import { compareBullets } from "@/lib/v4/simulate";
 import { useHydrated } from "@/lib/v4/useHydrated";
-import { V4_COPILOT_HREF, V4_LIBRARY_HREF, V4_STUDIO_HREF, V4_PLAN_HREF, V4_SIMULATE_HREF } from "@/lib/v4/nav";
+import { V4_COPILOT_HREF, V4_JOB_HREF, V4_LIBRARY_HREF, V4_STUDIO_HREF, V4_PLAN_HREF, V4_SIMULATE_HREF } from "@/lib/v4/nav";
 import { Card } from "@/components/ui/Card";
 import { MatchRing } from "@/components/ui/MatchRing";
 import { V4ChangeList } from "./V4ChangeList";
 import { V4Progress } from "./V4Progress";
 import { V4CurrentCvPreview } from "./V4CurrentCvPreview";
 import { StudioWorkspaceJob } from "./StudioWorkspaceJob";
+import { V4Paper } from "./V4Paper";
+import { V4JobContext, V4ToolHero } from "./V4ToolHero";
 
 const ORIGIN = "Simulate";
 type CompareView = "side" | "gaps";
+type IdealView = "ideal" | "yours" | "both";
+const IDEAL_VIEWS: { id: IdealView; label: string }[] = [
+  { id: "ideal", label: "Ideal CV" },
+  { id: "yours", label: "My CV" },
+  { id: "both", label: "Both" },
+];
+/** Cropped paper height (CSS px) until the user expands the preview. */
+const IDEAL_PEEK = 560;
 
 /** Simulate the gap: compare your CV with an example ideal candidate for a role. */
 export function V4Simulate() {
@@ -80,14 +90,49 @@ export function V4Simulate() {
 type Sim = ReturnType<typeof useSimulateRun>;
 
 function Head({ title, sub, menu }: { title: string; sub: string; menu?: React.ReactNode }) {
+  return <V4ToolHero eyebrow="Simulate" title={title} sub={sub} actions={menu} />;
+}
+
+/** The synthetic ideal CV rendered as a real CV, next to the user's own. */
+function IdealCv({ cv, ideal, templateId, label, score, missing }: { cv: CVData; ideal: CVData; templateId: string; label: string; score: number; missing: string[] }) {
+  const [view, setView] = useState<IdealView>("both");
+  const [full, setFull] = useState(false);
+  const height = full ? undefined : IDEAL_PEEK;
+  const papers = view === "both" ? (["yours", "ideal"] as const) : [view];
   return (
-    <header className="v4-head v4-sim-head">
-      <div>
-        <h2 className="v4-page-title">{title}</h2>
-        <p>{sub}</p>
+    <Card pad className="v4-ideal" role="region" aria-label="Ideal CV">
+      <div className="v4-ideal-head">
+        <div>
+          <h2 className="v4-h2">Ideal CV for {label || "this role"}</h2>
+          <p className="v4-muted">A synthetic example of a 100% match. It is not a real person and not text to copy. Use it to see the level, structure and skills to aim for.</p>
+        </div>
+        <div className="v4-seg" role="group" aria-label="Ideal CV view">
+          {IDEAL_VIEWS.map((v) => (
+            <button key={v.id} type="button" aria-pressed={view === v.id} className={view === v.id ? "on" : ""} onClick={() => setView(v.id)}>{v.label}</button>
+          ))}
+        </div>
       </div>
-      {menu}
-    </header>
+      {missing.length > 0 && (
+        <div className="v4-ideal-missing">
+          <span className="v4-hint">In the ideal CV, not yet in yours:</span>
+          <div className="v4-skillchips">{missing.slice(0, 10).map((s) => <span key={s} className="gap">{s}</span>)}</div>
+        </div>
+      )}
+      <div className={`v4-ideal-papers${papers.length > 1 ? " two" : ""}`}>
+        {papers.map((p) => (
+          <figure key={p} className={`v4-ideal-paper ${p}`}>
+            <figcaption>
+              <b>{p === "ideal" ? "Ideal candidate" : "Your CV"}</b>
+              <em className={`v4-pts${p === "ideal" ? " gold" : ""}`}>{p === "ideal" ? "100% match" : `${score}% match`}</em>
+            </figcaption>
+            <div className={full ? "" : "v4-ideal-fade"}>
+              <V4Paper cv={p === "ideal" ? ideal : cv} templateId={templateId} maxHeight={height} inert />
+            </div>
+          </figure>
+        ))}
+      </div>
+      <button type="button" className="or-btn v4-ideal-more" aria-expanded={full} onClick={() => setFull((f) => !f)}>{full ? "Show less" : "Show the full CV"}</button>
+    </Card>
   );
 }
 
@@ -118,6 +163,7 @@ function SetupView({ sim, canKeep, onKeep, onDone }: { sim: Sim; canKeep: boolea
               <textarea rows={8} value={jd} onChange={(e) => setJd(e.target.value)} disabled={sim.running} placeholder="Paste the full job posting here." />
               <span className="v4-hint">The more detail, the better the comparison.</span>
             </label>
+            <Link href={V4_JOB_HREF} className="v4-link v4-sim-joblink">Open the job description screen</Link>
             <StudioWorkspaceJob disabled={sim.running} />
             <label>
               Name this target
@@ -167,6 +213,7 @@ function SetupView({ sim, canKeep, onKeep, onDone }: { sim: Sim; canKeep: boolea
 function ResultView({ onNew, usageNote }: { onNew: () => void; usageNote: string | null }) {
   const router = useRouter();
   const cv = useCVStore((s) => s.cv);
+  const templateId = useCVStore((s) => s.activeTemplate);
   const ideal = useTargetStore((s) => s.ideal);
   const jd = useTargetStore((s) => s.jd);
   const label = useTargetStore((s) => s.label);
@@ -251,6 +298,8 @@ function ResultView({ onNew, usageNote }: { onNew: () => void; usageNote: string
         <button type="button" className="v4-chip" onClick={onNew}>+ New simulation</button>
       </div>
 
+      <V4JobContext />
+
       {usageNote && <p className="v4-note" role="status">{usageNote}</p>}
       {staleNote && (
         <div className="v4-note" role="status">
@@ -289,6 +338,8 @@ function ResultView({ onNew, usageNote }: { onNew: () => void; usageNote: string
           </div>
         </Card>
       </div>
+
+      <IdealCv cv={cv} ideal={ideal} templateId={templateId} label={label} score={match.score} missing={gap.missingSkills} />
 
       <div className="v4-sim-mid">
         <Card pad>
