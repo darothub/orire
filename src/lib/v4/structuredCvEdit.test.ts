@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { blankCV } from "@/lib/cv/schema";
+import { applyCvEdit, isCvEdit } from "./structuredCvEdit";
+
+function fixture() {
+  const data = blankCV();
+  data.basics.summary = "Original summary";
+  data.experience = [{ id: "exp-1", company: "Mastercard", role: "Engineer", highlights: ["First achievement", "Second achievement"] }];
+  data.projects = [{ id: "prj-1", name: "Orire", highlights: ["Project one", "Project two"] }];
+  data.skills = [{ id: "skl-1", category: "Backend", items: ["Java", "Kotlin"] }];
+  return { data, template: "aurora" };
+}
+describe("structured CV edit boundary", () => {
+  it("replaces only the requested experience bullet", () => {
+    const current = fixture();
+    const result = applyCvEdit(current, { kind: "list-item", section: "experience", entryId: "exp-1", list: "highlights", action: "replace", index: 1, expectedValue: "Second achievement", value: "Improved second achievement" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.content.data.experience[0].highlights).toEqual(["First achievement", "Improved second achievement"]);
+    expect(result.content.data.projects).toEqual(current.data.projects);
+    expect(current.data.experience[0].highlights[1]).toBe("Second achievement");
+  });
+  it("appends without replacing existing bullets or skills", () => {
+    const current = fixture();
+    const bullet = applyCvEdit(current, { kind: "list-item", section: "projects", entryId: "prj-1", list: "highlights", action: "append", value: "New project achievement" });
+    expect(bullet.ok && bullet.content.data.projects[0].highlights).toEqual(["Project one", "Project two", "New project achievement"]);
+    const skill = applyCvEdit(current, { kind: "list-item", section: "skills", entryId: "skl-1", list: "items", action: "append", value: "Kubernetes" });
+    expect(skill.ok && skill.content.data.skills[0].items).toEqual(["Java", "Kotlin", "Kubernetes"]);
+  });
+  it("edits a summary without touching the rest of the CV", () => {
+    const current = fixture();
+    const result = applyCvEdit(current, { kind: "set-field", section: "basics", field: "summary", expectedValue: "Original summary", value: "Concise summary" });
+    expect(result.ok && result.content.data.basics.summary).toBe("Concise summary");
+    expect(result.ok && result.content.data.experience).toEqual(current.data.experience);
+  });
+  it("rejects stale indexes, missing entries, malformed and broad edits", () => {
+    const current = fixture();
+    expect(applyCvEdit(current, { kind: "list-item", section: "experience", entryId: "exp-1", list: "highlights", action: "replace", index: 1, expectedValue: "Wrong bullet", value: "Bad" })).toEqual({ ok: false, reason: "conflict" });
+    expect(applyCvEdit(current, { kind: "list-item", section: "experience", entryId: "missing", list: "highlights", action: "append", value: "Bad" })).toEqual({ ok: false, reason: "not-found" });
+    expect(isCvEdit({ kind: "set-field", section: "experience", entryId: "exp-1", field: "highlights", expectedValue: "", value: "Overwrite" })).toBe(false);
+    expect(isCvEdit({ kind: "list-item", section: "skills", entryId: "skl-1", list: "items", action: "append", value: "Go", extra: true })).toBe(false);
+  });
+  it("detects no-op edits and guards unrelated fields", () => {
+    const current = fixture();
+    expect(applyCvEdit(current, { kind: "set-field", section: "education", entryId: "missing", field: "degree", expectedValue: "", value: "MSc" })).toEqual({ ok: false, reason: "not-found" });
+    expect(applyCvEdit(current, { kind: "set-field", section: "basics", field: "summary", expectedValue: "Original summary", value: "Original summary" })).toEqual({ ok: false, reason: "no-change" });
+  });
+});
