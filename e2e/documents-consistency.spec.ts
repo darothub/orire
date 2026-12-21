@@ -91,3 +91,69 @@ test("bound autosave rejects stale versions, switched targets and deleted target
   expect(await saveBoundWorking(e2eUser.id, { ...content, expected })).toEqual({ ok: false, reason: "conflict" });
   expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
 });
+
+test("shared history records Studio and Copilot changes, not rejected or unchanged saves", async ({ db, e2eUser }) => {
+  const { updateCvResource } = await import("../src/modules/documents/infrastructure/sharedCv");
+  const { listDocumentRevisions, readDocumentRevision } = await import("../src/modules/documents/infrastructure/documentHistory");
+  const userId = e2eUser.id;
+  const id = await saveWorking(userId, content);
+  const initial = (await loadWorking(userId))!;
+  expect(await listDocumentRevisions(userId, id)).toEqual({ revisions: [], nextCursor: null });
+  const manual = { ...sampleCV, basics: { ...sampleCV.basics, summary: "Manual summary" } };
+  const saved = await saveBoundWorking(userId, { ...content, data: manual, expected: initial });
+  if (!saved.ok) throw new Error("Manual save failed");
+  const noop = await saveBoundWorking(userId, { ...content, data: manual, expected: saved });
+  if (!noop.ok) throw new Error("No-op save failed");
+  const conversation = await db.occConversation.create({ data: { userId } });
+  const change = { data: manual, template: "noir" };
+  const updated = await updateCvResource(userId, noop, change, conversation.id);
+  if (!updated.ok) throw new Error("Copilot save failed");
+  expect(await updateCvResource(userId, noop, change)).toEqual({ ok: false, reason: "conflict" });
+  const { revisions } = await listDocumentRevisions(userId, id);
+  expect(revisions).toMatchObject([
+    { source: "copilot", changedSections: ["template"], conversationId: conversation.id },
+    { source: "studio", changedSections: ["basics"], conversationId: null },
+  ]);
+  expect(await readDocumentRevision(userId, id, revisions[1].id)).toMatchObject({
+    before: { data: sampleCV, template: "aurora" }, after: { data: manual, template: "aurora" },
+  });
+  expect(await readDocumentRevision(userId, id, revisions[0].id)).toMatchObject({
+    before: { data: manual, template: "aurora" }, after: change,
+  });
+  expect((await listDocumentRevisions(userId, id, revisions[0].toUpdatedAt)).revisions).toEqual([revisions[1]]);
+  const stranger = await db.user.create({ data: { name: "Other owner" } });
+  try {
+    expect(await listDocumentRevisions(stranger.id, id)).toEqual({ revisions: [], nextCursor: null });
+    expect(await readDocumentRevision(stranger.id, id, revisions[0].id)).toBeNull();
+    const foreignChat = await db.occConversation.create({ data: { userId: stranger.id } });
+    const result = await updateCvResource(userId, updated.resource, { ...change, template: "aurora" }, foreignChat.id);
+    expect(result.ok).toBe(true);
+    expect((await listDocumentRevisions(userId, id)).revisions[0].conversationId).toBeNull();
+  } finally { await db.user.delete({ where: { id: stranger.id } }); }
+  await db.occConversation.delete({ where: { id: conversation.id } });
+  expect(await readDocumentRevision(userId, id, revisions[0].id)).toMatchObject({ conversationId: null });
+  await deleteLibraryVersion(userId, id);
+  expect(await db.documentRevision.count({ where: { documentId: id } })).toBe(0);
+});
+
+test("approved linked edit atomically preserves manual work and rejects competing stale edits", async ({ db, e2eUser }) => {
+  const { commitCopilotStudioEdit } = await import("../src/modules/documents/infrastructure/sharedCv");
+  const userId = e2eUser.id;
+  const id = await saveWorking(userId, content);
+  const initial = (await loadWorking(userId))!;
+  const before = { data: { ...sampleCV, basics: { ...sampleCV.basics, summary: "Manual work before approval" } }, template: "aurora" };
+  const after = { ...before, data: { ...before.data, experience: [] } };
+  const conversation = await db.occConversation.create({ data: { userId } });
+  const input = { expected: initial, before, after, baseline: null, conversationId: conversation.id };
+  const results = await Promise.all([commitCopilotStudioEdit(userId, input), commitCopilotStudioEdit(userId, input)]);
+  expect(results.filter(result => result.ok)).toHaveLength(1);
+  expect(results.filter(result => !result.ok)).toEqual([{ ok: false, reason: "conflict" }]);
+  const rows = await db.documentRevision.findMany({ where: { documentId: id }, orderBy: { toUpdatedAt: "asc" } });
+  expect(rows).toMatchObject([
+    { source: "studio", before: { data: sampleCV, template: "aurora" }, after: before },
+    { source: "copilot", before, after, conversationId: conversation.id, changedSections: ["experience"] },
+  ]);
+  expect(rows[0].toUpdatedAt).toEqual(rows[1].fromUpdatedAt);
+  expect(await loadWorking(userId)).toMatchObject({ id, data: after.data, baseline: before.data });
+  expect((await db.user.findUniqueOrThrow({ where: { id: userId } })).activeDocumentId).toBe(id);
+});

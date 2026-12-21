@@ -34,9 +34,10 @@ import { cvToPlainText } from "@/lib/export/plaintext";
 import { coerceCoverLetter } from "@/lib/ai/coverLetter";
 import type { CoverLetter } from "@/lib/cv/coverLetter";
 import { getStorageScopeState } from "@/lib/store/applyStorageScope";
+import { useSyncStore } from "@/lib/store/syncStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { sameCvContent, type CvResource } from "@/lib/v4/cvResource";
-import { activateResource, adoptStudioResource, createResource, currentScope, fetchCvResource, studioMatches, studioUnchanged, updateResource, type StudioSnapshot } from "@/lib/v4/cvResourceClient";
+import { activateResource, adoptStudioResource, commitStudioEdit, createResource, currentScope, fetchCvResource, studioMatches, studioUnchanged, updateResource, type StudioSnapshot } from "@/lib/v4/cvResourceClient";
 import { type CvField, writeCvField } from "@/lib/occ/versionPatch";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
 import { publishConversationDeleted, subscribeConversationDeleted } from "@/lib/occ/conversationDeletion";
@@ -181,6 +182,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   const studioCv = useCVStore(s => s.cv);
   const studioTemplate = useCVStore(s => s.activeTemplate);
   const studioBinding = useCVStore(s => s.cloudBinding);
+  const studioSaving = useSyncStore(s => s.status === "saving");
   const studioReady = useCVStore(s => s.started && s.cloudBinding !== undefined);
   const studioJob = useTargetStore(s => s.jd);
   const studioJobRef = useTargetStore(s => s.workspaceJobRef);
@@ -1006,8 +1008,9 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     setConfirmation({ before: draft, after, path: linkedCv ? pathname : undefined });
   }
 
-  function applyConfirmation() {
-    if (!confirmation || busy || editor) return;
+  async function applyConfirmation() {
+    if (!confirmation || busy || editor || requestLock.current) return;
+    if (confirmation.path && useSyncStore.getState().status === "saving") return;
     const { before, after, path, undo, template } = confirmation;
     const studio = useCVStore.getState();
     const scope = getStorageScopeState();
@@ -1015,23 +1018,54 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (!currentScope(scope) || scope.userId !== actorId || before !== liveDraftRef.current ||
       (linkedJob && !sameJob({ jd: description, workspaceJobRef: jobRef, jobApplicationId }, useTargetStore.getState())) ||
       (path && (!linkedCv || pathname !== path || studio.cv !== before || studio.activeTemplate !== templateId ||
-        (studio.cloudBinding?.id ?? null) !== studioId || !studio.started))) {
+        (studio.cloudBinding?.id ?? null) !== studioId || studio.cloudBinding === undefined || !studio.started))) {
       return sayBot("Your draft or screen changed. Request the edits again.");
     }
-    if (undo) undoEdit(true);
-    else if (!commitEdit(before, after)) return sayBot("Your draft has changed. Request the edits again.");
-    else if (proposals?.kind === "review") reviewSources.current.set(after, proposals);
-    if (path) {
-      setResource(null);
-      if (after !== before) studio.applyRefinedCV(after);
-      if (template && template !== templateId) {
-        studio.setTemplate(template);
-        setTemplateId(template);
-      }
-      setPreviewOpen(false);
-      setCvDocId(studioId ?? null);
-      sayBot("Approved changes applied to your Studio CV.");
+    if (!path) {
+      if (undo) undoEdit(true);
+      else if (!commitEdit(before, after)) return sayBot("Your draft has changed. Request the edits again.");
+      else if (proposals?.kind === "review") reviewSources.current.set(after, proposals);
+      return;
     }
+    const checkpoint = { ...sourceRef.current, draft: before };
+    setRunning(true);
+    useSyncStore.getState().setStatus("saving");
+    try {
+      const result = await commitStudioEdit(studio.cloudBinding ?? null,
+        { data: before, template: templateId }, { data: after, template: template ?? templateId },
+        studio.baseline, writers.current.get(activeId)?.backendId ?? activeBackendId);
+      if (!currentScope(scope)) return;
+      if (!result.ok) {
+        useSyncStore.getState().setStatus("error");
+        return sayBot("Studio changed before saving. No approved changes were applied. Reopen the latest CV and request the edits again.");
+      }
+      const unchanged = studioUnchanged(studio);
+      setTemplateId(result.resource.template);
+      setEditMode(false);
+      setPreviewOpen(false);
+      replaceDraft(result.resource.data, cvDataToText(result.resource.data), result.resource.id);
+      if (unchanged) {
+        setPast(items => undo ? items.slice(0, -1) : [...items.slice(-19), checkpoint]);
+        setResource(null);
+        setStudioId(result.resource.id);
+        if (!undo && proposals?.kind === "review") reviewSources.current.set(result.resource.data, proposals);
+        adoptStudioResource(result.resource);
+        sayBot("Approved changes applied to your Studio CV.");
+      } else {
+        setPast([]);
+        setOriginal(result.resource.data);
+        setStudioId(undefined);
+        setResource(result.resource);
+        useSyncStore.getState().setStatus("error");
+        void useLibraryStore.getState().refreshFromCloud();
+        sayBot("Approved changes were saved. Studio changed while saving, so its local edits were preserved. Reopen the saved CV before continuing.");
+      }
+    } catch {
+      if (currentScope(scope)) {
+        useSyncStore.getState().setStatus("error");
+        sayBot("Could not confirm the save. Reopen the saved CV before retrying; your local draft is intact.");
+      }
+    } finally { setRunning(false); }
   }
 
   async function runReview(guidance?: TaskGuidance) {
@@ -1482,7 +1516,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     }
     setRunning(true);
     try {
-      const result = await updateResource(resource, { data: draft, template: templateId });
+      const result = await updateResource(resource, { data: draft, template: templateId }, writers.current.get(activeId)?.backendId ?? activeBackendId);
       if (scope.userId !== actorId || !currentScope(scope)) return;
       if (!result.ok) return notice("This saved CV changed or was deleted. Your draft is intact. Save as a new version or reopen the latest CV.");
       setResource(result.resource); setCvDocId(result.resource.id);
@@ -2092,7 +2126,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
               {confirmation.path && <small>Approval updates Studio, including any shared link to this CV.</small>}
               <div className="occ4-context-actions">
                 <Button variant="ghost" size="sm" onClick={() => setConfirmation(null)}>Cancel</Button>
-                <Button variant="primary" size="sm" disabled={busy || loadFailed} onClick={applyConfirmation}>
+                <Button variant="primary" size="sm" disabled={busy || loadFailed || (!!confirmation.path && studioSaving)} onClick={applyConfirmation}>
                   {confirmation.path ? "Approve and update Studio" : "Apply to draft"}
                 </Button>
               </div>

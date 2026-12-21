@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import type { CVData } from "@/lib/cv/schema";
-import type { CvContent, CvResource, CvResourceRef, CvResourceResult } from "@/lib/v4/cvResource";
+import { sameCvContent, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult } from "@/lib/v4/cvResource";
+import { appendDocumentRevision, nextVersion } from "./documentHistory";
 import { documentTransaction, resolveActiveDocument } from "./activeDocument";
 
 const select = { id: true, title: true, company: true, template: true, data: true, baseline: true, shareToken: true, updatedAt: true } as const;
@@ -28,16 +29,52 @@ export async function readCvResource(userId: string, id?: string): Promise<CvRes
 }
 
 /** Update only the named owned revision. Never change activeDocumentId or metadata. */
-export function updateCvResource(userId: string, expected: CvResourceRef, content: CvContent): Promise<CvResourceResult> {
+export function updateCvResource(userId: string, expected: CvResourceRef, content: CvContent, conversationId?: string): Promise<CvResourceResult> {
   return documentTransaction(async tx => {
     const row = await tx.document.findUnique({ where: { id: expected.id, userId }, select });
     if (!row) return missing;
     if (!matches(row, expected)) return conflict;
     const updated = await tx.document.update({
       where: { id: row.id, userId },
-      data: { data: content.data as unknown as Prisma.InputJsonValue, template: content.template, updatedAt: new Date(Math.max(Date.now(), row.updatedAt.getTime() + 1)) },
+      data: { data: content.data as unknown as Prisma.InputJsonValue, template: content.template, updatedAt: nextVersion(row) },
       select,
     });
+    await appendDocumentRevision(tx, userId, row, updated, "copilot", conversationId);
+    return { ok: true, resource: resource(updated) };
+  });
+}
+
+/** Commit an approved linked edit, preserving any pending Studio changes first. */
+export function commitCopilotStudioEdit(userId: string, input: {
+  expected: CvResourceRef | null; before: CvContent; after: CvContent;
+  baseline: CVData | null; conversationId?: string;
+}): Promise<CvResourceResult> {
+  return documentTransaction(async tx => {
+    const { document: active, pointer } = await resolveActiveDocument(tx, userId);
+    if (!matches(active, input.expected)) return conflict;
+    const json = (cv: CVData) => cv as unknown as Prisma.InputJsonValue;
+    const baseline = input.baseline === null ? Prisma.DbNull : json(input.baseline);
+    const before = { data: json(input.before.data), template: input.before.template, baseline };
+    let row: Row;
+    if (!active) {
+      row = await tx.document.create({ data: { userId, title: input.before.data.basics.fullName || "Untitled CV", ...before }, select });
+    } else {
+      row = active;
+      if (!sameCvContent(resource(row), input.before)) {
+        row = await tx.document.update({ where: { id: row.id, userId }, data: { ...before, updatedAt: nextVersion(row) }, select });
+        await appendDocumentRevision(tx, userId, active, row, "studio");
+      }
+    }
+    const updated = await tx.document.update({
+      where: { id: row.id, userId }, select,
+      data: {
+        data: json(input.after.data), template: input.after.template,
+        baseline: input.baseline ? json(input.baseline) : sameCvContent(input.before, { ...input.after, template: input.before.template }) ? Prisma.DbNull : json(input.before.data),
+        updatedAt: nextVersion(row),
+      },
+    });
+    await appendDocumentRevision(tx, userId, row, updated, "copilot", input.conversationId);
+    if (pointer !== updated.id) await tx.user.update({ where: { id: userId }, data: { activeDocumentId: updated.id } });
     return { ok: true, resource: resource(updated) };
   });
 }

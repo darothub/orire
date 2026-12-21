@@ -144,8 +144,29 @@ model Document {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   occRevision OccCvVersion?
+  revisions DocumentRevision[]
 
   @@index([userId])
+}
+
+/// Private, immutable before/after snapshots of successful changes to one saved CV.
+model DocumentRevision {
+  id             String   @id @default(cuid())
+  documentId     String
+  conversationId String?
+  source         String
+  before         Json
+  after          Json
+  changedSections String[]
+  fromUpdatedAt  DateTime
+  toUpdatedAt    DateTime
+  createdAt      DateTime @default(now())
+
+  document     Document         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  conversation OccConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@unique([documentId, toUpdatedAt])
+  @@index([conversationId])
 }
 
 /// History of AI refine/compare runs, kept per user (req: company history / audit).
@@ -366,6 +387,7 @@ model OccConversation {
   messages OccMessage[]
   coachingSnapshots OccCoachingSnapshot[]
   appendReceipts OccConversationAppendReceipt[]
+  documentRevisions DocumentRevision[]
 
   @@index([userId, updatedAt])
 }

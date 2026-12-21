@@ -163,6 +163,8 @@ export function CloudSync() {
     const runSave = async () => {
       if (!current()) return;
       if (inFlight) { queued = true; return; }
+      // An approved linked Copilot edit owns the same active revision until it resolves.
+      if (useSyncStore.getState().status === "saving") { scheduleSave(); return; }
       const st = useCVStore.getState();
       if (st.cloudBinding === undefined) { useSyncStore.getState().setStatus("error"); return; }
       const expected = st.cloudBinding;
@@ -171,7 +173,8 @@ export function CloudSync() {
       useSyncStore.getState().setStatus("saving");
       try {
         const res = await saveWorkingCV(snapshot, sessionUserId);
-        if (!current() || useCVStore.getState().cloudBinding !== expected) return;
+        if (!current()) return;
+        if (useCVStore.getState().cloudBinding !== expected) { useSyncStore.getState().setStatus("error"); return; }
         if (res.ok) {
           useCVStore.setState({ cloudBinding: { id: res.id, updatedAt: res.updatedAt } });
           useSyncStore.getState().setStatus("saved");

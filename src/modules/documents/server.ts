@@ -1,6 +1,6 @@
 import "server-only";
 import { loadWorking, saveWorking, saveBoundWorking } from "./infrastructure/working";
-import { readCvResource, createCvResource, updateCvResource, activateCvResource } from "./infrastructure/sharedCv";
+import { readCvResource, createCvResource, updateCvResource, activateCvResource, commitCopilotStudioEdit } from "./infrastructure/sharedCv";
 import {
   activateLibraryVersion,
   createLibraryVersion,
@@ -9,15 +9,17 @@ import {
   listLibrary,
   updateLibraryMetadata,
 } from "./infrastructure/library";
+import { listDocumentRevisions, readDocumentRevision } from "./infrastructure/documentHistory";
 import { loadFacts, mergeFactLedger } from "./infrastructure/facts";
 import { approveRevision, listRevisionSources, undoRevision } from "./infrastructure/revisions";
 
 /** Authenticated host entry points supply the actor to these operations. */
 export const documentService = Object.freeze({
   loadWorking, saveWorking, saveBoundWorking,
-  readCvResource, createCvResource, updateCvResource, activateCvResource,
+  readCvResource, createCvResource, updateCvResource, activateCvResource, commitCopilotStudioEdit,
   activateLibraryVersion, createLibraryVersion, deleteLibraryVersion,
   duplicateLibraryVersion, listLibrary, updateLibraryMetadata,
+  listDocumentRevisions, readDocumentRevision,
   loadFacts, mergeFactLedger,
   approveRevision, listRevisionSources, undoRevision,
 });

@@ -2,6 +2,7 @@ import { expectedActorMatches } from "@/shared/requestActor";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
+import { isSerializableAbort, retrySerializable } from "@/lib/db/serializableRetry";
 import { requireV4Career } from "@/lib/v4/access";
 import { isConversationCreateKey, validateOccConversationSave } from "@/lib/occ/conversationSave";
 import { HISTORY_PAGE_SIZE, historyBoundary, historyCursor } from "@/lib/v4/copilotHistory";
@@ -42,25 +43,27 @@ export async function POST(request: Request) {
   const data = validateOccConversationSave(raw);
   if (!data) return send({ error: "Invalid conversation" }, 400);
   const appendHash = data.appendKey ? createHash("sha256").update(JSON.stringify(data)).digest("hex") : null;
-  // A reference to someone else's document must never be stored: keep it only if it is theirs.
-  const ownedDoc = data.context?.cvDocumentId
-    ? await prisma.document.findFirst({ where: { id: data.context.cvDocumentId, userId: access.userId }, select: { id: true } })
-    : null;
-  const sourceJob = data.context?.workspaceJobRef
-    ? await prisma.workspaceJob.findFirst({ where: { id: data.context.workspaceJobRef.id, userId: access.userId }, select: { id: true } })
-    : null;
-  const contextData = data.context
-    ? {
-        cvDocumentId: ownedDoc?.id ?? null, jobDescription: data.context.jobDescription,
-        workspaceJobId: sourceJob?.id ?? null,
-        workspaceJobRevision: sourceJob ? data.context.workspaceJobRef?.updatedAt ?? null : null,
-        composerMode: data.resume?.composerMode ?? null, historyStart: data.resume?.historyStart ?? null,
-        draftMissing: !!data.resume?.draftMissing || !!data.context.cvDocumentId && !ownedDoc,
-        temporaryJob: !!data.resume?.temporaryJob,
-      }
-    : {};
   try {
-    const conversation = await prisma.$transaction(async tx => {
+    // Serialization failures abort the whole transaction. Re-evaluate the
+    // owned context, receipts and optimistic version on every safe replay.
+    const conversation = await retrySerializable(() => prisma.$transaction(async tx => {
+      // A reference to someone else's document must never be stored: keep it only if it is theirs.
+      const ownedDoc = data.context?.cvDocumentId
+        ? await tx.document.findFirst({ where: { id: data.context.cvDocumentId, userId: access.userId }, select: { id: true } })
+        : null;
+      const sourceJob = data.context?.workspaceJobRef
+        ? await tx.workspaceJob.findFirst({ where: { id: data.context.workspaceJobRef.id, userId: access.userId }, select: { id: true } })
+        : null;
+      const contextData = data.context
+        ? {
+            cvDocumentId: ownedDoc?.id ?? null, jobDescription: data.context.jobDescription,
+            workspaceJobId: sourceJob?.id ?? null,
+            workspaceJobRevision: sourceJob ? data.context.workspaceJobRef?.updatedAt ?? null : null,
+            composerMode: data.resume?.composerMode ?? null, historyStart: data.resume?.historyStart ?? null,
+            draftMissing: !!data.resume?.draftMissing || !!data.context.cvDocumentId && !ownedDoc,
+            temporaryJob: !!data.resume?.temporaryJob,
+          }
+        : {};
       if (data.id) {
         const existing = await tx.occConversation.findFirst({
           where: { id: data.id, userId: access.userId },
@@ -153,14 +156,17 @@ export async function POST(request: Request) {
       });
       if (data.createKey) await tx.occConversationCreateKey.create({ data: { userId: access.userId, key: data.createKey, conversationId: created.id } });
       return created;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
     if (!conversation) return send({ error: "Conversation not found" }, 404);
     if (conversation === "version-conflict") return send({ error: "Conversation changed in another session. Reload before saving.", code: "version-conflict" }, 409);
     if (conversation === "snapshot-conflict") return send({ error: "This conversation contains saved coaching results. Start a new conversation or explicitly delete its coaching history before rewriting it." }, 409);
     return send({ id: conversation.id, updatedAt: conversation.updatedAt.toISOString(), saved: true }, data.id || "replayed" in conversation ? 200 : 201);
   } catch (error) {
-    if ((data.createKey || data.appendKey) && error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034")) return send({ error: "Save is being resolved. Retry the same request." }, 503);
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") return send({ error: "Concurrent conversation change. Reload before saving.", code: "version-conflict" }, 409);
+    const aborted = isSerializableAbort(error);
+    if ((data.createKey || data.appendKey) && (aborted || error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) return send({ error: "Save is being resolved. Retry the same request." }, 503);
+    // A first save has no version to reload. Exhausted retries are a
+    // transient failure, not proof that the conversation changed.
+    if (aborted && data.id) return send({ error: "Concurrent conversation change. Reload before saving.", code: "version-conflict" }, 409);
     return send({ error: "Could not save the conversation" }, 503);
   }
 }
@@ -172,14 +178,14 @@ export async function DELETE(request: Request) {
   const key = new URL(request.url).searchParams.get("createKey");
   if (!isConversationCreateKey(key)) return send({ error: "Invalid creation key" }, 400);
   try {
-    const id = await prisma.$transaction(async tx => {
+    const id = await retrySerializable(() => prisma.$transaction(async tx => {
       const receipt = await tx.occConversationCreateKey.upsert({
         where: { userId_key: { userId: access.userId, key } },
         create: { userId: access.userId, key }, update: {},
       });
       if (receipt.conversationId) await tx.occConversation.deleteMany({ where: { userId: access.userId, id: receipt.conversationId } });
       return receipt.conversationId;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
     return send({ deleted: true, id });
   } catch { return send({ error: "Could not confirm deletion. Retry." }, 503); }
 }
