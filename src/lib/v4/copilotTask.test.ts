@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { guidancePrompt, validGuidance, wordCeiling } from "@/lib/ai/taskGuidance";
 import { sampleCV } from "@/lib/cv/sample";
 import type { CVData } from "@/lib/cv/schema";
-import { classify, guidanceFor, missingDocument, refineScope, sameWorkingCv } from "./copilotTask";
+import { classify, guidanceFor, jobReadContext, missingDocument, refineScope, sameWorkingCv, shouldChooseCv, studioRequest } from "./copilotTask";
 import { feedbackRequest, questionRequest } from "./interview";
 
 const cv = { experience: [{ company: "Mastercard" }, { company: "Acme Ltd" }], projects: [{ name: "Orire" }] } as unknown as CVData;
@@ -92,4 +92,36 @@ it("requires a Studio replacement decision for changes outside name, summary and
   const updated: CVData = structuredClone(sampleCV);
   updated.experience[0].highlights.push("New evidence");
   expect(sameWorkingCv(sampleCV, updated)).toBe(false);
+});
+
+describe("Copilot resource precedence", () => {
+  const attached = { needsCv: true, attached: true, studioAvailable: true, confirmed: false, explicitStudio: false, linkedStudio: false };
+  it("uses the current conversation CV, whether separate or linked", () => {
+    expect(shouldChooseCv(attached)).toBe(false);
+    expect(shouldChooseCv({ ...attached, linkedStudio: true })).toBe(false);
+    expect(shouldChooseCv({ ...attached, studioAvailable: false })).toBe(false);
+  });
+  it("offers a choice only when the required CV is missing or Studio is explicitly requested", () => {
+    expect(shouldChooseCv({ ...attached, attached: false })).toBe(true);
+    expect(shouldChooseCv({ ...attached, attached: false, needsCv: false })).toBe(false);
+    expect(shouldChooseCv({ ...attached, explicitStudio: true })).toBe(true);
+    expect(shouldChooseCv({ ...attached, explicitStudio: true, linkedStudio: true })).toBe(false);
+    expect(shouldChooseCv({ ...attached, explicitStudio: true, confirmed: true })).toBe(false);
+  });
+  it("distinguishes explicit Studio reads and writes from ordinary conversation requests", () => {
+    expect(studioRequest("Read my summary")).toMatchObject({ kind: "read", source: "conversation", field: "summary" });
+    expect(studioRequest("Show my Studio JD")).toMatchObject({ kind: "read", source: "studio", field: "job" });
+    expect(studioRequest("Read my CV in Studio")).toMatchObject({ kind: "read", source: "studio", field: "cv" });
+    expect(studioRequest("Set my summary to I developed Studio tools")).toMatchObject({ kind: "write", source: "conversation", value: "I developed Studio tools" });
+    expect(studioRequest("Set Studio summary to My experience")).toMatchObject({ kind: "write", source: "studio", value: "My experience" });
+  });
+  it("reads attached jobs before Studio, and never substitutes another role for a missing temporary JD", () => {
+    const job = "Backend engineer experienced with Java and Kotlin.";
+    const other = "Studio job: Product designer with accessibility experience.";
+    expect(jobReadContext(job, other, false, false)).toEqual({ title: "Attached job description", text: job });
+    expect(jobReadContext(job, other, false, true).text).toBe(job);
+    expect(jobReadContext(job, other, true, true).text).toBe(other);
+    expect(jobReadContext("", other, false, true).text).toBe("");
+    expect(jobReadContext("", other, false, false).text).toBe(other);
+  });
 });

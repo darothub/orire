@@ -60,7 +60,7 @@ import { V4CopilotFrame } from "@/components/v4/V4CopilotFrame";
 import { V4CopilotPanel } from "@/components/v4/V4CopilotPanel";
 import { useUsageStore } from "@/lib/store/usageStore";
 import { fetchForActor } from "@/shared/requestActor";
-import { classify, guidanceFor, missingDocument, studioRequest, type AttachmentKind, type Intent, type LastResult } from "@/lib/v4/copilotTask";
+import { classify, guidanceFor, jobReadContext, missingDocument, shouldChooseCv, studioRequest, type AttachmentKind, type Intent, type LastResult } from "@/lib/v4/copilotTask";
 import { INSTRUCTION_MAX, RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGuidance";
 import { answerReady, ANSWER_MIN, ANSWER_MAX, isInterviewContinuation, type InterviewContext } from "@/lib/v4/interview";
 import { ComposerMenu } from "./ComposerMenu";
@@ -1685,15 +1685,30 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       if (screen.key !== "edit") return openDocument("job", studioJob);
     }
     if (request?.field === "job") {
-      if (request.kind === "read") return push(<CardRow><CopilotCard title="Studio job description" icon={<Spark />}>{studioJob || "No job description yet."}</CopilotCard></CardRow>);
+      if (request.kind === "read") {
+        const job = jobReadContext(description, studioJob, request.source === "studio", temporaryJob);
+        return push(<CardRow><CopilotCard title={job.title} icon={<Spark />}>{job.text || "No job description yet."}</CopilotCard></CardRow>);
+      }
+      // A temporary conversation JD must stay temporary unless the user
+      // explicitly requests a Studio edit or opts into retention.
+      if (temporaryJob && request.source !== "studio") {
+        setUploadError("");
+        setEditor({ kind: "job", text: request.value, name: "", temporary: true,
+          source: { jd: studioJob, workspaceJobRef: studioJobRef, jobApplicationId: studioApplication } });
+        requestAnimationFrame(() => documentField.current?.focus());
+        return;
+      }
       return openDocument("job", request.value);
     }
     const needsCv = !!request || missingDocument(intent, false, roleReady) === "cv" ||
       ["template", "save", "export"].includes(intent) ||
       (intent === "default" && /\b(my|this|current|active|studio) (cv|resume|summary|experience|skills|headline)\b/i.test(text));
-    if (!confirmed && needsCv && studioReady) {
+    const explicitStudio = request?.source === "studio" && request.field !== "screen";
+    if (explicitStudio && !studioReady) return sayBot("Studio has no available CV. Open or import a CV in Studio first.");
+    if (shouldChooseCv({ needsCv, attached: cvReady, studioAvailable: studioReady, confirmed,
+      explicitStudio, linkedStudio: linkedCv })) {
       setPending({ intent, text, chooseCv: true });
-      sayBot("Which CV should I use for this request?");
+      sayBot(explicitStudio ? "Confirm which CV to use for this request." : "Which CV should I use for this request?");
       return;
     }
     if (!confirmed && needsCv && !cvReady && !(intent in CHAT_ACTION_LABEL)) {

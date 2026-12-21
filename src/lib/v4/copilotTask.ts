@@ -8,16 +8,38 @@ export type AttachmentKind = "cv" | "job";
 
 export function studioRequest(text: string) {
   const input = text.trim().replace(/^(?:please |can you |could you )/i, "");
-  const edit = /^(?:set|change|update|replace)\s+(?:(?:my|the|this|current|cv|professional|studio)\s+)*(summary|headline|title|job description|jd)(?:\s+(?:to|with)\s+|:\s*)([\s\S]+)$/i.exec(input);
+  const edit = /^(?:set|change|update|replace)\s+((?:(?:my|the|this|current|cv|professional|studio)\s+)*)(summary|headline|title|job description|jd)(?:\s+(?:to|with)\s+|:\s*)([\s\S]+)$/i.exec(input);
   if (edit) {
-    const field = edit[1].toLowerCase();
-    return { kind: "write", field: /^(jd|job description)$/.test(field) ? "job" : field === "summary" ? "summary" : "title", value: edit[2].trim() } as const;
+    const field = edit[2].toLowerCase();
+    const source = /\bstudio\b/i.test(edit[1]) ? "studio" : "conversation";
+    return { kind: "write", source, field: /^(jd|job description)$/.test(field) ? "job" : field === "summary" ? "summary" : "title", value: edit[3].trim() } as const;
   }
   if (/^(?:what|which|where)\b.*\b(?:screen|page|tab|tool)\b/i.test(input)) return { kind: "location" } as const;
-  const read = /^(?:read|show|display|list|what(?:'s| is| are))\s+(?:(?:me|my|the|this|current|active|studio|professional|cv)\s+)*(summary|headline|title|skills|experience|education|projects|certifications|cv|resume|job description|jd|screen|page|tab)(?:\s+(?:say|on screen|in studio))?[?.!]*$/i.exec(input);
+  const read = /^(?:read|show|display|list|what(?:'s| is| are))\s+((?:(?:me|my|the|this|current|active|studio|professional|cv)\s+)*)(summary|headline|title|skills|experience|education|projects|certifications|cv|resume|job description|jd|screen|page|tab)(?:\s+(say|on screen|in studio))?[?.!]*$/i.exec(input);
   if (!read) return null;
-  const field = read[1].toLowerCase();
-  return { kind: "read", field: /^(jd|job description)$/.test(field) ? "job" : /^(screen|page|tab)$/.test(field) ? "screen" : field } as const;
+  const field = read[2].toLowerCase();
+  const source = /\bstudio\b/i.test(read[1]) || read[3]?.toLowerCase() === "in studio" ? "studio" : "conversation";
+  return { kind: "read", source, field: /^(jd|job description)$/.test(field) ? "job" : /^(screen|page|tab)$/.test(field) ? "screen" : field } as const;
+}
+
+/** Never prompt for an attached CV just because Studio also has a CV.
+ * An explicit Studio selection still uses the existing replacement confirmation. */
+export function shouldChooseCv(input: {
+  needsCv: boolean; attached: boolean; studioAvailable: boolean;
+  confirmed: boolean; explicitStudio: boolean; linkedStudio: boolean;
+}): boolean {
+  return !input.confirmed && input.needsCv && input.studioAvailable &&
+    (!input.attached || (input.explicitStudio && !input.linkedStudio));
+}
+
+/** Read the conversation's JD first. A missing temporary attachment must
+ * not fall back to a different role after the conversation is reopened. */
+export function jobReadContext(attached: string, studio: string, explicitStudio: boolean, temporary: boolean) {
+  if (explicitStudio) return { title: "Studio job description", text: studio };
+  if (attached.trim().length >= 30) return { title: "Attached job description", text: attached };
+  return temporary
+    ? { title: "Attached job description", text: "" }
+    : { title: "Studio job description", text: studio };
 }
 
 /** Resolve in collection order. A general interview needs neither document. */
