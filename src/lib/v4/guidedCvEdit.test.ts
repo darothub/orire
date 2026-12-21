@@ -23,6 +23,31 @@ function fixture() {
 }
 
 describe("guided structured editing", () => {
+  it("plans numbered and chained instructions from one immutable snapshot", () => {
+    const cv = fixture();
+    const numbered = planMultiEdit(cv, "1. Set summary to Backend engineer\\n2. Add skill to Backend: Kotlin");
+    expect(numbered.kind).toBe("ready");
+    const chained = planMultiEdit(cv, "Set summary to Backend engineer and then add skill to Backend: Kotlin");
+    expect(chained.kind).toBe("ready");
+    expect(planMultiEdit(cv, "Set summary to A and then set summary to B").kind).toBe("invalid");
+    expect(cv.basics.summary).toBe("Software engineer.");
+  });
+  it("reviews multiple cross-entry candidate pairs without deleting facts", () => {
+    const cv = fixture();
+    cv.experience[0].highlights = [
+      "Optimized Kafka consumer batching and caching to reduce payment latency.",
+      "Created dashboards and alerting for critical healthcare services.",
+    ];
+    cv.experience[1].highlights = [
+      "Reduced payment latency by optimizing Kafka consumer batching and caching.",
+      "Created dashboards and alerting for critical healthcare services.",
+    ];
+    const result = startGuidedEdit(cv, "Find similar achievements across entries");
+    if (result.kind !== "guided" || result.state.phase !== "choose") throw Error("Expected review choices");
+    expect(result.state.choices.length).toBeGreaterThanOrEqual(4);
+    expect(cv.experience[1].highlights).toHaveLength(2);
+  });
+
   it("accepts bounded conversational change lists while rejecting ambiguous or overlapping edits", () => {
     const cv = fixture();
     const planned = planMultiEdit(cv, "Make these changes: Set summary to Backend engineer; Add skill to Backend: Kotlin");
