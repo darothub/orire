@@ -20,6 +20,7 @@ async function audit(page: Page, testInfo: TestInfo, state: string) {
 const ROUTES = [
   { path: "/app", name: "home" },
   { path: "/app/studio", name: "studio" },
+  { path: "/app/studio/job", name: "job description" },
   { path: "/app/studio/simulate", name: "simulate" },
   { path: "/app/studio/refine", name: "refine" },
   { path: "/app/studio/interview", name: "interview" },

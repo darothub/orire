@@ -3,7 +3,7 @@ import { test, expect, signIn } from "./fixtures";
 const url = "/api/account/career-data";
 const review = { kind: "review", summary: "Saved synthetic review", recommendations: [], nextSteps: [], disclaimer: "Not independently verified" };
 
-test("verified Free owner manages historical records without AI or rollout eligibility", async ({ page, db, e2eUser }, testInfo) => {
+test("verified Free owner manages historical records through the API while the page stays hidden", async ({ page, db, e2eUser }, testInfo) => {
   const other = await db.user.create({ data: { name: "Other history owner" } });
   try {
     const chat = await db.occConversation.create({ data: { userId: e2eUser.id, title: "Historical conversation", messages: { create: { sequence: 0, sender: "OCC", text: "Saved historical response" } }, coachingSnapshots: { create: { messageSequence: 0, kind: "review", payload: review } } }, include: { coachingSnapshots: true } });
@@ -24,36 +24,20 @@ test("verified Free owner manages historical records without AI or rollout eligi
     expect((await page.request.delete(url + "?kind=workspace-job&id=" + foreignJob.id)).status()).toBe(404);
     expect((await page.request.delete(url + "?kind=conversation&id=" + foreign.id)).status()).toBe(404);
     expect((await page.request.delete(url + "?kind=snapshot&id=" + foreign.coachingSnapshots[0].id)).status()).toBe(404);
-    await page.goto("/account/career-data");
-    await expect(page.getByRole("heading", { name: "Career Data & Privacy" })).toBeVisible();
-    await expect(page.getByText("Historical conversation", { exact: true })).toBeVisible();
+    const page404 = await page.goto("/account/career-data");
+    expect(page404?.status()).toBe(404);
     const consent = page.getByRole("dialog", { name: "Cookie consent" });
     if (await consent.isVisible()) await consent.getByRole("button", { name: "Decline", exact: true }).click();
-    await testInfo.attach("career-data-desktop", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await testInfo.attach("career-data-mobile", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
-    const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Export my data" }).click();
-    const file = await download;
-    const stream = await file.createReadStream();
-    const chunks: Buffer[] = [];
-    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-    const exported = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    expect(exported.account.factLedger).toEqual({ example: "User supplied fact" });
-    expect(exported.careerData.conversations[0].coachingSnapshots).toHaveLength(1);
-    expect(exported.careerData.workspaceJob).toMatchObject({ id: job.id, description: job.description });
+    await expect(page.getByRole("heading", { name: "Career Data & Privacy" })).toHaveCount(0);
+    await testInfo.attach("career-data-hidden", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    const exported = await (await page.request.get(url)).json();
+    expect(exported.conversations[0].coachingSnapshots).toHaveLength(1);
+    expect(exported.workspaceJob).toMatchObject({ id: job.id, description: job.description });
+    expect(JSON.stringify(exported)).not.toContain("Foreign private history");
     expect((await page.request.delete(url + "?kind=workspace-job&id=" + job.id)).status()).toBe(200);
     expect(await db.workspaceJob.findUnique({ where: { id: job.id } })).toBeNull();
     expect(await db.workspaceJob.findUnique({ where: { id: foreignJob.id } })).not.toBeNull();
-    expect(JSON.stringify(exported)).not.toContain("Foreign private history");
-    expect(exported.account.passwordHash).toBeUndefined();
-    await page.getByRole("button", { name: "Delete coaching snapshot", exact: true }).click();
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    expect(await db.occCoachingSnapshot.count({ where: { conversationId: chat.id } })).toBe(1);
-    await page.getByRole("button", { name: "Delete coaching snapshot", exact: true }).click();
-    await page.getByRole("button", { name: "Delete permanently" }).click();
-    await expect(page.getByText("Selected data deleted.")).toBeVisible();
+    expect((await page.request.delete(url + "?kind=snapshot&id=" + chat.coachingSnapshots[0].id)).status()).toBe(200);
     await expect.poll(() => db.occCoachingSnapshot.count({ where: { conversationId: chat.id } })).toBe(0);
     expect(await db.occMessage.count({ where: { conversationId: chat.id } })).toBe(1);
     expect(await db.occCoachingSnapshot.count({ where: { conversationId: foreign.id } })).toBe(1);

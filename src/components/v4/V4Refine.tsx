@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { Card } from "@/components/ui/Card";
 import { Pill } from "@/components/ui/Pill";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore, isIdealStale } from "@/lib/store/targetStore";
@@ -16,6 +15,7 @@ import { V4ChangeList } from "./V4ChangeList";
 import { V4Paper } from "./V4Paper";
 import { V4Progress } from "./V4Progress";
 import { V4CurrentCvPreview } from "./V4CurrentCvPreview";
+import { V4JobContext, V4ToolHero } from "./V4ToolHero";
 
 /** Refine: rewrite the whole CV for one job description, then accept or skip each change. */
 export function V4Refine() {
@@ -44,24 +44,28 @@ export function V4Refine() {
   const left = review ? review.changes.length - skipped.size : 0;
   return (
     <div className="v4-stack">
-      <Card pad className="v4-refine-top" aria-label="Refine for a job">
-        <div className="v4-refine-copy">
-          <h2 className="v4-h2">{hasJob ? `Refine for ${label || "this job"}` : "Refine your CV"}</h2>
-          <p className="v4-muted">{hasJob ? "Rewrites your CV for this role." : "Improve your CV without adding a job description."} Every change is checked against your real experience, and you accept or skip each one.</p>
-          <div className="v4-pills">
-            <Pill tone={hasJob ? "interview" : "neutral"}>{hasJob ? "Job description from your Studio target" : "No job description yet"}</Pill>
-            {usageNote && <Pill>{usageNote}</Pill>}
-          </div>
-          <label className="v4-form">Instructions (optional)<textarea rows={2} maxLength={INSTRUCTION_MAX} disabled={running} value={instruction} onChange={e => setInstruction(e.target.value)} placeholder="For example, focus on the summary." /></label>
-        </div>
-        <div className="v4-refine-actions">
+      <V4ToolHero
+        eyebrow="Refine"
+        title={hasJob ? `Refine for ${label || "this job"}` : "Refine your CV"}
+        sub={`${hasJob ? "Rewrites your CV for this role." : "Improve your CV without adding a job description."} Every change is checked against your real experience, and you accept or skip each one.`}
+        chips={<>
+          <Pill tone={hasJob ? "interview" : "neutral"}>{hasJob ? "Job description from your Studio target" : "No job description yet"}</Pill>
+          {usageNote && <Pill>{usageNote}</Pill>}
+        </>}
+        actions={<>
           <V4CurrentCvPreview dialogRef={previewDialog} notice={previewNotice} onClose={() => setPreviewNotice("")} />
           <Link href={V4_SIMULATE_EDIT_HREF} className="or-btn">{hasJob ? "Change job description" : "Add a job description"}</Link>
+        </>}
+      >
+        <div className="v4-refine-run">
+          <label className="v4-form">Instructions (optional)<textarea rows={2} maxLength={INSTRUCTION_MAX} disabled={running} value={instruction} onChange={e => setInstruction(e.target.value)} placeholder="For example, focus on the summary." /></label>
           <button type="button" className="or-btn gold" disabled={running} onClick={() => void refine.run(instruction.trim() ? { instruction: instruction.trim() } : undefined)}>
             {running ? "Refining…" : "Run Refine"}
           </button>
         </div>
-      </Card>
+      </V4ToolHero>
+
+      <V4JobContext />
 
       {running && <V4Progress kind="refine" title="Refining your CV" />}
 

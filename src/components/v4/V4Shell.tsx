@@ -13,6 +13,7 @@ import { setClassicChosen } from "@/lib/v4/classic";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
 import { V4CoverLetterDraftProvider } from "./V4CoverLetterDraftProvider";
 import "./v4.css";
+import { CAREER_DATA_PAGE_VISIBLE } from "@/lib/privacy/visibility";
 
 // The authenticated conversation is not an SSR/SEO surface. Do not expose a
 // server-rendered composer before its lazy client state can retain typed input.
@@ -134,7 +135,7 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
                 <Icon d={n.icon} /><span className="v4-navlabel">{n.label}</span>
               </Link>
             ))}
-            <Link href="/account/career-data" className="v4-navitem" aria-label="Career Data & Privacy" title="Career Data & Privacy"><Icon d="M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3zM9 12l2 2 4-4" /><span className="v4-navlabel">Career Data &amp; Privacy</span></Link>
+            {CAREER_DATA_PAGE_VISIBLE && <Link href="/account/career-data" className="v4-navitem" aria-label="Career Data & Privacy" title="Career Data & Privacy"><Icon d="M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3zM9 12l2 2 4-4" /><span className="v4-navlabel">Career Data &amp; Privacy</span></Link>}
           </nav>
           <button type="button" className="v4-signout" disabled={leaving} onClick={() => {
             setLeaving(true);
