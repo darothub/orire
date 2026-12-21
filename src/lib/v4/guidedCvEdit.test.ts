@@ -25,7 +25,7 @@ function fixture() {
 describe("guided structured editing", () => {
   it("plans numbered and chained instructions from one immutable snapshot", () => {
     const cv = fixture();
-    const numbered = planMultiEdit(cv, "1. Set summary to Backend engineer\\n2. Add skill to Backend: Kotlin");
+    const numbered = planMultiEdit(cv, "1. Set summary to Backend engineer\n2. Add skill to Backend: Kotlin");
     expect(numbered.kind).toBe("ready");
     const chained = planMultiEdit(cv, "Set summary to Backend engineer and then add skill to Backend: Kotlin");
     expect(chained.kind).toBe("ready");
