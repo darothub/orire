@@ -1,6 +1,32 @@
 # Copilot intent interpreter
 
-Status: proposed, for review. Nothing described here is built.
+Status: experimental implementation, off by default. The requirements below are
+the rollout criteria, not a claim that model accuracy has been established.
+
+## Trying the implementation
+
+Build and serve with `NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER=true` to try the
+single composer instead of the agent picker. Leave it unset and rebuild for
+legacy routing. The Free allowance of two lifetime replies applies to both.
+Only a provider outage enables limited pattern routing; ambiguous follow-ups
+wait for recovery. Invalid output and quota errors do not trigger fallback.
+
+The current planner supports experience and project bullets, skill items,
+headline and summary. Exact edits go to preview. Generated edits require a
+separate Refine confirmation before preview. Approval is always explicit.
+Pending proposals are scoped to the active conversation and document, not
+restored from saved messages. List reordering, insertion or deletion must be
+resolved before further corrections. Multi-edit corrections must account for
+all pending targets.
+
+With the normal V4 Copilot browser prerequisites and the flag above, run
+`npm run test:e2e -- e2e/v4-copilot.spec.ts -g 'interpreted '`. These tests
+inject interpreter responses to isolate execution, accounting boundaries and
+approval. For synthetic routing probes only, configure an approved managed
+provider, disable fake AI and run
+`ORIRE_EVAL_LIVE_INTENT=1 npx vitest run src/modules/occ/infrastructure/intentEvaluation.test.ts`.
+This sends synthetic examples to the provider and may incur costs. Neither
+suite replaces the held-out conversation evaluation required before rollout.
 
 ## Problem
 

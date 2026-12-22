@@ -13,13 +13,16 @@ function store(plan: PlanId, start = 0) {
 }
 
 describe("gateMeter", () => {
-  it("lets Free have 5 replies, then asks to upgrade without keeping the count", async () => {
+  it("allows the second Free reply and rejects the third without charging", async () => {
+    const { s, used } = store("free", 1);
+    expect((await gateMeter("u", "chat", s)).ok).toBe(true);
+    expect(await gateMeter("u", "chat", s)).toMatchObject({ ok: false, status: 402 });
+    expect(used()).toBe(2);
+  });
+  it("preserves lifetime usage already above the new Free cap", async () => {
     const { s, used } = store("free", 4);
-    const fifth = await gateMeter("u", "chat", s);
-    expect(fifth.ok).toBe(true);
-    const sixth = await gateMeter("u", "chat", s);
-    expect(sixth).toMatchObject({ ok: false, status: 402 });
-    expect(used()).toBe(5);
+    expect(await gateMeter("u", "chat", s)).toMatchObject({ ok: false, status: 402 });
+    expect(used()).toBe(4);
   });
   it("caps Pro monthly at 30", async () => {
     expect((await gateMeter("u", "chat", store("pro", 29).s)).ok).toBe(true);

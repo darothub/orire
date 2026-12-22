@@ -1,15 +1,25 @@
 import { executeChat } from "../application/chat";
 import type { ChatInput } from "../contracts";
-import { runRoutedWithFailover } from "@/lib/ai/server/failover";
+import { isAvailabilityFailure, runRoutedWithFailover } from "@/lib/ai/server/failover";
 import { DETERMINISTIC } from "@/lib/ai/server/providerCall";
 import { fakeAiFor, fakeChatReply } from "@/lib/ai/server/fakeProvider";
+import { fakeIntent } from "./fakeIntent";
 
 export function runOccChat(input: ChatInput) {
   return executeChat(input, {
     async generate(system, user, request) {
-      if (fakeAiFor("openai") || fakeAiFor("anthropic")) return fakeChatReply(request.message);
-      const served = await runRoutedWithFailover("chat", { system, user, opts: { ...DETERMINISTIC, maxTokens: 500 } });
-      return served.call.ok ? served.call.content : null;
+      const fake = request.interpreter
+        ? fakeAiFor("openai") && fakeAiFor("anthropic")
+        : fakeAiFor("openai") || fakeAiFor("anthropic");
+      if (fake) {
+        return request.interpreter ? JSON.stringify(fakeIntent(request)) : fakeChatReply(request.message);
+      }
+      const maxTokens = request.interpreter ? 4096 : 500;
+      const { call, noKey } = await runRoutedWithFailover("chat", { system, user, opts: { ...DETERMINISTIC, maxTokens } });
+      if (call.ok) return call.content;
+      // Only an availability failure after routing may trigger the limited-mode client.
+      if (request.interpreter && (noKey || !isAvailabilityFailure(call))) return "";
+      return null;
     },
   });
 }

@@ -92,35 +92,43 @@ function namedEntry(cv: CVData, section: CvEntrySection, name: string) {
 
 type ExplicitRequest = { kind: "edit"; edit: CvEdit } | { kind: "clarify"; message?: string } | { kind: "none" };
 
+export function swapWording(value: string, from: string, to: string): string | null {
+  const needle = from.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]").replace(/\s+/g, "\\s+");
+  if (!needle || !to.trim()) return null;
+  const matches = [...value.matchAll(new RegExp("(?<![\\p{L}\\p{N}])" + needle + "(?![\\p{L}\\p{N}])", "giu"))];
+  if (matches.length !== 1) return null;
+  const [match] = matches;
+  let before = value.slice(0, match.index);
+  const after = value.slice(match.index + match[0].length);
+  let next = to.trim();
+  if (next.endsWith(".") && after.startsWith(".")) next = next.slice(0, -1);
+  // Join two past-tense actions rather than producing "by Reduced ...".
+  if (/\s+by\s+$/i.test(before) && /^[A-Z][a-z]+ed\b/.test(next)) {
+    before = before.replace(/\s+by\s+$/i, " and ");
+    next = next[0].toLowerCase() + next.slice(1);
+  }
+  return before + next + after;
+}
+
 /** Swap the user's exact quoted words in one existing bullet. No model is involved. */
 function replacementEdit(cv: CVData, instruction: string): ExplicitRequest {
   const pair = quotedReplacement(instruction);
   if (!pair) return { kind: "none" };
   const outside = instruction.replace(/["“][^"”]*["”]/g, " ");
   if (!bullet.test(outside) && /\b(?:summary|headline|title|skills?|education|certifications?)\b/i.test(outside)) return { kind: "none" };
-  const trimEnd = (value: string) => value.replace(/[.;,\s]+$/, "");
-  const needle = trimEnd(pair.from).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]").replace(/\s+/g, "\\s+");
-  if (!needle) return { kind: "clarify", message: "Quote the exact words to replace. No CV changes were made." };
-  const pattern = new RegExp("(?<![\\p{L}\\p{N}])" + needle + "(?![\\p{L}\\p{N}])", "giu");
   const rows = entries(cv);
   const known = rows.filter(row => row.name.trim() && named(row.name, outside));
-  let matches = (known.length ? known : rows).flatMap(row => row.entry.highlights.flatMap((value, index) =>
-    [...value.matchAll(pattern)].map(match => ({ row, index, value, start: match.index, length: match[0].length }))));
   const number = /\b(?:bullet(?:\s+point)?|bulletin)\s*#?\s*(\d+)\b/i.exec(outside);
-  if (matches.length > 1 && number) matches = matches.filter(match => match.index === Number(number[1]) - 1);
+  const matches = (known.length ? known : rows).flatMap(row => row.entry.highlights.flatMap((value, index) => {
+    if (number && index !== Number(number[1]) - 1) return [];
+    const result = swapWording(value, pair.from, pair.to);
+    return result ? [{ row, index, value, result }] : [];
+  }));
   if (matches.length !== 1) {
     return { kind: "clarify", message: (matches.length ? "Those words appear more than once. Name the employer or project and bullet number."
       : "I couldn’t find those exact words in your CV bullets. Quote them exactly as they appear.") + " No CV changes were made." };
   }
-  const { row, index, value, start, length } = matches[0];
-  let before = value.slice(0, start);
-  let next = trimEnd(pair.to);
-  // "by <old>" + "Reduced ..." reads as "by Reduced"; join the statements instead.
-  if (/\bby\s*$/i.test(before) && /^[A-Z][a-z]+ed\b/.test(next)) {
-    before = before.replace(/\s*\bby\s*$/i, "");
-    if (before) { before += ", "; next = next[0].toLowerCase() + next.slice(1); }
-  }
-  const result = before + next + value.slice(start + length);
+  const { row, index, value, result } = matches[0];
   if (result === value) return { kind: "clarify", message: "That bullet already reads that way. No CV changes were made." };
   return checked({ kind: "list-item", section: row.section, entryId: row.entry.id, list: "highlights",
     action: "replace", index, expectedValue: value, value: result });

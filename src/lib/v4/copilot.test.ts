@@ -17,8 +17,9 @@ describe("v4 copilot panel", () => {
 describe("chatAccess", () => {
   it("lets chat through until the plan's replies are spent", () => {
     expect(chatAccess(undefined)).toBe("ok");
-    expect(chatAccess({ cap: 5, used: 4 })).toBe("ok");
-    expect(chatAccess({ cap: 5, used: 5 })).toBe("no-replies");
+    expect(chatAccess({ cap: 2, used: 1 })).toBe("ok");
+    expect(chatAccess({ cap: 2, used: 2 })).toBe("no-replies");
+    expect(chatAccess({ cap: 2, used: 4 })).toBe("no-replies");
     expect(chatAccess({ cap: null, used: 900 })).toBe("ok");
   });
 });

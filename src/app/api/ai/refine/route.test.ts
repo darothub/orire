@@ -11,7 +11,7 @@ vi.mock("@/lib/ai/prompt", () => ({ PATCH_SYSTEM: "test", buildPatchPrompt: () =
 vi.mock("@/lib/entitlement/entitlement", () => ({ recordRefineSuccess: m.account }));
 import { POST } from "./route";
 const req = () => new Request("http://localhost/api/ai/refine", { method: "POST", body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini", cv: {}, jobDescription: "test", runToken: "signed" }) });
-beforeEach(() => { vi.resetAllMocks(); m.payload.f = undefined; m.provider.mockResolvedValue({ ok: true, content: "result" }); m.account.mockResolvedValue(true); });
+beforeEach(() => { vi.resetAllMocks(); m.payload.plan = "free"; m.payload.f = undefined; m.provider.mockResolvedValue({ ok: true, content: "result" }); m.account.mockResolvedValue(true); });
 it("does not charge fully failed provider calls", async () => {
   m.provider.mockResolvedValue({ ok: false, status: 500, body: "provider failed" });
   expect(await (await POST(req())).json()).toMatchObject({ ok: false, error: { message: "provider failed" } });
@@ -36,6 +36,15 @@ it("fails closed on quota exhaustion and accounting storage failure", async () =
 
 const scopedRequest = (scoped: unknown, extra: Record<string, unknown> = {}) => new Request("http://localhost/api/ai/refine", {
   method: "POST", body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini", jobDescription: "", general: true, runToken: "signed", scoped, ...extra }),
+});
+it("charges a scoped Copilot polish to the same Pro refine meter and blocks exhausted runs", async () => {
+  m.payload.plan = "pro";
+  const scoped = { mode: "polish", evidence: "We designed and delivered high performance payment workflows.", instruction: "Shorten it" };
+  m.provider.mockResolvedValue({ ok: true, content: '{"value":"Delivered high performance payment workflows."}' });
+  expect(await (await POST(scopedRequest(scoped))).json()).toMatchObject({ ok: true, raw: '{"value":"Delivered high performance payment workflows."}' });
+  expect(m.account).toHaveBeenCalledExactlyOnceWith("owner", "pro", "run");
+  m.account.mockResolvedValueOnce(false);
+  expect(await (await POST(scopedRequest(scoped))).json()).toMatchObject({ ok: false, error: { status: 402 } });
 });
 it("sends only one evidence fragment through the same provider and entitlement gate", async () => {
   const scoped = { mode: "achievement", evidence: "I reduced build time by 30% using Java." };

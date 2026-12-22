@@ -2,20 +2,48 @@
 export const OCC_ENGINE_MANIFEST = Object.freeze({
   engineVersion: "0.1.0",
   contractMajor: 1,
-  chatPromptRevision: "chat-1",
+  chatPromptRevision: "chat-2-intent",
   chatPolicyRevision: "chat-grounding-1",
-  evaluationRevision: "baseline-pending",
+  evaluationRevision: "intent-1-pending",
 });
 /**
- * Copilot chat replies. Keywords and the quick-action buttons still route first;
- * only a message that matches no keyword reaches the model. The model answers in
- * a few sentences and may point at one of the existing actions, which the user
- * then taps — a reply never runs a metered action by itself.
+ * Legacy chat suggests actions after keyword routing. Interpreter requests
+ * instead return a validated plan; neither path approves a document change.
  */
 
 /** The actions a reply may point at (the same ones the panel buttons run). */
 export const CHAT_INTENTS = ["review", "match", "refine", "cover", "interview", "simulate"] as const;
 export type ChatIntent = (typeof CHAT_INTENTS)[number];
+
+// The public contract entry is the only OCC module reachable by clients.
+export const INTENT_TRANSITIONS = ["start", "continue", "correct", "cancel", "pause", "resume"] as const;
+export const INTENT_ACTIONS = ["replace", "append", "remove", "move", "rewrite", "augment", "set"] as const;
+export const INTENT_SECTIONS = ["experience", "projects", "basics", "skills"] as const;
+export const INTENT_FIELDS = ["title", "summary"] as const;
+export const INTENT_FOLLOW_UPS = ["cover", "review", "simulate"] as const;
+export const INTENT_TOOLS = [
+  "review", "match", "refine", "cover", "interview", "simulate", "template", "save",
+  "export", "library", "applications", "compare", "interview-answer", "show-proposal",
+] as const;
+
+export type IntentOperation = {
+  action: typeof INTENT_ACTIONS[number];
+  section: typeof INTENT_SECTIONS[number];
+  name?: string;
+  role?: string;
+  position?: number;
+  to?: number;
+  field?: typeof INTENT_FIELDS[number];
+  from?: string;
+  value?: string;
+};
+
+export type IntentResult = { transition: typeof INTENT_TRANSITIONS[number] } & (
+  | { kind: "answer"; text: string }
+  | { kind: "clarify"; text: string }
+  | { kind: "tool"; tool: typeof INTENT_TOOLS[number] }
+  | { kind: "edit"; operations: IntentOperation[]; then?: typeof INTENT_FOLLOW_UPS[number] }
+);
 
 export const CHAT_MESSAGE_MAX = 1000;
 export const CHAT_HISTORY_TURNS = 6;
@@ -56,20 +84,44 @@ export function sanitizeHistory(raw: unknown): ChatTurn[] {
   return turns.slice(-CHAT_HISTORY_TURNS);
 }
 
-export interface ChatInput { message: string; cv: string; description: string; history: ChatTurn[] }
+export interface ChatInput {
+  message: string;
+  cv: string;
+  description: string;
+  history: ChatTurn[];
+  interpreter?: true;
+  task?: string;
+  interview?: boolean;
+}
 
 /** Validate the request body; null means invalid. */
 export function parseChatInput(raw: unknown): ChatInput | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const { message, cv, description, history } = raw as Record<string, unknown>;
+  const { message, cv, description, history, interpreter, task, interview } = raw as Record<string, unknown>;
   if (typeof message !== "string" || !message.trim() || message.length > CHAT_MESSAGE_MAX) return null;
   if (cv !== undefined && (typeof cv !== "string" || cv.length > CHAT_CV_MAX)) return null;
   if (description !== undefined && (typeof description !== "string" || description.length > CHAT_JD_MAX)) return null;
+  if (interpreter !== undefined && typeof interpreter !== "boolean") return null;
+  const options: Pick<ChatInput, "interpreter" | "task" | "interview"> = {};
+  if (interpreter) {
+    options.interpreter = true;
+    if (interview !== undefined && typeof interview !== "boolean") return null;
+    if (interview !== undefined) options.interview = interview;
+    if (task !== undefined) {
+      if (typeof task !== "string" || task.length > 6000) return null;
+      try {
+        const context = JSON.parse(task);
+        if (!context || typeof context !== "object" || Array.isArray(context)) return null;
+      } catch { return null; }
+      options.task = task;
+    }
+  }
   return {
     message: message.trim(),
     cv: typeof cv === "string" ? cv.trim() : "",
     description: typeof description === "string" ? description.trim() : "",
     history: sanitizeHistory(history),
+    ...options,
   };
 }
 

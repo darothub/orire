@@ -38,7 +38,7 @@ test.describe("V4 OCC authoritative entitlement", () => {
       await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
       await db.entitlement.create({ data: { userId: e2eUser.id, plan } });
       const period = plan === "free" ? "lifetime" : month();
-      const count = plan === "free" ? 5 : 30;
+      const count = plan === "free" ? 2 : 30;
       await db.usageCounter.create({ data: { userId: e2eUser.id, metric: "chat", period, count } });
       await signIn(page);
       const response = await page.request.post("/api/occ/chat", { data: { message: "How can I prepare for my next interview?" } });

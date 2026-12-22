@@ -93,7 +93,7 @@ describe("explicit user-authored CV edits", () => {
     const parsed = explicitCvEdit(cv, request);
     if (parsed.kind !== "edit") throw Error("No edit");
     expect(previewScopedEdit(cv, parsed.edit)?.experience[0].highlights[2])
-      .toBe("Engineered payment authorization workflows, reduced API latency by 32% for purchase intent creation.");
+      .toBe("Engineered payment authorization workflows and reduced API latency by 32% for purchase intent creation.");
     expect(explicitCvEdit(cv, 'Replace "Java" with "Kotlin" at Mastercard')).toMatchObject({ edit: { value: "Developed payment services using Kotlin." } });
     expect(explicitCvEdit(cv, 'Replace "Rust" with "Go" at Mastercard')).toMatchObject({ kind: "clarify" });
   });

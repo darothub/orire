@@ -1,0 +1,76 @@
+import {
+  CHAT_REPLY_MAX, INTENT_ACTIONS, INTENT_FIELDS, INTENT_FOLLOW_UPS, INTENT_SECTIONS,
+  INTENT_TOOLS, INTENT_TRANSITIONS, type IntentOperation, type IntentResult,
+} from "./index";
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const only = (obj: Record<string, unknown>, keys: string[]) => Object.keys(obj).every(k => keys.includes(k));
+const oneOf = <T extends string>(value: unknown, choices: readonly T[]): value is T =>
+  typeof value === "string" && choices.some(choice => choice === value);
+const text = (value: unknown): value is string => typeof value === "string" && !!value.trim();
+const index = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+function validOperation(op: unknown, sources: readonly string[]): op is IntentOperation {
+  if (!record(op) || !oneOf(op.action, INTENT_ACTIONS) || !oneOf(op.section, INTENT_SECTIONS)) return false;
+  const { action, section, value } = op;
+  const keys = ["action", "section"];
+  if (section === "basics") {
+    if (!["set", "rewrite", "replace", "augment"].includes(action) || !oneOf(op.field, INTENT_FIELDS)) return false;
+    keys.push("field");
+    if (action === "replace") {
+      if (!text(op.from)) return false;
+      keys.push("from");
+    }
+  } else {
+    if (action === "set" || ("name" in op && !text(op.name)) || (!text(op.name) && !text(op.from))) return false;
+    keys.push("name");
+    if (section === "experience" || section === "projects") {
+      if ("role" in op && !text(op.role)) return false;
+      keys.push("role");
+    }
+    if (action !== "append") {
+      if ("from" in op && !text(op.from)) return false;
+      if ("position" in op ? !index(op.position) : !text(op.from)) return false;
+      keys.push("position", "from");
+    }
+    if (action === "move") {
+      if (!index(op.to) || op.to === op.position) return false;
+      keys.push("to");
+    }
+  }
+  if (action === "replace" || action === "append" || action === "augment" || action === "set") {
+    if (!text(value) || !sources.some(source => source.includes(value))) return false;
+    keys.push("value");
+  }
+  return only(op, keys);
+}
+
+/** Fail closed: no prose fallback, stripping unknown fields, or partial batches. */
+export function parseIntentResult(
+  content: string, message: string, priorUserTurns: readonly string[] = [], proposed: readonly string[] = [],
+): IntentResult | null {
+  let data: unknown;
+  try { data = JSON.parse(content); } catch { return null; }
+  if (!record(data) || !oneOf(data.transition, INTENT_TRANSITIONS)) return null;
+  const { transition, kind } = data;
+  if (transition === "cancel" && kind !== "answer") return null;
+  const keys = ["kind", "transition"];
+  if (kind === "answer" || kind === "clarify") {
+    return only(data, [...keys, "text"]) && text(data.text) && data.text.length <= CHAT_REPLY_MAX
+      ? { kind, transition, text: data.text } : null;
+  }
+  if (kind === "tool") {
+    return only(data, [...keys, "tool"]) && oneOf(data.tool, INTENT_TOOLS)
+      ? { kind, transition, tool: data.tool } : null;
+  }
+  if (kind !== "edit" || !only(data, [...keys, "operations", "then"])) return null;
+  const { operations, then } = data;
+  const sources = transition === "start" ? [message] : [message, ...priorUserTurns];
+  if (!Array.isArray(operations) || operations.length < 1 || operations.length > 5 ||
+      !operations.every((op): op is IntentOperation => validOperation(op, sources))) return null;
+  if (transition === "correct" && proposed.length &&
+      operations.some(({ from }) => from && !proposed.some(item => item.includes(from)))) return null;
+  if (then !== undefined && !oneOf(then, INTENT_FOLLOW_UPS)) return null;
+  return { kind, transition, operations, ...(then === undefined ? {} : { then }) };
+}

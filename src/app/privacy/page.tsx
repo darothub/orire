@@ -63,7 +63,9 @@ export default function PrivacyPage() {
       <h2>5. How your CV is processed by AI</h2>
       <p>
         To re-brand, tailor, compare and score your CV, we send your CV content
-        and any job description you provide to AI model providers. We currently use {COMPANY.aiProviders};
+        and any job description you provide to AI model providers. Copilot may also send
+        typed requests, recent messages, relevant CV excerpts and pending proposals
+        to interpret instructions and follow-up questions. We currently use {COMPANY.aiProviders};
         a request may be routed to
         either provider, including when the other provider is unavailable. The
         deterministic rating runs on our own systems and involves no AI model

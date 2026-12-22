@@ -14,7 +14,8 @@ const verbs = "(?:improve|refine|rewrite|polish|format|rephrase|revise|shorten)"
 const wording = (s: string) => s.trim();
 const distinct = (list: string[], value: string) => !list.some(item => normalize(item) === normalize(value));
 export function evidencePlan(mode: ScopedRewriteRequest["mode"], evidence: string, make: (value: string) => unknown, addition?: string): EvidenceResolution {
-  const request = (mode === "augment" ? { mode, evidence, addition: addition ?? "" } : { mode, evidence }) as ScopedRewriteRequest;
+  const request: ScopedRewriteRequest = mode === "augment" ? { mode, evidence, addition: addition ?? "" }
+    : mode === "polish" ? { mode, evidence, instruction: addition ?? "" } : { mode, evidence };
   if (!validScopedRewrite(request)) return clarify("That field is empty or the supplied evidence is too short or long. Provide the exact facts or wording first.");
   return {
     kind: "edit", request,

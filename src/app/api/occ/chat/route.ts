@@ -15,7 +15,7 @@ const NO_STORE = { "Cache-Control": "private, no-store" };
 const respond = (body: unknown, status: number) => NextResponse.json(body, { status, headers: NO_STORE });
 
 /**
- * A Copilot reply for a message no keyword matched. Every account that has v4
+ * A Copilot reply or a structured interpretation. Every account that has v4
  * may chat; each plan has its own reply allowance, and a failed reply gives it back.
  */
 export async function POST(req: Request) {
@@ -30,6 +30,9 @@ export async function POST(req: Request) {
   try { raw = await req.json(); } catch { return respond({ error: "Invalid JSON" }, 400); }
   const input = parseChatInput(raw);
   if (!input) return respond({ error: "Send a short message to the Copilot." }, 400);
+  if (input.interpreter && process.env.NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER !== "true") {
+    return respond({ error: "Not available" }, 403);
+  }
 
   const run = await gateMeter(access.userId, "chat", meterStore("chat"));
   if (!run.ok) return respond({ error: run.error, code: "no-runs" }, run.status);
@@ -39,7 +42,8 @@ export async function POST(req: Request) {
     if (!result.ok) {
       await run.undo();
       return result.reason === "unavailable"
-        ? respond({ error: "The Copilot is unavailable right now. Try again in a moment." }, 503)
+        ? respond({ error: "The Copilot is unavailable right now. Try again in a moment.",
+          ...(input.interpreter ? { code: "interpreter-unavailable" } : {}) }, 503)
         : respond({ error: "The Copilot could not answer that. Try rephrasing." }, 502);
     }
     return respond(result.reply, 200);

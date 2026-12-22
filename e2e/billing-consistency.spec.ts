@@ -14,12 +14,12 @@ async function reserveUsage(userId: string, metric: Metric, plan: PlanId) {
 test("R2.7 quota admits only the cap under concurrency and refunds once", async ({ db, e2eUser }) => {
   const reservations = await Promise.all(Array.from({ length: 15 }, () => reserveUsage(e2eUser.id, "chat", "free")));
   const admitted = reservations.filter((undo) => undo !== null);
-  expect(admitted).toHaveLength(5);
-  expect(await db.meterReservation.count({ where: { userId: e2eUser.id } })).toBe(5);
+  expect(admitted).toHaveLength(2);
+  expect(await db.meterReservation.count({ where: { userId: e2eUser.id } })).toBe(2);
   const where = { userId_metric_period: { userId: e2eUser.id, metric: "chat", period: "lifetime" } };
-  expect((await db.usageCounter.findUniqueOrThrow({ where })).count).toBe(5);
+  expect((await db.usageCounter.findUniqueOrThrow({ where })).count).toBe(2);
   await Promise.all([admitted[0]!(), admitted[0]!(), admitted[0]!()]);
-  expect((await db.usageCounter.findUniqueOrThrow({ where })).count).toBe(4);
+  expect((await db.usageCounter.findUniqueOrThrow({ where })).count).toBe(1);
   expect(await reserveUsage(e2eUser.id, "chat", "free")).not.toBeNull();
   await Promise.all(Array.from({ length: 15 }, () => refundPeriod(e2eUser.id, "chat", "lifetime")));
   expect((await db.usageCounter.findUniqueOrThrow({ where })).count).toBe(0);

@@ -2102,7 +2102,7 @@ test.describe("v4 Copilot", () => {
     await input.press("Enter");
     await panel.getByRole("button", { name: "Use active Studio CV" }).click();
     const approval = panel.getByRole("region", { name: "Confirm CV changes" });
-    const updated = "Engineered high-performance payment authorization workflows, reduced API latency by 32% for purchase intent creation requests containing orders hashing by running parallel encryption calls.";
+    const updated = "Engineered high-performance payment authorization workflows and reduced API latency by 32% for purchase intent creation requests containing orders hashing by running parallel encryption calls.";
     await expect(approval.locator(".or-diff__new")).toHaveText(updated);
     expect(await read()).toEqual(cv);
     await testInfo.attach("bullet-swap-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
@@ -2115,6 +2115,121 @@ test.describe("v4 Copilot", () => {
     const expected = structuredClone(cv);
     expected.experience[0].highlights[2] = updated;
     await expect.poll(read).toEqual(expected);
+  });
+
+  test("interpreted edits retain the proposal through a correction and wait for approval", async ({ page, db, e2eUser }, testInfo) => {
+    test.skip(process.env.NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER !== "true", "Requires the interpreter build");
+    const cv = structuredClone(sampleCV);
+    const old = "benchmarking 225 ms across 50 executions";
+    const value = "Reduced API latency by 32%.";
+    cv.experience = [{ id: "intent-one", company: "Mastercard", role: "Engineer", highlights: [
+      "Built reports.", "Mentored engineers.", `Engineered payment workflows by ${old}.`,
+    ] }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Interpreter", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const read = async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data;
+    const calls: string[] = [];
+    await page.route("**/api/occ/chat", async route => {
+      const body = route.request().postDataJSON();
+      expect(body.interpreter).toBe(true);
+      calls.push(body.message);
+      const op = { section: "experience", action: "replace", name: "Mastercard", position: 3 };
+      if (calls.length === 1) return route.fulfill({ json: { kind: "edit", transition: "start", operations: [{ ...op, from: old, value }] } });
+      expect(JSON.parse(body.task).proposed[0]).toContain("32%");
+      return route.fulfill({ json: { kind: "edit", transition: "correct", operations: [{ ...op, from: "32%", value: "31%" }] } });
+    });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Career Copilot" });
+    const input = panel.getByRole("textbox", { name: "Message the Career Copilot" });
+    const approval = panel.getByRole("region", { name: "Confirm CV changes" });
+    await input.fill(`For Mastercard's third point I'd rather have ${value} Drop the bit about ${old}.`);
+    await input.press("Enter");
+    await panel.getByRole("button", { name: "Use active Studio CV" }).click();
+    await expect(approval.locator(".or-diff__new")).toContainText("32%");
+    await input.fill("Actually, that should be 31%");
+    await input.press("Enter");
+    await expect(approval.locator(".or-diff__new")).toHaveText("Engineered payment workflows and reduced API latency by 31%.");
+    expect(await read()).toEqual(cv);
+    await testInfo.attach("intent-review", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobile = page.getByRole("dialog", { name: "Career Copilot" });
+    const approve = mobile.getByRole("button", { name: "Approve and update Studio" });
+    await expect(approve).toBeInViewport();
+    await expect(mobile.getByRole("textbox", { name: "Message the Career Copilot" })).toBeInViewport();
+    await testInfo.attach("intent-review-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await approve.click();
+    cv.experience[0].highlights[2] = "Engineered payment workflows and reduced API latency by 31%.";
+    await expect.poll(read).toEqual(cv);
+    expect(calls).toHaveLength(2);
+  });
+
+  test("interpreted rewrites require a metered Refine and never treat yes as approval", async ({ page, db, e2eUser }) => {
+    test.skip(process.env.NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER !== "true", "Requires the interpreter build");
+    await db.entitlement.updateMany({ where: { userId: e2eUser.id }, data: { plan: "pro" } });
+    const cv = structuredClone(sampleCV);
+    const original = "We designed and delivered high performance payment workflows.";
+    cv.experience = [{ id: "rewrite-one", company: "Example", role: "Engineer", highlights: [original] }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Rewrite", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const requests: string[] = [];
+    await page.route("**/api/occ/chat", async route => {
+      const { message } = route.request().postDataJSON();
+      requests.push(message);
+      await route.fulfill({ json: requests.length === 1
+        ? { kind: "edit", transition: "start", operations: [{ section: "experience", action: "rewrite", name: "Example", position: 1 }] }
+        : { kind: "tool", transition: "continue", tool: "show-proposal" } });
+    });
+    // The E2E identity receives a trial token. The route test covers the Pro debit.
+    let refineCalls = 0;
+    await page.route("**/api/ai/refine", async route => {
+      refineCalls++;
+      const body = route.request().postDataJSON();
+      expect(body.runToken).toBeTruthy();
+      expect(body.scoped).toMatchObject({ mode: "polish", evidence: original });
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ value: "Delivered high performance payment workflows." }) } });
+    });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await input.fill("The first Example point feels wordy. Tighten it up.");
+    await input.press("Enter");
+    await page.getByRole("button", { name: "Use active Studio CV" }).click();
+    const prepare = page.getByRole("button", { name: "Prepare edits · 1 refine" });
+    await expect(prepare).toBeVisible();
+    expect(refineCalls).toBe(0);
+    await prepare.click();
+    await expect(page.getByRole("region", { name: "Confirm CV changes" })).toBeVisible();
+    await input.fill("yes do that");
+    await input.press("Enter");
+    await expect(page.getByText("Review the pending action below. Nothing has been applied.")).toBeVisible();
+    expect(refineCalls).toBe(1);
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+  });
+
+  test("interpreted requests fall back only on outage and local undo bypasses the reply limit", async ({ page }) => {
+    test.skip(process.env.NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER !== "true", "Requires the interpreter build");
+    let calls = 0;
+    await page.route("**/api/occ/chat", async route => {
+      calls++;
+      await route.fulfill(calls === 1 ? { status: 503, json: { code: "interpreter-unavailable" } }
+        : { status: 402, json: { code: "no-runs" } });
+    });
+    await openCopilot(page);
+    const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
+    await input.fill("Change my summary to Building reliable payment systems.");
+    await input.press("Enter");
+    await expect(page.getByText(/Limited mode:/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add CV", exact: true })).toBeVisible();
+    await input.fill("What next?");
+    await input.press("Enter");
+    await expect(page.getByText("You've used your Copilot replies")).toBeVisible();
+    await input.fill("Undo");
+    await input.press("Enter");
+    await expect(page.getByText("Undo", { exact: true })).toBeVisible();
+    expect(calls).toBe(2);
   });
 
   test("guided target clarification accepts natural evidence and preserves other jobs", async ({ page, db, e2eUser }, testInfo) => {
@@ -2286,7 +2401,7 @@ test.describe("v4 Copilot", () => {
 
   test("when the plan's replies are used up the chat says so instead of failing", async ({ page }) => {
     await page.route("**/api/occ/chat", (route) =>
-      route.fulfill({ status: 402, json: { error: "You've used all 5 Copilot replies.", code: "no-runs" } }));
+      route.fulfill({ status: 402, json: { error: "You've used all 2 Copilot replies.", code: "no-runs" } }));
     await openCopilot(page);
     await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What should I focus on this week?");
     await page.getByRole("button", { name: "Send", exact: true }).click();

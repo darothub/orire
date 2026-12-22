@@ -23,7 +23,7 @@ export const PLAN_METERS: Record<PlanId, Record<Metric, MeterRule>> = {
     simulate: { cap: 1, scope: "lifetime" },
     download: { cap: 3, scope: "lifetime" },
     coach: { cap: 0, scope: "lifetime" },
-    chat: { cap: 5, scope: "lifetime" },
+    chat: { cap: 2, scope: "lifetime" },
     interview: { cap: 0, scope: "lifetime" },
   },
   pro: {
