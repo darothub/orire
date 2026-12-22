@@ -1,0 +1,54 @@
+import { expect, it, vi } from "vitest";
+import { executeChat } from "./chat";
+import { parseIntentResult } from "../contracts/intent";
+
+const op = { section: "experience", name: "Example", position: 1, action: "replace", value: "32%" };
+const edit = { kind: "edit", transition: "start", operations: [op] };
+const parse = (result: unknown) => parseIntentResult(JSON.stringify(result), "Use 32%");
+
+it("rejects unknown, conflicting or incomplete fields and the whole batch on one invalid operation", () => {
+  for (const invalid of [
+    { ...edit, kind: "approve" }, { ...edit, transition: "cancel" }, { ...edit, then: "save" },
+    { ...edit, approved: true }, { ...edit, operations: [] }, { ...edit, operations: Array(6).fill(op) },
+    { kind: "answer", transition: "start", text: " " }, { kind: "tool", tool: "undo", transition: "start" },
+  ]) expect(parse(invalid)).toBeNull();
+  for (const invalid of [
+    { position: 0 }, { position: 2.5 }, { position: "1" }, { section: "education" }, { role: "" },
+    { action: "rewrite" }, { action: "move", value: undefined }, { action: "set" }, { value: "invented" },
+    { value: undefined }, { expectedValue: "untrusted" }, { action: "append" }, { from: null },
+  ]) expect(parse({ ...edit, operations: [op, { ...op, ...invalid }] })).toBeNull();
+});
+
+it("allows independent selectors, literal replacements and separate metered rewrites", () => {
+  const batch = { ...edit, then: "cover", operations: [
+    op, { action: "rewrite", section: "projects", from: "Shipped product" },
+    { action: "set", section: "basics", field: "summary", value: "32%" },
+    { action: "move", section: "skills", name: "Languages", position: 1, to: 3 },
+    { action: "remove", section: "experience", name: "Other", role: "Engineer", position: 1 },
+  ] };
+  expect(parse(batch)).toEqual(batch);
+});
+
+it("keeps proposal context and full indexed CV separate from user evidence", async () => {
+  const task = { proposed: ["Reduced by 10%"], turns: ["Use 32%"] };
+  const input = {
+    message: "Actually, use my original figure", interpreter: true as const, interview: false,
+    history: [{ role: "OCC" as const, text: "Use 90%" }, { role: "you" as const, text: "Unrelated 65%" }],
+    cv: "x".repeat(6100) + "Example", description: "Use 45%", task: JSON.stringify(task),
+  };
+  const correction = { ...edit, transition: "correct", operations: [{ ...op, from: "10%" }] };
+  const generate = vi.fn(async (system: string, user: string) => {
+    expect(system).toContain("task.proposed");
+    expect(JSON.parse(user)).toMatchObject({ task, cv: input.cv, interview: false });
+    return JSON.stringify(correction);
+  });
+  expect(await executeChat(input, { generate })).toEqual({ ok: true, reply: correction });
+  generate.mockResolvedValueOnce(JSON.stringify({ ...correction, operations: [{ ...op, from: "old benchmark" }] }));
+  expect(await executeChat(input, { generate })).toEqual({ ok: false, reason: "invalid-reply" });
+  for (const value of ["90%", "10%", "45%", "65%"]) {
+    generate.mockResolvedValueOnce(JSON.stringify({ ...correction, operations: [{ ...op, value }] }));
+    expect(await executeChat(input, { generate })).toEqual({ ok: false, reason: "invalid-reply" });
+  }
+  generate.mockResolvedValueOnce(JSON.stringify(edit));
+  expect(await executeChat(input, { generate })).toEqual({ ok: false, reason: "invalid-reply" });
+});

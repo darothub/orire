@@ -30,7 +30,7 @@ Source: src/lib/plan/plan.ts; actual Stripe price IDs, currencies, intervals, ch
 | Simulate | 1 lifetime | No plan cap | No plan cap |
 | Download PDF/Word | 3 lifetime | No plan cap | No plan cap |
 | Coach | 0 | 10/month | 40/month |
-| Copilot reply | 5 lifetime | 30/month | No plan cap |
+| Copilot reply | 2 lifetime | 30/month | No plan cap |
 | Interview question | 0 | 15/month | No plan cap |
 | Parallel assistants | 1 | 2 | 3 |
 | Model tiers | Budget | Budget/mid | Budget/mid/premium |

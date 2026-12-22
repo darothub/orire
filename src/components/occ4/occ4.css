@@ -193,7 +193,7 @@
 }
 .occ4-box textarea::placeholder { color: var(--or-muted); }
 .occ4-box:has(textarea:focus-visible) { box-shadow: 0 0 0 2px var(--or-violet-ghost); }
-.occ4-box .occ4-send { border-radius: 50%; }
+.occ4-box .occ4-send { grid-column: -2; border-radius: 50%; }
 .occ4-box button:disabled { cursor: not-allowed; opacity: .6; }
 @media (max-width: 620px) {
   .occ4-composer { padding: 8px 10px 12px; }

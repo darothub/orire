@@ -3,6 +3,8 @@ import { blankCV } from "@/lib/cv/schema";
 import { explicitCvEdit, resolveBulletScope, focusedBulletInput, bulletRewriteEdit, previewScopedEdit } from "./scopedRefine";
 import { isCvEdit, applyCvEdit } from "./structuredCvEdit";
 import { classify } from "./copilotTask";
+import { detectPaste } from "./copilotPaste";
+import { resolveEvidenceEdit } from "./evidenceScopedEdit";
 
 function fixture() {
   const cv = blankCV();
@@ -77,6 +79,23 @@ describe("explicit user-authored CV edits", () => {
     const expected = structuredClone(cv);
     update(expected);
     expect(previewScopedEdit(cv, parsed.edit)).toEqual(expected);
+  });
+
+  it("swaps the user's quoted words in one bullet without a model", () => {
+    const cv = fixture();
+    const old = "replacing sequential cryptographic operations with concurrent processing, achieving 225 ms across 50 benchmark executions";
+    const bulletText = "Engineered payment authorization workflows by " + old + ".";
+    cv.experience[0].highlights.push(bulletText);
+    const request = `The bulletin 3 below under Mastercard should be edited to include "Reduced API latency by 32% for purchase intent creation." instead of "${old}" ${bulletText}`;
+    expect(classify(request)).toBe("refine");
+    expect(detectPaste(request)).toBeNull();
+    expect(resolveEvidenceEdit(cv, request)).toEqual({ kind: "none" });
+    const parsed = explicitCvEdit(cv, request);
+    if (parsed.kind !== "edit") throw Error("No edit");
+    expect(previewScopedEdit(cv, parsed.edit)?.experience[0].highlights[2])
+      .toBe("Engineered payment authorization workflows and reduced API latency by 32% for purchase intent creation.");
+    expect(explicitCvEdit(cv, 'Replace "Java" with "Kotlin" at Mastercard')).toMatchObject({ edit: { value: "Developed payment services using Kotlin." } });
+    expect(explicitCvEdit(cv, 'Replace "Rust" with "Go" at Mastercard')).toMatchObject({ kind: "clarify" });
   });
 
   it("does not accept duplicate skills, missing names or ambiguous employers", () => {

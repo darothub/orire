@@ -49,6 +49,9 @@ describe("landingPlans", () => {
     const pro = rows.find((row) => row.id === "pro")!;
     const career = rows.find((row) => row.id === "career")!;
     expect(free.usageDetails).toContain("AI refinements: 3 total, lifetime");
+    expect(free.usageDetails).toContain("Copilot replies: 2 total, lifetime");
+    expect(pro.usageDetails).toContain("Copilot replies: 30 per month");
+    expect(career.usageDetails).toContain("Copilot replies: unlimited");
     expect(free.usageDetails).toContain("Job-match simulations: 1 total, lifetime");
     expect(free.usageDetails).toContain("PDF / Word downloads: 3 total, lifetime");
     expect(pro.usageDetails).toContain("AI refinements: 30 per month");

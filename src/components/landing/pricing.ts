@@ -49,6 +49,7 @@ export function landingPlans(): LandingPlan[] {
       perks: plan.perks,
       usageDetails: [
         quotaText("AI refinements", PLAN_METERS[id].refine),
+        quotaText("Copilot replies", PLAN_METERS[id].chat),
         quotaText("Job-match simulations", PLAN_METERS[id].simulate),
         quotaText("PDF / Word downloads", PLAN_METERS[id].download),
       ],

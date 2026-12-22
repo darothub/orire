@@ -1,5 +1,6 @@
 import type { CVData } from "@/lib/cv/schema";
 import { validScopedRewrite, type ScopedRewriteRequest } from "@/lib/ai/scopedRewrite";
+import { quotedReplacement } from "./copilotTask";
 import { isAtomicCvEdit, type AtomicCvEdit } from "./structuredCvEdit";
 
 export type EvidencePlan = { kind: "edit"; request: ScopedRewriteRequest; makeEdit: (value: string) => AtomicCvEdit | null };
@@ -13,7 +14,8 @@ const verbs = "(?:improve|refine|rewrite|polish|format|rephrase|revise|shorten)"
 const wording = (s: string) => s.trim();
 const distinct = (list: string[], value: string) => !list.some(item => normalize(item) === normalize(value));
 export function evidencePlan(mode: ScopedRewriteRequest["mode"], evidence: string, make: (value: string) => unknown, addition?: string): EvidenceResolution {
-  const request = (mode === "augment" ? { mode, evidence, addition: addition ?? "" } : { mode, evidence }) as ScopedRewriteRequest;
+  const request: ScopedRewriteRequest = mode === "augment" ? { mode, evidence, addition: addition ?? "" }
+    : mode === "polish" ? { mode, evidence, instruction: addition ?? "" } : { mode, evidence };
   if (!validScopedRewrite(request)) return clarify("That field is empty or the supplied evidence is too short or long. Provide the exact facts or wording first.");
   return {
     kind: "edit", request,
@@ -33,7 +35,8 @@ const mentions = (name: string, text: string) => {
 function resolveBulletAddition(cv: CVData, instruction: string): EvidenceResolution {
   const text = instruction.trim().replace(lead, "");
   const match = augmentRequest.exec(text);
-  if (!match) return none;
+  // "X instead of Y" replaces words; it is not an addition.
+  if (!match || quotedReplacement(text)) return none;
   const addition = match[1].trim();
   // Search for the existing bullet outside the quoted addition.
   const rest = normalize(text.replace(match[0], match[0].slice(0, -(match[1].length + 2))));
