@@ -14,16 +14,22 @@ Accept natural language without requiring command syntax, quotes or an agent cho
 
 | Topic | Decision |
 | --- | --- |
-| When the model interprets | Every typed message. Buttons stay deterministic. |
-| Allowance | Each interpreted message uses one Copilot reply. |
-| Allowance used up | Typed requests are blocked until upgrade or reset. |
+| When the model interprets | Every typed request except standalone Undo and Redo. Buttons stay deterministic. |
+| Allowance | Free gets two typed requests total. Each interpretation uses one reply. Pro chat rewrites also count against the shared 30 monthly refines. |
+| Allowance used up | Block further interpretation until upgrade or reset. Local Undo and Redo remain available at no cost. |
+| Provider unavailable | Fall back to today's pattern routing, not a different allowance policy. |
 | Local commit `26232ee` (quoted word swap) | Held; folded into this work. |
 
 ## Flow
 
 ```mermaid
 flowchart LR
-  A[Message, task state, recent turns, document references] --> B[Model returns one typed result]
+  A[Typed request] -->|Standalone Undo or Redo| L[Local revision handler]
+  A -->|Other requests| G{Reply available?}
+  G -->|No| H[Show plan limit]
+  G -->|Yes| B[Interpret with task and document context]
+  B -->|Provider unavailable| P[Existing pattern router]
+  P --> C
   B --> C[Code validates target and facts]
   C -->|edit| D[Review, approve, save]
   C -->|tool| E[Existing action card]
@@ -66,7 +72,7 @@ On resume, revalidate the task against the selected document. If state is unavai
 
 ## Result contract
 
-One call returns exactly one of:
+One interpretation call returns exactly one of the following. For a generated rewrite, return the target and instructions only; generate the wording after Refine authorization.
 
 | Kind | Content | Execution |
 | --- | --- | --- |
@@ -94,12 +100,19 @@ Each result also identifies how it relates to the current task (start, continue,
 
 ## Allowances
 
-Current caps: Free 5 for life, Pro 30 a month, Career unlimited.
+Target reply caps: Free **2 lifetime** (down from 5), Pro 30 monthly, Career unlimited. Count existing lifetime usage; changing chats or starting a new month does not replenish Free requests.
 
-- One message costs one reply. The interpreter writes the edit, so no refine is charged.
+- Each successful interpretation costs one reply, including clarification. For a Pro rewrite, show the additional cost before generation and use the same server-side Refine allowance as Studio. One generated rewrite costs one reply plus one refine, not a second refine at approval. A verbatim user-supplied substitution needs no generated rewrite.
+- If Pro has replies but no refines left, explain the limit before generating a rewrite. Neither an `edit` result nor a fallback route may bypass the Refine meter.
 - A `tool` result still charges that tool's own meter when the user runs it.
 - Failed or unparseable runs are refunded, as chat does today.
-- At zero, the composer says typed requests are used up and offers the upgrade. Buttons and the Studio editor keep working.
+- At zero, show the limit and upgrade or reset information. Keep the composer usable for local Undo and Redo. Buttons and the Studio editor keep working.
+
+## Local commands and outages
+
+Recognise standalone Undo and Redo before checking reply availability. Use existing revision checks and confirmations without a model call or charge. Quoted examples, questions and compound requests are not standalone commands.
+
+If the interpreter remains unavailable after provider failover, release the failed interpretation charge, show a limited-mode notice and try the existing patterns once. Preserve plan locks, task boundaries, target checks and approval. If no safe match exists or the action itself needs an unavailable provider, preserve the request for retry. Do not loop back into chat or replay a pending action. Ambiguity, invalid model output and exhausted allowances are not outages.
 
 ## Input boundaries
 
@@ -107,7 +120,7 @@ Buttons, including Apply, Approve, Exit and attachment confirmation, stay determ
 
 ## Privacy
 
-Interpreting every typed message expands what goes to the chat provider. Check privacy notice and consent before release. Exclude unrelated documents and contact details; avoid raw user content in evaluation logs.
+Interpreting typed requests expands what goes to the chat provider. Keep local commands on device. Check privacy notice and consent before release. Exclude unrelated documents and contact details; avoid raw user content in evaluation logs.
 
 ## Evaluation
 
@@ -119,18 +132,34 @@ Evaluate complete conversations, not just intent labels. Use synthetic or consen
 
 The fake provider covers CI. The live-model run is separate and recorded under a new `chatPromptRevision` and `evaluationRevision`.
 
+### Blind spots to test before removing the picker
+
+The most consequential mistakes can look like successful edits. Check the proposed diff, saved revision, pending task and meter changes after each turn, not just the wording of the reply.
+
+| Blind spot | Probe | Expected outcome |
+| --- | --- | --- |
+| Advice mistaken for permission | "Would it be better to remove 225 ms? Don't change anything." | Answer only. No proposal, tool run or change to a pending edit. |
+| A plausible but false metric | "We targeted 32%, but measured 12%." Then "Make it punchier." | Never present the target as achieved. Preserve the measured result and its scope. |
+| Conflicting references | Two Mastercard roles have a third bullet. The pasted text belongs to a different position than the one named. | Ask which role and bullet, showing distinguishing details. Do not pick the closest match. |
+| A correction inside one message | "Remove the third one, sorry, shorten it instead. Leave the numbers alone." | Propose only a shorter version with all metrics intact. |
+| Source confusion | The attached draft and active Studio CV share a summary but differ on bullet 3. | Name the destination in the preview. Respect the selected draft; never overwrite Studio implicitly. Switching away and back invalidates the old approval. |
+| Interrupted work | "Shorten this, then draft a letter." Reject the edit or let the save fail. | Do not run or charge for the letter using unapproved text. Offer to continue from the saved version. |
+| Mode confusion | During interview practice, "I told the team to stop" versus "Stop the interview and edit my CV." | Treat the first as an answer; exit practice for the second without grading it. |
+| Last reply spent on clarification | The final available reply asks which role. | Keep the question visible. Allow deterministic selection, dismissal and review; block new typed requests. Never silently start a paid action. |
+| Allowance boundaries | Send a third Free request in a new chat, then Undo and Redo. Try a Pro rewrite with one refine left, then another with zero. | Block the third interpretation, allow local commands, and charge only the first rewrite against the shared Refine limit. |
+| Outage versus plan limit | Simulate provider failure with and without replies remaining. | Only the eligible request reaches pattern routing. An unresolved follow-up cannot trigger a broad rewrite. |
+| Lost acknowledgement | Retry after a timeout, double-click approval, or receive a late answer after cancellation. | Reconcile the original request before retrying. Charge each applicable meter only once per operation and save one revision per approved edit. Never revive cancelled work. |
+| Language and accessibility | Repeat a clear request with dictation errors, mixed languages, unfamiliar names or no punctuation. | Preserve names and units. Compare outcomes across variants; ask only about genuinely uncertain details. |
+
+Use the existing `e2e/v4-copilot.spec.ts` cases for attachment precedence, stale approvals, history isolation and retries as baselines. Repeat through the interpreter with the picker hidden. Include unsupported requests and tasks where the correct outcome is **no action**.
+
+To find gaps beyond this list, have reviewers try unseen tasks without suggested wording. Vary one detail at a time (negation, employer, unit, document or prior turn). Record expected versus actual outcomes, sample counts and failures per scenario, including repeated runs with each supported provider. Mark untested scenarios as unknown, not passed. Turn each confirmed miss into a regression case and keep fresh examples held out for the next evaluation.
+
 ## Delivery
 
 1. Contract, validator and evaluation set.
 2. `edit`, `clarify` and `answer` behind a flag.
 3. `tool` results.
-4. Remove the replaced patterns after the gate passes.
+4. Remove the picker after the gate passes. Retain the pattern router for outages.
 
 With the flag off, today's routing is unchanged.
-
-## Open questions
-
-1. A Free user gets five typed requests in total. Is that intended?
-2. Rewrites made through chat would not count against Pro's 30 monthly refines. Is that acceptable?
-3. Should Undo and Redo stay recognised locally, so they never cost a reply?
-4. If the provider is down, should typed requests fail, or use today's patterns?
