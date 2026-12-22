@@ -1,5 +1,6 @@
 import type { CVData } from "@/lib/cv/schema";
 import { validScopedRewrite, type ScopedRewriteRequest } from "@/lib/ai/scopedRewrite";
+import { quotedReplacement } from "./copilotTask";
 import { isAtomicCvEdit, type AtomicCvEdit } from "./structuredCvEdit";
 
 export type EvidencePlan = { kind: "edit"; request: ScopedRewriteRequest; makeEdit: (value: string) => AtomicCvEdit | null };
@@ -33,7 +34,8 @@ const mentions = (name: string, text: string) => {
 function resolveBulletAddition(cv: CVData, instruction: string): EvidenceResolution {
   const text = instruction.trim().replace(lead, "");
   const match = augmentRequest.exec(text);
-  if (!match) return none;
+  // "X instead of Y" replaces words; it is not an addition.
+  if (!match || quotedReplacement(text)) return none;
   const addition = match[1].trim();
   // Search for the existing bullet outside the quoted addition.
   const rest = normalize(text.replace(match[0], match[0].slice(0, -(match[1].length + 2))));

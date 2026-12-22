@@ -1,5 +1,5 @@
 import { looksLikeCV, looksLikeJobDescription } from "@/lib/occ/document-validation";
-import { isEvidenceDraftCommand, type AttachmentKind } from "./copilotTask";
+import { isEvidenceDraftCommand, quotedReplacement, type AttachmentKind } from "./copilotTask";
 import { INSTRUCTION_MAX } from "@/lib/ai/taskGuidance";
 
 export type PasteCandidate = { kind: AttachmentKind; text: string; instruction: string };
@@ -17,7 +17,7 @@ const edit = /^(?:(?:i(?:'d| would)?\s+(?:like|want|need)\s+(?:you\s+)?to|please
 export function detectPaste(raw: string): PasteCandidate | null {
   const value = raw.trim();
   if (value.length < 30 || isEvidenceDraftCommand(value) || /^edit list\s*:/i.test(value)) return null;
-  if (edit.test(value.split(/\r?\n/, 1)[0]) && value.length <= INSTRUCTION_MAX && !section.test(value)) return null;
+  if ((quotedReplacement(value) || edit.test(value.split(/\r?\n/, 1)[0])) && value.length <= INSTRUCTION_MAX && !section.test(value)) return null;
   let text = value;
   let instruction = "";
   // Split only at a visible boundary. Leave the entire candidate editable.

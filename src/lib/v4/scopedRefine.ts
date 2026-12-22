@@ -1,5 +1,6 @@
 import { uid, type CVData } from "@/lib/cv/schema";
 import { validateEvidenceRewrite } from "@/lib/occ/evidenceRewrite";
+import { quotedReplacement } from "./copilotTask";
 import { applyCvEdit, isCvEdit, type CvEdit, type CvEntrySection } from "./structuredCvEdit";
 
 type BulletTarget = { section: "experience" | "projects"; entryId: string; ref: number; index: number; expectedValue: string };
@@ -89,11 +90,47 @@ function namedEntry(cv: CVData, section: CvEntrySection, name: string) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-type ExplicitRequest = { kind: "edit"; edit: CvEdit } | { kind: "clarify" } | { kind: "none" };
+type ExplicitRequest = { kind: "edit"; edit: CvEdit } | { kind: "clarify"; message?: string } | { kind: "none" };
+
+/** Swap the user's exact quoted words in one existing bullet. No model is involved. */
+function replacementEdit(cv: CVData, instruction: string): ExplicitRequest {
+  const pair = quotedReplacement(instruction);
+  if (!pair) return { kind: "none" };
+  const outside = instruction.replace(/["“][^"”]*["”]/g, " ");
+  if (!bullet.test(outside) && /\b(?:summary|headline|title|skills?|education|certifications?)\b/i.test(outside)) return { kind: "none" };
+  const trimEnd = (value: string) => value.replace(/[.;,\s]+$/, "");
+  const needle = trimEnd(pair.from).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]").replace(/\s+/g, "\\s+");
+  if (!needle) return { kind: "clarify", message: "Quote the exact words to replace. No CV changes were made." };
+  const pattern = new RegExp("(?<![\\p{L}\\p{N}])" + needle + "(?![\\p{L}\\p{N}])", "giu");
+  const rows = entries(cv);
+  const known = rows.filter(row => row.name.trim() && named(row.name, outside));
+  let matches = (known.length ? known : rows).flatMap(row => row.entry.highlights.flatMap((value, index) =>
+    [...value.matchAll(pattern)].map(match => ({ row, index, value, start: match.index, length: match[0].length }))));
+  const number = /\b(?:bullet(?:\s+point)?|bulletin)\s*#?\s*(\d+)\b/i.exec(outside);
+  if (matches.length > 1 && number) matches = matches.filter(match => match.index === Number(number[1]) - 1);
+  if (matches.length !== 1) {
+    return { kind: "clarify", message: (matches.length ? "Those words appear more than once. Name the employer or project and bullet number."
+      : "I couldn’t find those exact words in your CV bullets. Quote them exactly as they appear.") + " No CV changes were made." };
+  }
+  const { row, index, value, start, length } = matches[0];
+  let before = value.slice(0, start);
+  let next = trimEnd(pair.to);
+  // "by <old>" + "Reduced ..." reads as "by Reduced"; join the statements instead.
+  if (/\bby\s*$/i.test(before) && /^[A-Z][a-z]+ed\b/.test(next)) {
+    before = before.replace(/\s*\bby\s*$/i, "");
+    if (before) { before += ", "; next = next[0].toLowerCase() + next.slice(1); }
+  }
+  const result = before + next + value.slice(start + length);
+  if (result === value) return { kind: "clarify", message: "That bullet already reads that way. No CV changes were made." };
+  return checked({ kind: "list-item", section: row.section, entryId: row.entry.id, list: "highlights",
+    action: "replace", index, expectedValue: value, value: result });
+}
 
 /** User-supplied wording/facts, not generated claims. Require an exact named
  * entry and explicit value; no fuzzy association or guessed field. */
 export function explicitCvEdit(cv: CVData, instruction: string): ExplicitRequest {
+  const replacement = replacementEdit(cv, instruction);
+  if (replacement.kind !== "none") return replacement;
   const text = instruction.trim().replace(/^(?:please |can you |could you )/i, "");
   // A record is created only from explicit user-supplied values, never model guesses.
   // Pipe separates fields; omitted optional fields stay absent.

@@ -6,6 +6,22 @@ import { CHAT_ACTION_LABEL } from "./copilot";
 export type Intent = ChatIntent | "template" | "save" | "library" | "export" | "applications" | "default";
 export type AttachmentKind = "cv" | "job";
 
+const quoted = `["“]([^"”]{1,600})["”]`;
+const swapPatterns = [
+  { re: new RegExp(`\\b(?:include|say|read|use|show|have|state|mention|contain)\\s*:?\\s*${quoted}\\s*,?\\s+(?:instead of|rather than|in place of)\\s*:?\\s*${quoted}`, "i"), from: 2, to: 1 },
+  { re: new RegExp(`\\b(?:replace|swap|change|update|edit)\\s+(?:the\\s+(?:words?|phrase|text|part)\\s+)?${quoted}\\s+(?:with|for|to)\\s+${quoted}`, "i"), from: 1, to: 2 },
+];
+
+/** "include \"new\" instead of \"old\"" or "replace \"old\" with \"new\"". */
+export function quotedReplacement(text: string): { from: string; to: string } | null {
+  if (/\b(?:do not|don't|never)\s+(?:replace|swap|change|update|edit|include|say|use)\b/i.test(text)) return null;
+  for (const { re, from, to } of swapPatterns) {
+    const match = re.exec(text);
+    if (match) return { from: match[from].trim(), to: match[to].trim() };
+  }
+  return null;
+}
+
 export function studioRequest(text: string) {
   const input = text.trim().replace(/^(?:please |can you |could you )/i, "");
   const edit = /^(?:set|change|update|replace)\s+((?:(?:my|the|this|current|cv|professional|studio)\s+)*)(summary|headline|title|job description|jd)(?:\s+(?:to|with)\s+|:\s*)([\s\S]+)$/i.exec(input);
@@ -69,6 +85,7 @@ export function classify(text: string, previous?: ChatIntent): Intent {
   const t = text.trim().toLowerCase().replaceAll("’", "'");
   if (/^(?:why|how (?:do|can|should) i|what (?:is|are)|explain|should i)\b/.test(t)) return "default";
   if (/\b(?:do not|don't|never) (?:rewrite|refine|save|export)\b/.test(t)) return /\breview\b/.test(t) ? "review" : "default";
+  if (quotedReplacement(text) || /\b(?:summary|headline|experience|bullet(?:in)?s?|achievements?|skills?|projects?)\b[\s\S]*\b(?:should|needs? to|must|has to) be (?:edited|changed|updated|rewritten|improved|revised)\b/.test(t)) return "refine";
   if (isEvidenceDraftCommand(text) || /^(?:edit list|(?:please\s+)?(?:make|apply|do)\s+(?:these\s+)?(?:changes|edits))\s*:/i.test(text.trim()) || /^(?:find|review|check)\s+(?:similar|duplicate|near-duplicate)\s+(?:bullets|skills|achievements)\b/i.test(text.trim())) return "refine";
   if (/\bcover[ -]letter\b/.test(t)) return "cover";
   if (/\b(?:mock interview|interview (?:me|practice|coach)|practi[cs]e .*interview|conduct .*interview|start .*interview)\b/.test(t) || t === "interview") return "interview";

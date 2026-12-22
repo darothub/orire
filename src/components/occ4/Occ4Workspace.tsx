@@ -67,7 +67,7 @@ import { V4CopilotFrame } from "@/components/v4/V4CopilotFrame";
 import { V4CopilotPanel } from "@/components/v4/V4CopilotPanel";
 import { useUsageStore } from "@/lib/store/usageStore";
 import { fetchForActor } from "@/shared/requestActor";
-import { classify, guidanceFor, jobReadContext, missingDocument, shouldChooseCv, studioRequest, type AttachmentKind, type Intent, type LastResult } from "@/lib/v4/copilotTask";
+import { classify, guidanceFor, jobReadContext, missingDocument, quotedReplacement, shouldChooseCv, studioRequest, type AttachmentKind, type Intent, type LastResult } from "@/lib/v4/copilotTask";
 import { INSTRUCTION_MAX, RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGuidance";
 import { answerReady, ANSWER_MIN, ANSWER_MAX, isInterviewContinuation, type InterviewContext } from "@/lib/v4/interview";
 import { ComposerMenu } from "./ComposerMenu";
@@ -1926,17 +1926,19 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
           setMultiPlan(multi.plan);
           return sayBot("Prepare " + multi.plan.steps.length + " independent edits? This uses " + multi.plan.paid + " monthly " + (multi.plan.paid === 1 ? "refine" : "refines") + ". You can skip any proposed edit before applying.");
         }
-        const guidedStart = startGuidedEdit(draft, text);
+        // Exact quoted swaps need no model or guided questions.
+        const swap = !!quotedReplacement(text);
+        const guidedStart = swap ? { kind: "none" as const } : startGuidedEdit(draft, text);
         if (guidedStart.kind === "guided") {
           setProposals(null); setMultiPlan(null); setGuided(guidedStart.state);
           return sayBot(guidedStart.message);
         }
         if (guidedStart.kind === "message") return sayBot(guidedStart.message);
-        const evidence = resolveEvidenceEdit(draft, text);
+        const evidence = swap ? { kind: "none" as const } : resolveEvidenceEdit(draft, text);
         if (evidence.kind === "clarify") return sayBot(evidence.message);
         if (evidence.kind === "edit") return void runRefine(guidanceFor(intent, text, previous));
         const explicit = explicitCvEdit(draft, text);
-        if (explicit.kind === "clarify") return sayBot("Identify exactly one CV entry and provide the required details. Examples: Add bullet to Mastercard: your achievement; Add education: University | BSc; Remove bullet 2 from Mastercard; Deduplicate skills in Backend.");
+        if (explicit.kind === "clarify") return sayBot(explicit.message ?? "Identify exactly one CV entry and provide the required details. Examples: Add bullet to Mastercard: your achievement; Add education: University | BSc; Remove bullet 2 from Mastercard; Deduplicate skills in Backend.");
         if (explicit.kind === "edit") {
           const after = previewScopedEdit(draft, explicit.edit);
           if (!after) return sayBot("That edit did not match the current CV or would make no change.");

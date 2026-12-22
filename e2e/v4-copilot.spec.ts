@@ -2084,6 +2084,39 @@ test.describe("v4 Copilot", () => {
     expect(requests).toBe(1);
   });
 
+  test("a passive \"include X instead of Y\" request replaces the words after approval", async ({ page, db, e2eUser }, testInfo) => {
+    const old = "replacing sequential cryptographic operations with concurrent processing, eliminating execution bottlenecks and achieving an average API response time of approximately 225 ms across 50 benchmark executions";
+    const next = "Reduced API latency by 32% for purchase intent creation requests containing orders hashing by running parallel encryption calls.";
+    const bullet = `Engineered high-performance payment authorization workflows by ${old}.`;
+    const cv = structuredClone(sampleCV);
+    cv.experience = [{ id: "swap-e1", company: "Mastercard", role: "Engineer", highlights: ["Led API design reviews.", "Mentored engineers.", bullet] }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Bullet swap", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Career Copilot" });
+    const input = panel.getByRole("textbox", { name: "Message the Career Copilot" });
+    const read = async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data;
+    await input.fill(`The bulletin 3 below under Mastercard should be edited to include "${next}" instead of "${old}" ${bullet}`);
+    await input.press("Enter");
+    await panel.getByRole("button", { name: "Use active Studio CV" }).click();
+    const approval = panel.getByRole("region", { name: "Confirm CV changes" });
+    const updated = "Engineered high-performance payment authorization workflows, reduced API latency by 32% for purchase intent creation requests containing orders hashing by running parallel encryption calls.";
+    await expect(approval.locator(".or-diff__new")).toHaveText(updated);
+    expect(await read()).toEqual(cv);
+    await testInfo.attach("bullet-swap-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("button", { name: "Approve and update Studio" })).toBeInViewport();
+    await page.waitForTimeout(1000);
+    await testInfo.attach("bullet-swap-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await approval.getByRole("button", { name: "Approve and update Studio" }).click();
+    const expected = structuredClone(cv);
+    expected.experience[0].highlights[2] = updated;
+    await expect.poll(read).toEqual(expected);
+  });
+
   test("guided target clarification accepts natural evidence and preserves other jobs", async ({ page, db, e2eUser }, testInfo) => {
     test.setTimeout(60_000);
     const cv = structuredClone(sampleCV);
