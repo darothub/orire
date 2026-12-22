@@ -135,7 +135,9 @@ export async function POST(req: Request) {
   // identically fact-grounded patch.
   const callOnce = async (p: ProviderId, m: string): Promise<ProviderCall> => {
     if (fakeAiFor(p)) return { ok: true, content: scoped
-      ? JSON.stringify({ value: scoped.evidence.trim().replace(/\s+/g, " ") }) : fakeRefinePatch(body.cv!, body.jobDescription!) };
+      ? JSON.stringify({ value: scoped.mode === "augment"
+        ? scoped.evidence.trim().replace(/[.;\s]+$/, "") + "; " + scoped.addition.trim().replace(/\s+/g, " ")
+        : scoped.evidence.trim().replace(/\s+/g, " ") }) : fakeRefinePatch(body.cv!, body.jobDescription!) };
     const key = serverKeyFor(p);
     if (!key) return { ok: false, status: 503, body: notConfiguredMessage(p) };
     return runProvider({ provider: p, apiKey: key, model: m, system, user, opts: DETERMINISTIC });

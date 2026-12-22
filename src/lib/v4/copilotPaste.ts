@@ -1,5 +1,6 @@
 import { looksLikeCV, looksLikeJobDescription } from "@/lib/occ/document-validation";
 import { isEvidenceDraftCommand, type AttachmentKind } from "./copilotTask";
+import { INSTRUCTION_MAX } from "@/lib/ai/taskGuidance";
 
 export type PasteCandidate = { kind: AttachmentKind; text: string; instruction: string };
 
@@ -9,10 +10,14 @@ const request = /^(?:(?:please|now|can you|could you|would you)\s+)*(?:review|cr
 const heading = /^(?:here(?:'s| is) (?:my |the )?)?(?:cv|résumé|resume|jd|job description)\s*:?\s*$/i;
 const advert = /\b(?:we(?:'re| are) (?:hiring|looking for|seeking)|you will|ideal candidate|job vacancy|apply now|job description)\b|(?:^|\n)\s*(?:responsibilities|requirements|qualifications|duties)\s*[:\n]/i;
 const section = /(?:^|\n)\s*(?:professional summary|work experience|employment history|education|skills|projects|certifications)\s*[:\n]/i;
+// "I want to change the bullet at X to include ..." followed by the bullet is a CV
+// edit request with its target, not a pasted CV.
+const edit = /^(?:(?:i(?:'d| would)?\s+(?:like|want|need)\s+(?:you\s+)?to|please|can you|could you|would you|help me)\s+)*(?:change|update|edit|improve|rewrite|revise|modify|amend|tweak|enhance|strengthen|refine|rephrase|replace|add|include)\b.*\b(?:bullet(?:\s+point)?s?|bulletins?|achievements?|summary|headline|experience|skills?|projects?)\b/i;
 
 export function detectPaste(raw: string): PasteCandidate | null {
   const value = raw.trim();
   if (value.length < 30 || isEvidenceDraftCommand(value) || /^edit list\s*:/i.test(value)) return null;
+  if (edit.test(value.split(/\r?\n/, 1)[0]) && value.length <= INSTRUCTION_MAX && !section.test(value)) return null;
   let text = value;
   let instruction = "";
   // Split only at a visible boundary. Leave the entire candidate editable.

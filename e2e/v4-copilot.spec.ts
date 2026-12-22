@@ -2037,6 +2037,46 @@ test.describe("v4 Copilot", () => {
     expect(await db.documentRevision.count({ where: { documentId: doc.id, source: "copilot" } })).toBe(2);
   });
 
+  test("a request to add facts to a pasted bullet edits that bullet instead of attaching a CV", async ({ page, db, e2eUser }, testInfo) => {
+    const bullet = "Engineered payment authorization workflows by replacing sequential cryptographic operations with concurrent processing, achieving approximately 225 ms across 50 benchmark executions.";
+    const addition = "Reduced API latency by 32% for purchase creation and hashing";
+    const merged = "Engineered payment authorization workflows by replacing sequential cryptographic operations with concurrent processing, reduced API latency by 32% for purchase creation and hashing, achieving approximately 225 ms across 50 benchmark executions.";
+    const cv = structuredClone(sampleCV);
+    cv.experience = [{ id: "augment-e1", company: "Mastercard", role: "Engineer", highlights: ["Led API design reviews.", bullet] }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Bullet addition", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    let requests = 0;
+    await page.route("**/api/ai/refine", async route => {
+      requests++;
+      expect(route.request().postDataJSON().scoped).toEqual({ mode: "augment", evidence: bullet, addition });
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify({ value: merged }) } });
+    });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Career Copilot" });
+    const input = panel.getByRole("textbox", { name: "Message the Career Copilot" });
+    const read = async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data;
+    await input.fill(`I want to change the bulletin on Mastercard experience to include "${addition}"\n\n${bullet}`);
+    await input.press("Enter");
+    await expect(panel.getByRole("button", { name: "Attach", exact: true })).toHaveCount(0);
+    await panel.getByRole("button", { name: "Use active Studio CV" }).click();
+    const apply = panel.getByRole("button", { name: "Apply 1 change", exact: true });
+    await expect(apply).toBeVisible();
+    await expect(panel.getByRole("log")).toContainText("Your confirmed facts: " + addition);
+    await apply.click();
+    const approval = panel.getByRole("region", { name: "Confirm CV changes" });
+    await expect(approval.locator(".or-diff__old")).toHaveText(bullet);
+    await expect(approval.locator(".or-diff__new")).toHaveText(merged);
+    expect(await read()).toEqual(cv);
+    await testInfo.attach("bullet-addition-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await approval.getByRole("button", { name: "Approve and update Studio" }).click();
+    const expected = structuredClone(cv);
+    expected.experience[0].highlights[1] = merged;
+    await expect.poll(read).toEqual(expected);
+    expect(requests).toBe(1);
+  });
+
   test("guided target clarification accepts natural evidence and preserves other jobs", async ({ page, db, e2eUser }, testInfo) => {
     test.setTimeout(60_000);
     const cv = structuredClone(sampleCV);
