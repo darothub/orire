@@ -2068,8 +2068,15 @@ test.describe("v4 Copilot", () => {
     const approval = panel.getByRole("region", { name: "Confirm CV changes" });
     await expect(approval.locator(".or-diff__old")).toHaveText(bullet);
     await expect(approval.locator(".or-diff__new")).toHaveText(merged);
+    await expect(approval.locator(".or-diff__new ins")).toContainText(["API latency by 32%"]);
+    expect(await panel.getByRole("log").locator(".or-msg--user .or-msg__bubble").first().innerText()).toContain(`"\n\n${bullet}`);
     expect(await read()).toEqual(cv);
     await testInfo.attach("bullet-addition-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("button", { name: "Approve and update Studio" })).toBeInViewport();
+    await page.waitForTimeout(1000);
+    await testInfo.attach("bullet-addition-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1280, height: 900 });
     await approval.getByRole("button", { name: "Approve and update Studio" }).click();
     const expected = structuredClone(cv);
     expected.experience[0].highlights[1] = merged;
