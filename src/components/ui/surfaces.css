@@ -63,6 +63,9 @@
   padding: 7px 9px;
   line-height: 1.5;
 }
+.or-diff__old--words { text-decoration: none; opacity: 1; }
+.or-diff__old del { text-decoration-color: var(--or-gap); background: var(--or-gap-ghost); border-radius: 3px; }
+.or-diff__new ins { text-decoration: none; font-weight: 600; background: color-mix(in srgb, var(--or-match) 28%, transparent); border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .or-diff__why { font-size: 11px; color: var(--or-match); margin-top: 9px; display: flex; align-items: center; gap: 5px; }
 .or-diff__why svg { width: 12px; height: 12px; }
 .or-diff__actions { display: flex; gap: 8px; padding: 11px 13px; border-top: 1px solid var(--or-line); }

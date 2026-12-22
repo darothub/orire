@@ -75,10 +75,11 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
         const after = edit && previewScopedEdit(before, edit);
         const preview = edit && after && scopedEditPreview(before, after, edit);
         if (!edit || !after || !preview) return { kind: "none", message: "No safe improvement was returned. Your CV is unchanged." };
-        const newAchievement = targeted.request.mode === "achievement";
+        const request = targeted.request;
+        const evidence = request.mode === "achievement" ? request.evidence : request.mode === "augment" ? request.addition : undefined;
         return { kind: "changes", before, after, edit, changes: [{
           id: "scoped", kind: "scoped", label: preview.label, before: [preview.oldText || "Not present"], after: [preview.newText],
-          ...(newAchievement ? { evidence: targeted.request.evidence } : {}),
+          ...(evidence ? { evidence } : {}),
         }] };
       }
       const patch = parseModelJSON(data.raw);

@@ -12,8 +12,8 @@ const none: EvidenceResolution = { kind: "none" };
 const verbs = "(?:improve|refine|rewrite|polish|format|rephrase|revise|shorten)";
 const wording = (s: string) => s.trim();
 const distinct = (list: string[], value: string) => !list.some(item => normalize(item) === normalize(value));
-export function evidencePlan(mode: ScopedRewriteRequest["mode"], evidence: string, make: (value: string) => unknown): EvidenceResolution {
-  const request = { mode, evidence };
+export function evidencePlan(mode: ScopedRewriteRequest["mode"], evidence: string, make: (value: string) => unknown, addition?: string): EvidenceResolution {
+  const request = (mode === "augment" ? { mode, evidence, addition: addition ?? "" } : { mode, evidence }) as ScopedRewriteRequest;
   if (!validScopedRewrite(request)) return clarify("That field is empty or the supplied evidence is too short or long. Provide the exact facts or wording first.");
   return {
     kind: "edit", request,
@@ -21,10 +21,50 @@ export function evidencePlan(mode: ScopedRewriteRequest["mode"], evidence: strin
   };
 }
 
+const lead = /^(?:(?:i(?:'d| would)?\s+(?:like|want|need)\s+(?:you\s+)?to|please|can you|could you|would you|help me)\s+)*/i;
+const augmentRequest = /^(?:change|update|edit|improve|rewrite|revise|modify|amend|tweak|enhance|strengthen|refine)\b[\s\S]*?\b(?:bullet(?:\s+point)?|bulletin)\b[\s\S]*?\b(?:include|mention|incorporate|add|reflect|highlight)\s*:?\s*["“]([^"”]{3,500})["”]/i;
+const mentions = (name: string, text: string) => {
+  const pattern = normalize(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return pattern.length >= 2 && new RegExp("(?:^|[^\\p{L}\\p{N}])" + pattern + "(?:$|[^\\p{L}\\p{N}])", "u").test(normalize(text));
+};
+
+/** "Change the bullet at X to include \"facts\"" adds the user's own facts to
+ * one exact existing bullet, identified by its pasted text or number. */
+function resolveBulletAddition(cv: CVData, instruction: string): EvidenceResolution {
+  const text = instruction.trim().replace(lead, "");
+  const match = augmentRequest.exec(text);
+  if (!match) return none;
+  const addition = match[1].trim();
+  // Search for the existing bullet outside the quoted addition.
+  const rest = normalize(text.replace(match[0], match[0].slice(0, -(match[1].length + 2))));
+  const rows = [
+    ...cv.experience.map(entry => ({ section: "experience" as const, label: entry.company, entry })),
+    ...cv.projects.map(entry => ({ section: "projects" as const, label: entry.name, entry })),
+  ].filter(row => row.label.trim());
+  const named = rows.filter(row => mentions(row.label, text));
+  const candidates = named.length ? named : rows;
+  const number = /\b(?:bullet(?:\s+point)?|bulletin)\s*#?\s*(\d+)\b/i.exec(text);
+  const targets = candidates.flatMap(row => row.entry.highlights.flatMap((value, index) =>
+    value.trim().length >= 10 && rest.includes(normalize(value)) ? [{ row, index, value }] : []));
+  if (!targets.length && named.length === 1) {
+    const list = named[0].entry.highlights;
+    const index = number ? Number(number[1]) - 1 : list.filter(v => v.trim()).length === 1 ? list.findIndex(v => v.trim()) : -1;
+    if (list[index]?.trim()) targets.push({ row: named[0], index, value: list[index] });
+  }
+  if (targets.length !== 1) {
+    return clarify("Which bullet should include that? Paste the exact existing bullet after your request, or name the employer or project and bullet number (for example: Change bullet 2 at " + (named[0]?.label || rows[0]?.label || "Employer") + " to include \"" + addition + "\"). No CV changes were made.");
+  }
+  const { row, index, value } = targets[0];
+  if (normalize(value).includes(normalize(addition))) return clarify("That bullet already includes those words. No CV changes were made.");
+  return evidencePlan("augment", value, next => ({ kind: "list-item", section: row.section, entryId: row.entry.id, list: "highlights", action: "replace", index, expectedValue: value, value: next }), addition);
+}
+
 /** Resolve the target from an explicit name, never from model output. A
  * clarification reply is self-contained, so evidence cannot be applied to a
  * different draft or silently treated as a follow-up to an old conversation. */
 export function resolveEvidenceEdit(cv: CVData, instruction: string): EvidenceResolution {
+  const addition = resolveBulletAddition(cv, instruction);
+  if (addition.kind !== "none") return addition;
   const text = instruction.trim().replace(/^(?:please |can you |could you )/i, "");
   const rows = [
     ...cv.experience.map(entry => ({ section: "experience" as const, label: entry.company, entry })),

@@ -89,4 +89,22 @@ describe("single-evidence model boundary", () => {
     expect(validScopedRewrite({ mode: "wording", evidence: "x".repeat(1001) })).toBe(false);
     expect(validScopedRewrite({ mode: "format", evidence: "Java", jobDescription: "AWS" })).toBe(false);
   });
+  it("adds user-confirmed facts to one existing bullet identified in the request", () => {
+    const cv = fixture();
+    const bullet = "Engineered payment authorization workflows with concurrent processing, achieving 225 ms across 50 runs.";
+    cv.experience.push({ id: "m", company: "Mastercard", role: "Engineer", highlights: ["Led API reviews.", bullet] });
+    const request = 'I want to change the bulletin on Mastercard experience to include "Reduced API latency by 32% for purchase creation and hashing"\n\n' + bullet;
+    expect(detectPaste(request)).toBeNull();
+    const merged = "Engineered payment authorization workflows with concurrent processing, reduced API latency by 32% for purchase creation and hashing, achieving 225 ms across 50 runs.";
+    const after = apply(cv, request, merged);
+    expect(after.experience[1].highlights).toEqual(["Led API reviews.", merged]);
+    const p = resolveEvidenceEdit(cv, request);
+    if (p.kind !== "edit") throw Error("No target");
+    // No invented terms, dropped numbers, or ignored addition.
+    for (const value of [merged.replace("hashing", "hashing at scale"), merged.replace(" across 50 runs", ""), bullet]) {
+      expect(scopedRewriteValue(p.request, JSON.stringify({ value }))).toBeNull();
+    }
+    expect(resolveEvidenceEdit(cv, 'Change bullet 2 at Mastercard to include "Reduced API latency by 32%"').kind).toBe("edit");
+    expect(resolveEvidenceEdit(cv, 'Change the bullet at Mastercard to include "Reduced API latency by 32%"').kind).toBe("clarify");
+  });
 });

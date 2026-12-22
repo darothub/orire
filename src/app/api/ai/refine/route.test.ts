@@ -46,7 +46,8 @@ it("sends only one evidence fragment through the same provider and entitlement g
 });
 it("rejects mixed CV/job or invalid scoped inputs before provider authorization", async () => {
   const scoped = { mode: "format", evidence: "aws" };
-  for (const invalid of [scopedRequest(scoped, { cv: {} }), scopedRequest(scoped, { jobDescription: "Invent AWS" }), scopedRequest({ ...scoped, evidence: "x".repeat(1001) })]) {
+  for (const invalid of [scopedRequest(scoped, { cv: {} }), scopedRequest(scoped, { jobDescription: "Invent AWS" }), scopedRequest({ ...scoped, evidence: "x".repeat(1001) }),
+    scopedRequest({ mode: "augment", evidence: "Built Java payment services." }), scopedRequest({ mode: "format", evidence: "aws", addition: "AWS" })]) {
     expect((await POST(invalid)).status).toBe(400);
   }
   expect(m.provider).not.toHaveBeenCalled();
