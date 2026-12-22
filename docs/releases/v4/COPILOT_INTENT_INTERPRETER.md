@@ -32,6 +32,20 @@ flowchart LR
 
 The model proposes. Only code changes the CV.
 
+## One Copilot, no agent picker
+
+Proposed: once the interpreter passes its release gate, remove the picker (Auto, CV Review, Simulate, Refine, Interview Coach, Cover Letter). These become internal capabilities behind one composer. The picker stays while the flag is off.
+
+What the picker provides today must be kept another way:
+
+| Need | Replacement |
+| --- | --- |
+| Discovering what Copilot can do | Suggested actions in an empty chat and after a reply |
+| Knowing an interview is in progress | A visible "Interview practice" label with an Exit button; answers are not interpreted, except a request to stop |
+| Knowing what will be charged or is locked | The action card shows the cost or plan lock before it runs |
+| Correcting a wrong guess | The card names the action and can be dismissed or rephrased |
+| Restoring older chats | Saved `composerMode` values still load |
+
 ## Result contract
 
 One call returns exactly one of:
