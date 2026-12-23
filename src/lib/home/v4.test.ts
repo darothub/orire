@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { homeNext, pipelineCounts, weeklyActivity } from "./v4";
+import { V4_COPILOT_HREF, V4_EXPORT_HREF, V4_JOB_HREF, V4_SIMULATE_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
+import { homeActionHref, homeNext, pipelineCounts, weeklyActivity } from "./v4";
 
 const base = { hasCv: true, hasJd: true, match: null as number | null, applications: 0 };
 
@@ -18,6 +19,21 @@ describe("homeNext", () => {
   });
   it("moves on to export once applications are tracked", () => {
     expect(homeNext({ ...base, match: 90, applications: 2 }).action).toBe("export");
+  });
+});
+
+describe("homeActionHref", () => {
+  it("keeps starting a CV or job in Studio, never Copilot", () => {
+    expect(homeActionHref("context", { hasCv: false, hasJd: false })).toBe(V4_JOB_HREF);
+    expect(homeActionHref("context", { hasCv: true, hasJd: false })).toBe(V4_JOB_HREF);
+    expect(homeActionHref("context", { hasCv: false, hasJd: true })).toBe(V4_STUDIO_HREF);
+    expect(homeActionHref("context", { hasCv: false, hasJd: false })).not.toBe(V4_COPILOT_HREF);
+  });
+  it("leaves the later steps on their own pages", () => {
+    expect(homeActionHref("match", base)).toBe(V4_SIMULATE_HREF);
+    expect(homeActionHref("refine", base)).toBe(V4_STUDIO_HREF);
+    expect(homeActionHref("applications", base)).toBe(V4_COPILOT_HREF);
+    expect(homeActionHref("export", base)).toBe(V4_EXPORT_HREF);
   });
 });
 

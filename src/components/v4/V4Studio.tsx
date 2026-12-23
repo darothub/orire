@@ -10,7 +10,8 @@ import { moveAt } from "@/lib/cv/reorder";
 import { blockRows, flaggedBullets, nextBlock, roleOptions, type RoleOption } from "@/lib/v4/studio";
 import { useBulletReview } from "@/lib/ai/useBulletReview";
 import { useHydrated } from "@/lib/v4/useHydrated";
-import { V4_COPILOT_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
+import { V4_PLAN_HREF } from "@/lib/v4/nav";
+import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
 import { AutoTextarea } from "@/components/editor/AutoTextarea";
 import { V4Paper } from "./V4Paper";
@@ -58,9 +59,9 @@ export function V4Studio() {
     return (
       <div className="v4-empty-state">
         <b>No CV yet</b>
-        <p>Upload your CV to start editing, or open Copilot to work conversationally.</p>
+        <p>Start a blank CV, or upload one to edit, refine and export it.</p>
+        <Button onClick={() => useCVStore.getState().startBlank()}>Start a blank CV</Button>
         <V4CvImport />
-        <Link href={V4_COPILOT_HREF} className="v4-link">Open Copilot</Link>
       </div>
     );
   }
