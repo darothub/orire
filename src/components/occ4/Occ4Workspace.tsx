@@ -2992,7 +2992,7 @@ function renderActionLock(label: string, needs: ActionLock): ReactNode {
       </p>
       <div className="occ4-rec-apply">
         <Link className="occ4-pv-toggle" href={V4_PLAN_HREF}>Upgrade to {plan}</Link>
-        <Link className="occ4-pv-toggle" href={V4_PLAN_HREF}>Compare plans</Link>
+        <Link className="occ4-pv-toggle" href="/pricing">Compare plans</Link>
       </div>
     </CopilotCard>
   );
@@ -3004,7 +3004,7 @@ function renderNoReplies(cap: number | null, monthly: boolean): ReactNode {
       <p className="occ4-advice-summary">
         {`Your plan includes ${cap ?? "a set number of"} replies${monthly ? " a month, and they come back next month" : ""}. The quick actions still work within your Studio limits.`}
       </p>
-      <div className="occ4-rec-apply"><Link className="occ4-pv-toggle" href={V4_PLAN_HREF}>Compare plans</Link></div>
+      <div className="occ4-rec-apply"><Link className="occ4-pv-toggle" href="/pricing">Compare plans</Link></div>
     </CopilotCard>
   );
 }
