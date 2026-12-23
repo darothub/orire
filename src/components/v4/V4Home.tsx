@@ -4,12 +4,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { APPLICATION_STATUS_LABELS, type ApplicationStatus } from "@/lib/occ/applicationSave";
-import { homeNext, pipelineCounts, weeklyActivity, type HomeAction } from "@/lib/home/v4";
+import { homeActionHref, homeNext, pipelineCounts, weeklyActivity } from "@/lib/home/v4";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
 import { useTargetMatch } from "@/components/home/MatchRing";
 import { getTemplateInfo } from "@/lib/templates/catalog";
-import { V4_COPILOT_HREF, V4_EXPORT_HREF, V4_SIMULATE_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
+import { V4_APPLICATIONS_HREF, V4_EXPORT_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { MatchRing } from "@/components/ui/MatchRing";
@@ -17,15 +17,8 @@ import { Pill } from "@/components/ui/Pill";
 
 type App = { id: string; company: string; role: string; status: ApplicationStatus; updatedAt: string };
 
-/** Where each recommended action lives. Every target is a v4 page. */
-const V4_ROUTE = { copilot: V4_COPILOT_HREF, simulate: V4_SIMULATE_HREF, studio: V4_STUDIO_HREF, export: V4_EXPORT_HREF } as const;
-const ACTION_HREF: Record<HomeAction, string> = {
-  context: V4_ROUTE.copilot,
-  match: V4_ROUTE.simulate,
-  refine: V4_ROUTE.studio,
-  applications: V4_ROUTE.copilot,
-  export: V4_ROUTE.export,
-};
+/** Where the CV card's own actions live. Recommended-next routing is homeActionHref. */
+const V4_ROUTE = { studio: V4_STUDIO_HREF, export: V4_EXPORT_HREF } as const;
 
 function greeting(now: number | null): string {
   if (now === null) return "Welcome back";
@@ -83,14 +76,16 @@ export function V4Home() {
   const ready = now !== null;
   const list = apps ?? [];
   const counts = pipelineCounts(list);
-  const next = homeNext({ hasCv: ready && started, hasJd: ready && hasTarget, match: ready ? score : null, applications: list.length });
+  const hasCv = ready && started;
+  const hasJd = ready && hasTarget;
+  const next = homeNext({ hasCv, hasJd, match: ready ? score : null, applications: list.length });
   const pipeline = list.filter((a) => a.status !== "offer").slice(0, 5);
   const activity = ready ? weeklyActivity(list.map((a) => a.updatedAt), now) : [];
   const peak = Math.max(1, ...activity);
   const stat = (n: number | null) => (n === null ? "–" : n);
 
   function runNext() {
-    router.push(ACTION_HREF[next.action]);
+    router.push(homeActionHref(next.action, { hasCv, hasJd }));
   }
 
   return (
@@ -145,7 +140,7 @@ export function V4Home() {
                   <span>Create or import one to review, refine, restyle and export it.</span>
                 </div>
                 <div className="v4-cv-actions">
-                  <Button variant="primary" size="sm" onClick={() => router.push(V4_ROUTE.copilot)}>Create your CV</Button>
+                  <Button variant="primary" size="sm" onClick={() => router.push(V4_ROUTE.studio)}>Create your CV</Button>
                 </div>
               </>
             )}
@@ -164,12 +159,12 @@ export function V4Home() {
             <Card pad className="v4-pipeline">
               <div className="v4-cardhead">
                 <h2>Active pipeline</h2>
-                <Link href={V4_COPILOT_HREF} className="v4-link">Open Applications</Link>
+                <Link href={V4_APPLICATIONS_HREF} className="v4-link">Open Applications</Link>
               </div>
               {apps === null ? (
                 <p className="v4-empty">Loading your applications…</p>
               ) : pipeline.length === 0 ? (
-                <p className="v4-empty">Nothing in play yet. Add the roles you&rsquo;re applying for in the Copilot and they show up here.</p>
+                <p className="v4-empty">Nothing in play yet. Add the roles you&rsquo;re applying for and they show up here.</p>
               ) : (
                 <ul>
                   {pipeline.map((a) => (

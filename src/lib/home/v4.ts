@@ -1,4 +1,5 @@
 import type { ApplicationStatus } from "@/lib/occ/applicationSave";
+import { V4_APPLICATIONS_HREF, V4_EXPORT_HREF, V4_JOB_HREF, V4_SIMULATE_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
 
 export type HomeAction = "context" | "match" | "refine" | "applications" | "export";
 
@@ -63,6 +64,25 @@ export function homeNext(s: {
     cta: "Export your CV",
     action: "export",
   };
+}
+
+/**
+ * Where a Home action opens. Creating a CV, adding a job, and tracking
+ * applications stay on their own pages. None of those open Copilot.
+ */
+export function homeActionHref(action: HomeAction, signals: { hasCv: boolean; hasJd: boolean }): string {
+  switch (action) {
+    case "context":
+      return signals.hasJd ? V4_STUDIO_HREF : V4_JOB_HREF;
+    case "match":
+      return V4_SIMULATE_HREF;
+    case "refine":
+      return V4_STUDIO_HREF;
+    case "applications":
+      return V4_APPLICATIONS_HREF;
+    case "export":
+      return V4_EXPORT_HREF;
+  }
 }
 
 export interface HomeApp {

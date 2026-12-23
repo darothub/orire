@@ -13,12 +13,13 @@ export const V4_SIMULATE_EDIT_HREF = `${V4_SIMULATE_HREF}?edit=job-description`;
 export const V4_REFINE_HREF = `${V4_STUDIO_HREF}/refine`;
 export const V4_INTERVIEW_HREF = `${V4_STUDIO_HREF}/interview`;
 export const V4_COVER_LETTER_HREF = `${V4_BASE}/cover-letter`;
+export const V4_APPLICATIONS_HREF = `${V4_BASE}/applications`;
 export const V4_LIBRARY_HREF = `${V4_BASE}/library`;
 export const V4_EXPORT_HREF = `${V4_BASE}/export`;
 export const V4_PLAN_HREF = `${V4_BASE}/plan`;
 
 /** The v4 navigation, declared once and used by the shell on every v4 page. */
-export type V4NavKey = "home" | "studio" | "cover-letter" | "library" | "export" | "plan";
+export type V4NavKey = "home" | "studio" | "cover-letter" | "applications" | "library" | "export" | "plan";
 
 export interface V4NavItem {
   key: V4NavKey;
@@ -32,6 +33,7 @@ export const V4_NAV: readonly V4NavItem[] = [
   { key: "home", href: V4_HOME_HREF, label: "Home", icon: "M3 11l9-8 9 8v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z" },
   { key: "studio", href: V4_STUDIO_HREF, label: "CV Studio", icon: "M6 3h12a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2zM8 8h8M8 12h8M8 16h5" },
   { key: "cover-letter", href: V4_COVER_LETTER_HREF, label: "Cover Letter", icon: "M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zM3 7l9 6 9-6" },
+  { key: "applications", href: V4_APPLICATIONS_HREF, label: "Applications", icon: "M4 5h16v14H4zM9 5v14M15 5v14" },
   { key: "library", href: V4_LIBRARY_HREF, label: "Version library", icon: "M4 6h16M4 12h16M4 18h10" },
   { key: "export", href: V4_EXPORT_HREF, label: "Export", icon: "M12 3v12M7 8l5-5 5 5M5 21h14" },
   { key: "plan", href: V4_PLAN_HREF, label: "Plan & billing", icon: "M3 7a2 2 0 012-2h14a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2zM3 10h18M7 15h4" },
