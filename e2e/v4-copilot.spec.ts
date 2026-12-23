@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, signIn } from "./fixtures";
+import { addSessionCookie } from "./session";
 import { sampleCV } from "../src/lib/cv/sample";
 
 function nextSave(page: Page) {
@@ -2399,6 +2400,59 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("refine-stale-approval", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  test("locked interview practice separates billing from plan comparison", async ({ page, db, e2eUser }, testInfo) => {
+    // The default E2E identity always displays Career usage, regardless of entitlement.
+    const user = { ...e2eUser, id: `free-${e2eUser.id}`, email: `free-${e2eUser.email}` };
+    await db.user.create({ data: { ...user, emailVerified: new Date() } });
+    try {
+      await addSessionCookie(page.context(), user);
+      await openCopilot(page);
+      await expect(page.getByTitle(/Copilot replies left/)).toBeVisible();
+      await page.getByRole("button", { name: "Agent: Auto" }).click();
+      await page.getByRole("menuitemradio", { name: /Interview Coach/ }).click();
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(page.getByRole("link", { name: "Upgrade to Pro" })).toHaveAttribute("href", "/app/plan");
+      const compare = page.getByRole("link", { name: "Compare plans" });
+      await expect(compare).toHaveAttribute("href", "/pricing");
+      await testInfo.attach("plan-actions-desktop", { body: await page.screenshot(), contentType: "image/png" });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(compare).toBeVisible();
+      await testInfo.attach("plan-actions-mobile", { body: await page.screenshot(), contentType: "image/png" });
+      await compare.click();
+      await expect(page.getByRole("region", { name: "Pricing" })).toBeVisible();
+    } finally {
+      await db.user.delete({ where: { id: user.id } });
+    }
+  });
+
+  test("plan page shows the account, not a pricing grid", async ({ page, db, e2eUser }, testInfo) => {
+    const user = { ...e2eUser, id: `free-${e2eUser.id}`, email: `free-${e2eUser.email}` };
+    await db.user.create({ data: { ...user, emailVerified: new Date() } });
+    try {
+      await addSessionCookie(page.context(), user);
+      await page.goto("/app/plan");
+      const consent = page.getByRole("dialog", { name: "Cookie consent" });
+      await consent.getByRole("button", { name: "Decline", exact: true }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "Plan & billing" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Free", exact: true })).toBeVisible();
+      const stats = page.locator(".v4-account-stats");
+      await expect(stats).toContainText("0 of 3");
+      await expect(stats).toContainText("0 of 2");
+      await expect(stats).toContainText("Locked");
+      await expect(page.getByRole("button", { name: "Upgrade to Pro · $9/month" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Switch to Career", exact: true })).toBeVisible();
+      await expect(page.getByRole("link", { name: /Upgrade to Pro|Compare plans/ })).toHaveCount(0);
+      await expect(page.locator(".plan-grid")).toHaveCount(0);
+      await expect(page.getByText("Invoices")).toHaveCount(0);
+      await testInfo.attach("plan-account-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(page.getByRole("button", { name: "Upgrade to Pro · $9/month" })).toBeVisible();
+      await testInfo.attach("plan-account-mobile", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
+    } finally {
+      await db.user.delete({ where: { id: user.id } });
+    }
+  });
+
   test("when the plan's replies are used up the chat says so instead of failing", async ({ page }) => {
     await page.route("**/api/occ/chat", (route) =>
       route.fulfill({ status: 402, json: { error: "You've used all 2 Copilot replies.", code: "no-runs" } }));
@@ -2406,7 +2460,9 @@ test.describe("v4 Copilot", () => {
     await page.getByRole("textbox", { name: "Message the Career Copilot" }).fill("What should I focus on this week?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByText("You've used your Copilot replies")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Compare plans" })).toBeVisible();
+    const compare = page.getByRole("link", { name: "Compare plans" });
+    await expect(compare).toBeVisible();
+    await expect(compare).toHaveAttribute("href", "/pricing");
   });
 
   test("a pending reply stays in its original chat and the keyboard can start a clean chat afterward", async ({ page }) => {
