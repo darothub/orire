@@ -460,7 +460,9 @@ test.describe("v4 Copilot", () => {
     await editor.getByRole("textbox", { name: "Job description" }).fill(chatJob);
     await editor.getByLabel("Save this job description with the chat").uncheck();
     await editor.getByRole("button", { name: "Done", exact: true }).click();
-    await expect(page.locator(".occ4-ctx")).toHaveText("CV ✓ · JD ✓");
+    const context = page.locator(".occ4-head .occ4-ctx");
+    await expect(context.getByRole("button", { name: "CV attached" })).toBeVisible();
+    await expect(context.getByRole("button", { name: "Job description attached" })).toBeVisible();
 
     const composer = page.getByRole("textbox", { name: "Message the Career Copilot" });
     const log = page.getByRole("log", { name: "Conversation messages" });
@@ -494,7 +496,8 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByRole("button", { name: "Cancel request" })).toHaveCount(0);
     await testInfo.attach("attached-context-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.locator(".occ4-ctx")).toHaveText("CV ✓ · JD ✓");
+    await expect(page.locator(".occ4-head .occ4-ctx").getByRole("button", { name: "CV attached" })).toBeVisible();
+    await expect(page.locator(".occ4-head .occ4-ctx").getByRole("button", { name: "Job description attached" })).toBeVisible();
     await testInfo.attach("attached-context-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("button", { name: "Close Copilot" }).click();
