@@ -78,6 +78,9 @@ export interface BuilderIssue {
   level: "fix" | "tip";
 }
 
+/** Where a Fix button points: the entry to open and the field to focus. */
+export type FixTarget = Pick<BuilderIssue, "entryId" | "focus">;
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** What an entry is called in its card and in the review list. */

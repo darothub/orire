@@ -12,7 +12,7 @@ import { useSyncStore } from "@/lib/store/syncStore";
 import { TEMPLATE_CATALOG } from "@/lib/templates/catalog";
 import {
   BUILDER_STEPS, builderIssues, builderStep, dropEmptyEntries, stepStatuses,
-  type BuilderIssue, type BuilderStep, type StepStatus,
+  type BuilderIssue, type BuilderStep, type FixTarget, type StepStatus,
 } from "@/lib/v4/cvBuilder";
 import { V4_EXPORT_HREF, V4_LIBRARY_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
 import { useHydrated } from "@/lib/v4/useHydrated";
@@ -109,8 +109,6 @@ function StartPanel({ started, onOpen }: { started: boolean; onOpen: () => void 
 }
 
 type SaveState = "idle" | "saving" | "saved" | "failed";
-/** Where a Fix button points: the entry to open and the field to focus. */
-export type FixTarget = Pick<BuilderIssue, "entryId" | "focus">;
 
 function Builder({ step, focusFirst }: { step: BuilderStep; focusFirst: boolean }) {
   const cv = useCVStore((s) => s.cv);

@@ -10,8 +10,7 @@ import {
   type SectionKey, type SkillGroup,
 } from "@/lib/cv/schema";
 import { useCVStore } from "@/lib/store/cvStore";
-import { entryName, fieldId, newSkills, type BuilderStep } from "@/lib/v4/cvBuilder";
-import type { FixTarget } from "./V4CvBuilder";
+import { entryName, fieldId, newSkills, type BuilderStep, type FixTarget } from "@/lib/v4/cvBuilder";
 
 const focusSoon = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
 const period = (start?: string, end?: string, current?: boolean) =>
