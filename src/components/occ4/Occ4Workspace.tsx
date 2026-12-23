@@ -2461,9 +2461,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
         <header className="occ4-head">
           <button type="button" className="occ4-navtoggle" aria-label="Conversations" ref={navButtonRef} aria-expanded={drawerOpen} onClick={() => setNavOpen(true)}>☰</button>
           <strong className="occ4-chat-title">{activeChat?.title}</strong>
-          <span className="occ4-ctx">
-            {cvReady ? "CV ✓" : "CV —"} · {roleReady ? "JD ✓" : "JD —"}
-          </span>
+          <DocumentStatus cvReady={cvReady} roleReady={roleReady} disabled={busy || loadFailed || !!editor} onOpen={openDocument} />
           <button
             type="button"
             className={`occ4-pv-toggle${previewOpen ? " on" : ""}`}
@@ -2750,9 +2748,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   const previewEl = previewOpen ? (
 <aside className="occ4-preview" aria-label="Working CV preview">
           <div className="occ4-pv-head">
-            <span className="occ4-pv-ctx">
-              {cvReady ? "CV ✓" : "CV —"} · {roleReady ? "JD ✓" : "JD —"}
-            </span>
+            <DocumentStatus cvReady={cvReady} roleReady={roleReady} disabled={busy || loadFailed || !!editor} onOpen={openDocument} preview />
             {coverage !== null && <MatchRing value={coverage} tone="gold" size={64} label="coverage" />}
             {draft && (
               <button type="button" className={`occ4-pv-edit${editMode ? " on" : ""}`} aria-pressed={editMode} onClick={toggleEdit}>
@@ -2804,6 +2800,38 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   );
 }
 
+
+function documentChip(kind: AttachmentKind, ready: boolean) {
+  const noun = kind === "cv" ? "CV" : "job description";
+  return {
+    label: ready ? (kind === "cv" ? "CV" : "Job") : (kind === "cv" ? "Add CV" : "Add job"),
+    name: ready ? `${kind === "cv" ? "CV" : "Job description"} attached` : `No ${noun}. Add one.`,
+  };
+}
+
+function DocumentStatus({ cvReady, roleReady, disabled, onOpen, preview = false }: {
+  cvReady: boolean;
+  roleReady: boolean;
+  disabled: boolean;
+  onOpen: (kind: AttachmentKind) => void;
+  preview?: boolean;
+}) {
+  return (
+    <div className={`occ4-ctx${preview ? " occ4-ctx--preview" : ""}`} role="group" aria-label="Attached documents">
+      {(["cv", "job"] as const).map(kind => {
+        const ready = kind === "cv" ? cvReady : roleReady;
+        const chip = documentChip(kind, ready);
+        return (
+          <button key={kind} type="button" className={`occ4-ctx-item${ready ? " on" : ""}`} disabled={disabled}
+            aria-label={chip.name} title={chip.name} onClick={() => onOpen(kind)}>
+            <i aria-hidden />
+            {chip.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /** Bot avatar + a result card, aligned left (no bubble around the card). */
 function CardRow({ children }: { children: ReactNode }) {
