@@ -396,7 +396,7 @@
   .v4-frame-body { flex-direction: column; gap: 12px; }
   .v4-frame-content { width: 100%; }
   .v4-subnav, .v4-frame-body--collapsed .v4-subnav { width: 100%; flex-direction: row; gap: 4px; padding: 4px; border-radius: var(--or-radius-lg); position: static; }
-  .v4-subitem { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-height: 52px; padding: 0; font-size: 11.5px; font-weight: 600; }
+  .v4-subitem { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-height: 52px; padding: 4px 0; font-size: 11px; font-weight: 600; line-height: 1.15; text-align: center; }
   .v4-subcollapse { display: none; }
   .v4-frame-body--collapsed .v4-sublabel { position: static; width: auto; height: auto; clip: auto; }
 }
