@@ -45,7 +45,7 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
   const pathname = usePathname();
   const search = useSearchParams();
   const router = useRouter();
-  const { data: session, status } = useSession();
+  const { data: session, status, update } = useSession();
   const narrow = useSyncExternalStore(subscribeNarrow, readNarrow, serverNarrow);
   const [collapsed, toggleCollapsed] = useCollapsed("menu");
   const bookmark = pathname === V4_COPILOT_HREF;
@@ -174,7 +174,28 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
           </section>
         )}
       </>}
-      {!authorized && <main className="v4-session-ended" aria-label="Workspace"><p role="status">{leaving ? "Signing out…" : sessionMatches ? "Loading your workspace…" : "Your session has changed."}</p><Link href="/">Return to Orire</Link></main>}
+      {!authorized && (
+        <main className="v4-session-ended" aria-label="Workspace">
+          <section className="v4-session-card">
+            <BrandMark size={40} />
+            {leaving ? <p role="status">Signing out…</p> : status === "loading" || sessionMatches ? (
+              <>
+                <h1>Opening your workspace</h1>
+                <p role="status">Checking this sign-in before the page opens.</p>
+              </>
+            ) : (
+              <>
+                <h1>Sign in again</h1>
+                <p role="status">This workspace closed because the signed-in account changed, or the session ended while the tab was idle.</p>
+                <div className="v4-session-actions">
+                  <button type="button" className="v4-session-secondary" onClick={() => void update()}>Check again</button>
+                  <Link className="v4-session-primary" href="/">Back to Orire</Link>
+                </div>
+              </>
+            )}
+          </section>
+        </main>
+      )}
     </div>
   );
 }
