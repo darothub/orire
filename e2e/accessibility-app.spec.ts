@@ -25,6 +25,7 @@ const ROUTES = [
   { path: "/app/studio/refine", name: "refine" },
   { path: "/app/studio/interview", name: "interview" },
   { path: "/app/copilot", name: "copilot" },
+  { path: "/app/applications", name: "applications" },
   { path: "/app/library", name: "library" },
   { path: "/app/export", name: "export" },
   { path: "/app/plan", name: "plan" },

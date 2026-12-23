@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { V4_COPILOT_HREF, V4_EXPORT_HREF, V4_JOB_HREF, V4_SIMULATE_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
+import { V4_APPLICATIONS_HREF, V4_COPILOT_HREF, V4_EXPORT_HREF, V4_JOB_HREF, V4_SIMULATE_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
 import { homeActionHref, homeNext, pipelineCounts, weeklyActivity } from "./v4";
 
 const base = { hasCv: true, hasJd: true, match: null as number | null, applications: 0 };
@@ -32,7 +32,8 @@ describe("homeActionHref", () => {
   it("leaves the later steps on their own pages", () => {
     expect(homeActionHref("match", base)).toBe(V4_SIMULATE_HREF);
     expect(homeActionHref("refine", base)).toBe(V4_STUDIO_HREF);
-    expect(homeActionHref("applications", base)).toBe(V4_COPILOT_HREF);
+    expect(homeActionHref("applications", base)).toBe(V4_APPLICATIONS_HREF);
+    expect(homeActionHref("applications", base)).not.toBe(V4_COPILOT_HREF);
     expect(homeActionHref("export", base)).toBe(V4_EXPORT_HREF);
   });
 });

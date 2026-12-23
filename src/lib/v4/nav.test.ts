@@ -3,7 +3,7 @@ import { V4_BASE, V4_COPILOT_HREF, V4_COVER_LETTER_HREF, V4_NAV, V4_STUDIO_TABS,
 
 describe("v4 navigation", () => {
   it("lists Cover Letter beside Studio and keeps Copilot off the sidebar", () => {
-    expect(V4_NAV.map((n) => n.key)).toEqual(["home", "studio", "cover-letter", "library", "export", "plan"]);
+    expect(V4_NAV.map((n) => n.key)).toEqual(["home", "studio", "cover-letter", "applications", "library", "export", "plan"]);
     expect(V4_NAV.find(n => n.key === "cover-letter")?.href).toBe(V4_COVER_LETTER_HREF);
     expect(V4_NAV.some(n => n.href === V4_COPILOT_HREF)).toBe(false);
     expect(V4_COPILOT_HREF).toBe("/app/copilot");

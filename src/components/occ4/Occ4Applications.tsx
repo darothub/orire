@@ -24,7 +24,7 @@ const Spark = () => (
  * user's account via /api/occ/applications (no CV/JD text stored). Add, move
  * across stages, and remove, committing only after the server acknowledges the change.
  */
-export function Occ4Applications({ seedRole = "" }: { seedRole?: string }) {
+export function Occ4Applications({ seedRole = "", page = false }: { seedRole?: string; page?: boolean }) {
   const [apps, setApps] = useState<App[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState("");
@@ -101,8 +101,8 @@ export function Occ4Applications({ seedRole = "" }: { seedRole?: string }) {
     finally { setPendingId(null); }
   }
 
-  return (
-    <CopilotCard title="Applications" icon={<Spark />}>
+  const board = (
+    <>
       <div className="occ4-apps-add">
         <input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Company" aria-label="Company" />
         <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="Role (optional)" aria-label="Role" />
@@ -135,8 +135,10 @@ export function Occ4Applications({ seedRole = "" }: { seedRole?: string }) {
           })}
         </div>
       )}
-      {err && <p className="occ4-disclaimer" style={{ color: "var(--or-gap)" }}>{err}</p>}
-      <p className="occ4-disclaimer">Tracks where each application stands, saved to your account. No CV or JD text is stored here.</p>
-    </CopilotCard>
+      {err && <p className="occ4-disclaimer" role="alert" style={{ color: "var(--or-gap)" }}>{err}</p>}
+      {!page && <p className="occ4-disclaimer">Tracks where each application stands, saved to your account. No CV or JD text is stored here.</p>}
+    </>
   );
+  if (page) return <div className="v4-applications">{board}</div>;
+  return <CopilotCard title="Applications" icon={<Spark />}>{board}</CopilotCard>;
 }

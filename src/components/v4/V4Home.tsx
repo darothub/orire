@@ -9,7 +9,7 @@ import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
 import { useTargetMatch } from "@/components/home/MatchRing";
 import { getTemplateInfo } from "@/lib/templates/catalog";
-import { V4_COPILOT_HREF, V4_EXPORT_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
+import { V4_APPLICATIONS_HREF, V4_EXPORT_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { MatchRing } from "@/components/ui/MatchRing";
@@ -159,12 +159,12 @@ export function V4Home() {
             <Card pad className="v4-pipeline">
               <div className="v4-cardhead">
                 <h2>Active pipeline</h2>
-                <Link href={V4_COPILOT_HREF} className="v4-link">Open Applications</Link>
+                <Link href={V4_APPLICATIONS_HREF} className="v4-link">Open Applications</Link>
               </div>
               {apps === null ? (
                 <p className="v4-empty">Loading your applications…</p>
               ) : pipeline.length === 0 ? (
-                <p className="v4-empty">Nothing in play yet. Add the roles you&rsquo;re applying for in the Copilot and they show up here.</p>
+                <p className="v4-empty">Nothing in play yet. Add the roles you&rsquo;re applying for and they show up here.</p>
               ) : (
                 <ul>
                   {pipeline.map((a) => (
