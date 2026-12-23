@@ -48,6 +48,7 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
   const { data: session, status, update } = useSession();
   const narrow = useSyncExternalStore(subscribeNarrow, readNarrow, serverNarrow);
   const [collapsed, toggleCollapsed] = useCollapsed("menu");
+  const [menuOver, setMenuOver] = useState(false);
   const bookmark = pathname === V4_COPILOT_HREF;
   const [presentation, setPresentation] = useState<{ path: string; mode: Mode; opened: boolean }>(() => ({
     path: pathname, mode: bookmark ? "expanded" : "closed", opened: bookmark,
@@ -69,6 +70,12 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
   const open = authorized && mode !== "closed";
   const modal = open && (mode === "expanded" || narrow);
   const docked = open && !modal;
+  // Docking shrinks the menu to icons as a default, not a lock: it can still open over the page.
+  // That is temporary, so the saved preference is untouched and returns when Copilot closes.
+  if (menuOver && !docked) setMenuOver(false);
+  const menuIcons = docked ? !menuOver : collapsed;
+  const side = useRef<HTMLElement>(null);
+  const menuToggle = useRef<HTMLButtonElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
   const host = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -91,6 +98,25 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
     previousOpen.current = open;
     previousModal.current = modal;
   }, [authorized, open, modal]);
+
+  useEffect(() => {
+    if (!menuOver) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!side.current?.contains(event.target as Node)) setMenuOver(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setMenuOver(false);
+      menuToggle.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOver]);
 
   function changeMode(next: Mode) {
     setPresentation(p => ({ ...p, mode: next, opened: p.opened || next !== "closed" }));
@@ -121,10 +147,12 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
   }
 
   return (
-    <div className={`v4${collapsed || docked ? " v4--collapsed" : ""}${docked ? " v4--docked" : ""}${modal ? " v4--copilot-modal" : ""}`}>
+    <div className={`v4${menuIcons ? " v4--collapsed" : ""}${docked ? " v4--docked" : ""}${menuOver ? " v4--menu-over" : ""}${modal ? " v4--copilot-modal" : ""}`}>
       <CloudSync />
       {authorized && <>
-        <aside className="v4-side" inert={modal}>
+        <aside ref={side} className="v4-side" inert={modal}
+          onClick={event => { if ((event.target as Element).closest("a")) setMenuOver(false); }}
+          onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setMenuOver(false); }}>
           <Link href={V4_HOME_HREF} className="v4-brand" aria-label="Orire home">
             <BrandMark size={28} /><span><b>Orire</b></span>
           </Link>
@@ -144,10 +172,9 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
             <Icon d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" />
             <span className="v4-navlabel">Sign out</span>
           </button>
-          <button type="button" className="v4-collapse" onClick={toggleCollapsed} aria-expanded={!collapsed && !docked}
-            aria-label={collapsed || docked ? "Expand menu" : "Collapse menu"} title={collapsed || docked ? "Expand menu" : "Collapse menu"}
-            disabled={docked}>
-            <Icon d={collapsed || docked ? "M9 6l6 6-6 6" : "M15 6l-6 6 6 6"} /><span className="v4-navlabel">Collapse menu</span>
+          <button type="button" ref={menuToggle} className="v4-collapse" onClick={docked ? () => setMenuOver(!menuOver) : toggleCollapsed}
+            aria-expanded={!menuIcons} aria-label={menuIcons ? "Expand menu" : "Collapse menu"} title={menuIcons ? "Expand menu" : "Collapse menu"}>
+            <Icon d={menuIcons ? "M9 6l6 6-6 6" : "M15 6l-6 6 6 6"} /><span className="v4-navlabel">Collapse menu</span>
           </button>
         </aside>
         <main className="v4-main" aria-label={active?.label ?? "Workspace"} inert={modal}>

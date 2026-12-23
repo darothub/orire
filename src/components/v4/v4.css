@@ -632,6 +632,9 @@ html[data-theme="light"] .v4-cop-body { --copilot-action: var(--or-violet); }
 /* The persistent Copilot is a sibling of the current workspace, not a Studio
    tool. Docking reserves actual page width; expanding leaves the page mounted. */
 .v4--docked { grid-template-columns: 72px minmax(0, 1fr) clamp(400px, 32vw, 470px); }
+/* The full menu opens over the page from its 72px column, so nothing beside it moves. */
+.v4--menu-over .v4-side { width: 248px; z-index: 20; background: var(--or-canvas); box-shadow: 18px 0 40px -18px rgba(0, 0, 0, 0.55); animation: v4-menu-over .16s ease-out; }
+@keyframes v4-menu-over { from { width: 72px; } to { width: 248px; } }
 .v4-workspace-actions {
   display: flex; justify-content: flex-end; align-items: center;
   min-height: 60px; box-sizing: border-box; padding: 8px 28px;
@@ -735,7 +738,7 @@ html[data-theme="light"] .v4-cop-body { --copilot-action: var(--or-violet); }
   .v4-copilot-heading { padding: 8px 12px; min-height: 60px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .v4-copilot-host.is-open { animation: none; }
+  .v4-copilot-host.is-open, .v4--menu-over .v4-side { animation: none; }
 }
 
 /* Cover Letter — same account workspace, with the original template sheet. */
