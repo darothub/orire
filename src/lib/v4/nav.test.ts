@@ -11,6 +11,7 @@ describe("v4 navigation", () => {
 
   it("maps studio paths to their tool, with Edit as the default", () => {
     expect(studioTabFor("/app/studio").key).toBe("edit");
+    expect(studioTabFor("/app/studio/create").key).toBe("create");
     expect(studioTabFor("/app/studio/simulate").key).toBe("simulate");
     expect(studioTabFor("/app/studio/refine").key).toBe("refine");
     expect(studioTabFor("/app/studio/interview").key).toBe("interview");

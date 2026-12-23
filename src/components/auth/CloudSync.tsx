@@ -10,7 +10,8 @@ import { useSyncStore } from "@/lib/store/syncStore";
 import { useFlowStore } from "@/lib/store/flowStore";
 import { useFactStore } from "@/lib/store/factStore";
 import { loadFactLedger, saveFactLedger } from "@/app/actions/facts";
-import { loadWorkingCV, saveWorkingCV } from "@/app/actions/cv";
+import { loadWorkingCV } from "@/app/actions/cv";
+import { persistWorkingCV, workingCVIsSaved } from "@/lib/store/persistWorkingCV";
 import { readEntitlement } from "@/app/actions/refine";
 import { useStorageScope } from "@/components/auth/StorageScope";
 import { useTargetStore } from "@/lib/store/targetStore";
@@ -165,31 +166,13 @@ export function CloudSync() {
       if (inFlight) { queued = true; return; }
       // An approved linked Copilot edit owns the same active revision until it resolves.
       if (useSyncStore.getState().status === "saving") { scheduleSave(); return; }
-      const st = useCVStore.getState();
-      if (st.cloudBinding === undefined) { useSyncStore.getState().setStatus("error"); return; }
-      const expected = st.cloudBinding;
-      const snapshot = { data: st.cv, template: st.activeTemplate, baseline: st.baseline, expected };
+      // The Save button may already have written this exact state.
+      if (workingCVIsSaved()) return;
       inFlight = true;
-      useSyncStore.getState().setStatus("saving");
-      try {
-        const res = await saveWorkingCV(snapshot, sessionUserId);
-        if (!current()) return;
-        if (useCVStore.getState().cloudBinding !== expected) { useSyncStore.getState().setStatus("error"); return; }
-        if (res.ok) {
-          useCVStore.setState({ cloudBinding: { id: res.id, updatedAt: res.updatedAt } });
-          useSyncStore.getState().setStatus("saved");
-        } else {
-          // A conflict must never be retried against a freshly loaded target.
-          useSyncStore.getState().setStatus("error");
-          queued = false;
-        }
-      } catch {
-        if (current()) useSyncStore.getState().setStatus("error");
-        queued = false;
-      } finally {
-        inFlight = false;
-        if (queued && current()) { queued = false; scheduleSave(); }
-      }
+      // A failed save, conflicts included, is never retried on its own.
+      if (!(await persistWorkingCV(sessionUserId, current))) queued = false;
+      inFlight = false;
+      if (queued && current()) { queued = false; scheduleSave(); }
     };
     const scheduleSave = () => {
       if (timer.current) clearTimeout(timer.current);

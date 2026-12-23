@@ -10,8 +10,7 @@ import { moveAt } from "@/lib/cv/reorder";
 import { blockRows, flaggedBullets, nextBlock, roleOptions, type RoleOption } from "@/lib/v4/studio";
 import { useBulletReview } from "@/lib/ai/useBulletReview";
 import { useHydrated } from "@/lib/v4/useHydrated";
-import { V4_PLAN_HREF } from "@/lib/v4/nav";
-import { Button } from "@/components/ui/Button";
+import { V4_CREATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
 import { Toggle } from "@/components/ui/Toggle";
 import { AutoTextarea } from "@/components/editor/AutoTextarea";
 import { V4Paper } from "./V4Paper";
@@ -59,9 +58,11 @@ export function V4Studio() {
     return (
       <div className="v4-empty-state">
         <b>No CV yet</b>
-        <p>Start a blank CV, or upload one to edit, refine and export it.</p>
-        <Button onClick={() => useCVStore.getState().startBlank()}>Start a blank CV</Button>
-        <V4CvImport />
+        <p>Create a CV from scratch, or upload one to edit, refine and export it.</p>
+        <div className="v4-cv-actions">
+          <Link href={V4_CREATE_HREF} className="or-btn or-btn--primary">Create from scratch</Link>
+          <V4CvImport />
+        </div>
       </div>
     );
   }

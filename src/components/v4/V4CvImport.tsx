@@ -8,6 +8,7 @@ import { parseCVText, type ParsedCV } from "@/lib/ingest/parse";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { V4_STUDIO_HREF } from "@/lib/v4/nav";
+import { openSavedVersion } from "@/lib/v4/workingCv";
 import { Button } from "@/components/ui/Button";
 
 type ImportIconName = "upload" | "file" | "close" | "lock" | "check" | "arrow";
@@ -152,9 +153,7 @@ export function V4CvImport() {
     setError("");
     setBusy(true);
     try {
-      await useLibraryStore.getState().refreshFromCloud();
-      await useLibraryStore.getState().activate(savedId);
-      if (useCVStore.getState().cloudBinding?.id !== savedId) throw new Error("Your CV is saved in the Library, but could not be opened. Try opening it from the Library.");
+      if (!(await openSavedVersion(savedId))) throw new Error("Your CV is saved in the Library, but could not be opened. Try opening it from the Library.");
       dialog.current?.close();
       router.push(V4_STUDIO_HREF);
     } catch (e) {

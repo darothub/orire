@@ -13,7 +13,7 @@ function Icon({ d }: { d: string }) {
 
 /**
  * The CV Studio's frame: title and tools sub-navigation
- * (Edit, Job description, Simulate, Refine, Interview). It lives in the studio layout, so switching tool
+ * (Edit, Create, Job description, Simulate, Refine, Interview). It lives in the studio layout, so switching tool
  * keeps the frame in place and only the page beside it changes.
  */
 export function V4StudioFrame({ children }: { children: ReactNode }) {

@@ -9,7 +9,7 @@ import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
 import { useTargetMatch } from "@/components/home/MatchRing";
 import { getTemplateInfo } from "@/lib/templates/catalog";
-import { V4_APPLICATIONS_HREF, V4_EXPORT_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
+import { V4_APPLICATIONS_HREF, V4_CREATE_HREF, V4_EXPORT_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { MatchRing } from "@/components/ui/MatchRing";
@@ -140,7 +140,7 @@ export function V4Home() {
                   <span>Create or import one to review, refine, restyle and export it.</span>
                 </div>
                 <div className="v4-cv-actions">
-                  <Button variant="primary" size="sm" onClick={() => router.push(V4_ROUTE.studio)}>Create your CV</Button>
+                  <Button variant="primary" size="sm" onClick={() => router.push(V4_CREATE_HREF)}>Create your CV</Button>
                 </div>
               </>
             )}
