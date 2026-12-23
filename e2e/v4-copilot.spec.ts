@@ -338,6 +338,66 @@ test.describe("v4 Copilot", () => {
     expect(aiCalls).toBe(0);
   });
 
+  test("the menu opens over the page while Copilot is docked and keeps the saved preference", async ({ page }, testInfo) => {
+    await page.goto("/app/library");
+    const consent = page.getByRole("dialog", { name: "Cookie consent" });
+    await consent.getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(consent).toBeHidden();
+    const menu = page.getByRole("navigation", { name: "Orire", exact: true });
+    const expand = page.getByRole("button", { name: "Expand menu", exact: true });
+    const collapse = page.getByRole("button", { name: "Collapse menu", exact: true });
+    const main = page.getByRole("main");
+    const copilot = page.getByRole("complementary", { name: "Career Copilot" });
+    await expect(collapse).toBeVisible();
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await expect(copilot).toBeVisible();
+    const before = await main.boundingBox();
+    await testInfo.attach("menu-icons-docked", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+
+    // Opens fully, on top, without moving the page or closing Copilot.
+    await expand.click();
+    await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(async () => (await menu.boundingBox())!.width).toBeGreaterThan(200);
+    expect(await main.boundingBox()).toEqual(before);
+    await expect(copilot).toBeVisible();
+    await menu.getByRole("link", { name: "Version library", exact: true }).click({ trial: true });
+    await testInfo.attach("menu-over-docked", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    const axe = await new AxeBuilder({ page }).include(".v4-side").analyze();
+    expect(axe.violations.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(" ")}`)).toEqual([]);
+
+    // The button, Escape, an outside click and moving focus away each close it.
+    await collapse.click();
+    await expect(expand).toHaveAttribute("aria-expanded", "false");
+    await expand.click();
+    await page.keyboard.press("Escape");
+    await expect(expand).toBeFocused();
+    await expect(copilot).toBeVisible();
+    await expand.click();
+    await page.mouse.click(before!.x + before!.width - 20, 500);
+    await expect(expand).toBeVisible();
+    await expand.click();
+    await expect(collapse).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(expand).toBeVisible();
+
+    // Choosing a page closes it and keeps Copilot open.
+    await expand.click();
+    await menu.getByRole("link", { name: "Home", exact: true }).click();
+    await expect(page).toHaveURL(/\/app$/);
+    await expect(expand).toBeVisible();
+    await expect(copilot).toBeVisible();
+
+    // Closing Copilot restores the full menu the user had before.
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(collapse).toBeVisible();
+    // And a menu the user collapsed themselves comes back collapsed.
+    await collapse.click();
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await expand.click();
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await expect(expand).toBeVisible();
+  });
+
   test("docked Copilot reads Studio and writes only after approval on the same screen", async ({ page, db, e2eUser }, testInfo) => {
     const doc = await db.document.create({ data: {
       userId: e2eUser.id, title: "Active CV", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)),
