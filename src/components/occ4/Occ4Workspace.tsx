@@ -83,6 +83,7 @@ import { lockTarget } from "@/lib/ai/lockTarget";
 import { useStudioResults, type InterviewSession } from "@/lib/store/studioResultStore";
 import { studioContext } from "@/lib/v4/studioContext";
 import { screenLabel } from "@/lib/v4/returnPath";
+import { changedText } from "@/lib/v4/changedText";
 import { chatTitle } from "@/lib/v4/chatTitle";
 import { clockTime, dayLabel, fullTime, messageTime, sameDay } from "@/lib/v4/chatTime";
 
@@ -213,7 +214,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   const [studioId, setStudioId] = useState<string | null | undefined>();
   const linkedCv = studioReady && studioId !== undefined && studioId === (studioBinding?.id ?? null);
   const [linkedJob, setLinkedJob] = useState(false);
-  const [confirmation, setConfirmation] = useState<{ before: CVData; after: CVData; path?: string; template?: string; edit?: CvEdit; restore?: { preview: RevisionPreview; active: boolean } } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ before: CVData; after: CVData; studio?: boolean; template?: string; edit?: CvEdit; restore?: { preview: RevisionPreview; active: boolean } } | null>(null);
   // Only edits belonging to the very same review can be approved in sequence.
   const reviewSources = useRef(new WeakMap<CVData, Proposals>());
   const [description, setDescription] = useState("");
@@ -961,7 +962,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     setGuided(null);
     if (resolved.kind === "confirmation") {
       setPreviewOpen(false); setEditMode(false);
-      return setConfirmation({ before: resolved.before, after: resolved.after, path: linkedCv ? surface.current.pathname : undefined, edit: resolved.edit });
+      return setConfirmation({ before: resolved.before, after: resolved.after, studio: linkedCv, edit: resolved.edit });
     }
     return void runRefine(undefined, resolved.plan);
   }
@@ -1012,7 +1013,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     if (!next || !current || outdated(false)) return false;
     if (linkedCv) {
       setPreviewOpen(false);
-      setConfirmation({ before: current, after: next, path: surface.current.pathname, edit: selectedCvEdit(source, picks) ?? undefined });
+      setConfirmation({ before: current, after: next, studio: true, edit: selectedCvEdit(source, picks) ?? undefined });
       return true;
     }
     if (!commitEdit(current, next)) return false;
@@ -1078,7 +1079,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       }
       setEditMode(false);
       setConfirmation({ before: draft, after: preview.after.data, template: preview.after.template === templateId ? undefined : preview.after.template,
-        path: linkedCv ? surface.current.pathname : undefined, restore: { preview, active } });
+        studio: linkedCv, restore: { preview, active } });
     } catch {
       if (currentScope(scope)) sayBot("Couldn't read saved CV history. No changes were made.");
     } finally { setRunning(false); }
@@ -1121,6 +1122,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         setStudioId(result.resource.id);
         setResource(null);
         setPreviewOpen(false);
+        useStudioResults.getState().setLanded({ cv: result.resource.data, texts: changedText(preview.before.data, result.resource.data) });
       } else {
         setStudioId(undefined);
         setResource(result.resource);
@@ -1155,24 +1157,24 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     if (!after) return sayBot("I couldn’t apply that selection safely. Choose numbers with distinct, supported rewrites. No changes were made.");
     setEditMode(false);
     setPreviewOpen(false);
-    setConfirmation({ before: draft, after, path: linkedCv ? surface.current.pathname : undefined, edit: selectedCvEdit(proposals, picks) ?? undefined });
+    setConfirmation({ before: draft, after, studio: linkedCv, edit: selectedCvEdit(proposals, picks) ?? undefined });
   }
 
   async function applyConfirmation() {
     if (!confirmation || busy || editor || requestLock.current) return;
-    if ((confirmation.path || confirmation.restore?.active) && useSyncStore.getState().status === "saving") return;
-    const { before, after, path, template, restore, edit } = confirmation;
+    if ((confirmation.studio || confirmation.restore?.active) && useSyncStore.getState().status === "saving") return;
+    const { before, after, studio: linked, template, restore, edit } = confirmation;
     const studio = useCVStore.getState();
     const scope = getStorageScopeState();
     setConfirmation(null);
     if (!currentScope(scope) || scope.userId !== actorId || before !== liveDraftRef.current ||
       (!restore && linkedJob && !sameJob({ jd: description, workspaceJobRef: jobRef, jobApplicationId }, useTargetStore.getState())) ||
-      (path && (!linkedCv || pathname !== path || studio.cv !== before || (!!restore && studio.activeTemplate !== templateId) ||
+      (linked && (!linkedCv || studio.cv !== before || (!!restore && studio.activeTemplate !== templateId) ||
         (studio.cloudBinding?.id ?? null) !== studioId || studio.cloudBinding === undefined || !studio.started))) {
-      return sayBot("Your draft or screen changed. Request the edits again.");
+      return sayBot("Your CV or job changed. Request the edits again.");
     }
     if (restore) return applyRestore(restore, studio);
-    if (!path) {
+    if (!linked) {
       if (!commitEdit(before, after)) return sayBot("Your draft has changed. Request the edits again.");
       else if (proposals?.kind === "review") reviewSources.current.set(after, proposals);
       if (task?.proposal === after && task.request?.then) setOffer({ tool: task.request.then, text: task.turns[0] });
@@ -1203,6 +1205,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         setResource(null);
         setStudioId(result.resource.id);
         if (proposals?.kind === "review") reviewSources.current.set(result.resource.data, proposals);
+        useStudioResults.getState().setLanded({ cv: result.resource.data, texts: changedText(before, result.resource.data) });
         sayBot("Approved changes applied to your Studio CV.");
         // The Refine screen has nothing left to decide, so go back to the CV with the changes in it.
         if (surface.current.pathname === V4_REFINE_HREF) showInStudio(V4_STUDIO_HREF, V4_REFINE_HREF);
@@ -1280,7 +1283,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     const next = current && writeCvField(current, field, text);
     if (current && next && linkedCv && !resource) {
       setPreviewOpen(false);
-      setConfirmation({ before: current, after: next, path: surface.current.pathname });
+      setConfirmation({ before: current, after: next, studio: true });
     } else if (current && next && commitEdit(current, next, true)) {
       // Saved-version preview edits stay local until "Update saved CV".
       setStudioId(undefined);
@@ -1415,7 +1418,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     if (outdated(false)) return;
     if (linkedCv && liveDraftRef.current && sourceRef.current.templateId !== id) {
       setPreviewOpen(false);
-      return setConfirmation({ before: liveDraftRef.current, after: liveDraftRef.current, template: id, path: surface.current.pathname });
+      return setConfirmation({ before: liveDraftRef.current, after: liveDraftRef.current, template: id, studio: true });
     }
     if (sourceRef.current.templateId !== id && liveDraftRef.current) {
       const checkpoint = { ...sourceRef.current, draft: liveDraftRef.current };
@@ -1947,7 +1950,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       const after = previewScopedEdit(draft, edit);
       if (!after) return sayBot("That edit did not match the current CV or would make no change.");
       setPreviewOpen(false);
-      return setConfirmation({ before: draft, after, path: linkedCv ? surface.current.pathname : undefined, edit });
+      return setConfirmation({ before: draft, after, studio: linkedCv, edit });
     }
     if (intent in CHAT_ACTION_LABEL) {
       if (!ensureContext(intent, text)) return;
@@ -1984,7 +1987,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
           setProposals(null);
           setPreviewOpen(false);
           setEditMode(false);
-          return setConfirmation({ before: draft, after, path: linkedCv ? surface.current.pathname : undefined, edit: explicit.edit });
+          return setConfirmation({ before: draft, after, studio: linkedCv, edit: explicit.edit });
         }
       }
       return void runRefine(guidanceFor(intent, text, previous));
@@ -2066,7 +2069,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       const { before, after, edit, changes } = outcome;
       setTask({ ...context, proposal: after, proposed: changes.map(c => c.after.join("\n")) });
       setPreviewOpen(false); setEditMode(false);
-      setConfirmation({ before, after, edit, path: linkedCv ? surface.current.pathname : undefined });
+      setConfirmation({ before, after, edit, studio: linkedCv });
       const follow = context.request?.then;
       const removed = changes.flatMap(c => {
         const metrics = (s: string) => s.match(/\b\d+(?:[.,]\d+)*(?:%|\s+(?:ms|(?:benchmark )?executions?))?/gi) ?? [];
@@ -2635,15 +2638,15 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
           )}
           {confirmation && !task?.paused && (
             <section className={confirmation.restore ? "occ4-context occ4-restore-confirmation" : "occ4-context"} aria-label="Confirm CV changes">
-              <b>{confirmation.restore ? confirmation.restore.preview.direction === "undo" ? "Review undo of saved change" : "Review redo of saved change" : confirmation.path ? "Review changes to your active Studio CV" : "Review selected edits"}</b>
+              <b>{confirmation.restore ? confirmation.restore.preview.direction === "undo" ? "Review undo of saved change" : "Review redo of saved change" : confirmation.studio ? "Review changes to your active Studio CV" : "Review selected edits"}</b>
               {confirmation.restore && <small>{confirmation.restore.preview.source === "studio" ? "Studio" : "Copilot"} edit · {new Date(confirmation.restore.preview.createdAt).toLocaleString()}</small>}
               {confirmation.before !== confirmation.after && <VersionDiff before={confirmation.before} after={confirmation.after} edit={confirmation.edit} />}
               {confirmation.template && <p>Template: {templateId} → {confirmation.template}</p>}
-              {confirmation.restore ? <small>Approval restores the exact saved content and updates this CV, including any shared link.</small> : confirmation.path && <small>Approval updates Studio, including any shared link to this CV.</small>}
+              {confirmation.restore ? <small>Approval restores the exact saved content and updates this CV, including any shared link.</small> : confirmation.studio && <small>Approval updates Studio, including any shared link to this CV.</small>}
               <div className="occ4-context-actions">
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => task ? clearIntent() : setConfirmation(null)}>Cancel</Button>
-                <Button variant="primary" size="sm" disabled={busy || loadFailed || (!!confirmation.path || !!confirmation.restore?.active) && studioSaving} onClick={applyConfirmation}>
-                  {confirmation.restore ? confirmation.restore.preview.direction === "undo" ? "Approve undo" : "Approve redo" : confirmation.path ? "Approve and update Studio" : "Apply to draft"}
+                <Button variant="primary" size="sm" disabled={busy || loadFailed || (!!confirmation.studio || !!confirmation.restore?.active) && studioSaving} onClick={applyConfirmation}>
+                  {confirmation.restore ? confirmation.restore.preview.direction === "undo" ? "Approve undo" : "Approve redo" : confirmation.studio ? "Approve and update Studio" : "Apply to draft"}
                 </Button>
               </div>
             </section>

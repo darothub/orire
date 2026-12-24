@@ -46,6 +46,7 @@ export const idleInterview: InterviewSession = {
 };
 const empty = {
   refine: null, skipped: new Set<string>(), review: null, interview: idleInterview, letter: null, letterEdited: false,
+  landed: null,
 };
 
 interface StudioResultState {
@@ -56,6 +57,9 @@ interface StudioResultState {
   interview: InterviewSession;
   letter: LetterDraft | null;
   letterEdited: boolean;
+  /** A change just approved in Copilot that Studio has not pointed out yet. */
+  landed: { cv: CVData; texts: string[] } | null;
+  setLanded: (landed: StudioResultState["landed"]) => void;
   setRefine: (refine: RefineReview | null) => void;
   setSkipped: (skipped: ReadonlySet<string>) => void;
   setReview: (review: CvReview | null) => void;
@@ -74,6 +78,7 @@ export const useStudioResults = create<StudioResultState>((set) => ({
   ...empty,
   setRefine: (refine) => set({ refine, skipped: new Set() }),
   setSkipped: (skipped) => set({ skipped }),
+  setLanded: (landed) => set({ landed }),
   setReview: (review) => set({ review }),
   patchInterview: (patch) => set((s) => ({ interview: { ...s.interview, ...patch } })),
   setLetter: (letter, letterEdited) => set({ letter, letterEdited }),

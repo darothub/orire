@@ -319,7 +319,15 @@
 .v4-refine-review { scroll-margin-top: 84px; }
 .v4-save-problem { margin-bottom: 16px; border-color: var(--or-gap); flex-wrap: wrap; }
 .v4-save-problem > span:first-child { flex: 1 1 280px; }
-.v4-review-result { margin-bottom: 20px; }
+.v4-review-result { border: 1px solid var(--or-line-strong); border-radius: var(--or-radius-lg); background: var(--or-surface); }
+.v4-review-bar { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 8px 6px 14px; font-size: 13.5px; }
+.v4-review-bar > span { flex: 1; min-width: 0; color: var(--or-ink-soft); }
+.v4-review-bar b { color: var(--or-ink); }
+.v4-review-result > .or-rcard { margin: 0 8px 8px; }
+/* A change just approved in Copilot. Works on light and dark templates. */
+.v4-paper-crop .cv-changed { border-radius: 4px; box-shadow: 0 0 0 4px rgba(245, 197, 107, 0.45); background: rgba(245, 197, 107, 0.45); animation: cv-changed 3.2s ease-out forwards; }
+@keyframes cv-changed { 0%, 60% { background: rgba(245, 197, 107, 0.45); box-shadow: 0 0 0 4px rgba(245, 197, 107, 0.45); } 100% { background: transparent; box-shadow: 0 0 0 4px transparent; } }
+@media (prefers-reduced-motion: reduce) { .v4-paper-crop .cv-changed { animation: none; } }
 .v4-return { display: inline-block; margin-bottom: 10px; }
 .v4-plans.lp { flex: none; min-height: auto; overflow: visible; }
 /* The workspace scrolls inside a frame, so the landing page's scroll reveal does not apply here. */

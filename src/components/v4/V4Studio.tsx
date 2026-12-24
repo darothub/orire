@@ -10,6 +10,7 @@ import { moveAt } from "@/lib/cv/reorder";
 import { blockRows, flaggedBullets, nextBlock, roleOptions, type RoleOption } from "@/lib/v4/studio";
 import { useBulletReview } from "@/lib/ai/useBulletReview";
 import { useHydrated } from "@/lib/v4/useHydrated";
+import { useShowChange } from "@/lib/v4/useShowChange";
 import { V4_CREATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
 import { Toggle } from "@/components/ui/Toggle";
 import { AutoTextarea } from "@/components/editor/AutoTextarea";
@@ -40,6 +41,8 @@ export function V4Studio() {
   const [panelTab, setPanelTab] = useState<PanelTab>("details");
   const [more, setMore] = useState(false);
   const moreRef = useRef<HTMLDialogElement>(null);
+  const paperRef = useRef<HTMLElement>(null);
+  useShowChange(paperRef);
 
   const featured = useMemo(() => {
     const top = TEMPLATES.slice(0, FEATURED_TEMPLATES);
@@ -96,7 +99,7 @@ export function V4Studio() {
 
         <div className="v4-studio-grid">
           <BlocksRail />
-          <section className="v4-studio-paper" aria-label="CV preview">
+          <section ref={paperRef} className="v4-studio-paper" aria-label="CV preview">
             <V4Paper cv={cv} templateId={templateId} styled editing={previewEdit} />
             <div className="v4-mobile-edit"><DetailsPanel /></div>
           </section>
