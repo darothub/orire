@@ -398,7 +398,7 @@ test.describe("v4 Copilot", () => {
     await expect(expand).toBeVisible();
   });
 
-  test("docked Copilot reads Studio and writes only after approval on the same screen", async ({ page, db, e2eUser }, testInfo) => {
+  test("docked Copilot reads Studio and writes only after approval, from any Studio screen", async ({ page, db, e2eUser }, testInfo) => {
     const doc = await db.document.create({ data: {
       userId: e2eUser.id, title: "Active CV", template: "aurora", data: JSON.parse(JSON.stringify(sampleCV)),
     } });
@@ -453,13 +453,17 @@ test.describe("v4 Copilot", () => {
     const detail = await page.request.get(historyUrl + "&revisionId=" + revision.id, { headers });
     expect(await detail.json()).toMatchObject({ revision: { before: revision.before, after: revision.after } });
     expect((await page.request.get(historyUrl, { headers: { "X-Orire-Actor": "other-account" } })).status()).toBe(403);
-    await ask("Change my summary to A change on the wrong screen.");
+    const elsewhere = "A change approved from another screen.";
+    await ask(`Change my summary to ${elsewhere}`);
     await expect(approve).toBeVisible();
     await page.getByRole("navigation", { name: "Studio tools" }).getByRole("link", { name: "Simulate" }).click();
     await expect(panel.getByText("CV Studio · Simulate")).toBeVisible();
-    await approve.click();
-    await expect(panel.getByText(/draft or screen changed/)).toBeVisible();
+    // Looking at another screen does not change what was proposed. Nothing is written before approval.
+    await expect(approval).toContainText(elsewhere);
     expect(await db.documentRevision.count({ where: { documentId: doc.id } })).toBe(1);
+    await approve.click();
+    await expect.poll(async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toMatchObject({ basics: { summary: elsewhere } });
+    expect(await db.documentRevision.count({ where: { documentId: doc.id } })).toBe(2);
     const job = page.getByPlaceholder("Paste the full job posting here.");
     const posting = "We are hiring a backend engineer with experience in distributed services.";
     await job.fill(posting);
@@ -476,7 +480,7 @@ test.describe("v4 Copilot", () => {
     await editor.getByRole("button", { name: "Approve and update Studio" }).click();
     await expect(job).toHaveValue(revisedJob);
     await page.getByRole("navigation", { name: "Studio tools" }).getByRole("link", { name: "Edit" }).click();
-    await expect(paper).toContainText(change);
+    await expect(paper).toContainText(elsewhere);
   });
 
   test("attached CV and temporary JD take precedence over a different active Studio context", async ({ page, db, e2eUser }, testInfo) => {

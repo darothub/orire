@@ -318,8 +318,74 @@ test.describe("CV Studio journeys", () => {
     await thread(page).getByRole("button", { name: "Apply 1 change" }).click();
     await approval(page).getByRole("button", { name: "Approve and update Studio" }).click();
     await expect(page).toHaveURL(/\/app\/studio$/);
-    await expect(paper(page)).toContainText(REWRITE);
+    await expect(paper(page).locator(".cv-changed")).toHaveText(REWRITE);
+    await expect(paper(page).locator(".cv-changed")).toBeInViewport();
     await expectSaved(db, doc.id, { summary: REWRITE });
+    await expect(paper(page).locator(".cv-changed")).toHaveCount(0);
+  });
+
+  for (const name of ["Aurora", "Noir", "Meridian", "Vertex", "Slate", "Ivory"]) {
+    test(`applying a review from Copilot brings the change into view and marks it on ${name}`, async ({ page, db, e2eUser }, info) => {
+      const bullet = "Built reliable Java payment services for clients.";
+      const reworded = "Built payment services for clients using reliable Java.";
+      const last = sampleCV.projects.length - 1;
+      const long = { ...cv, projects: sampleCV.projects.map((p, i) => i === last ? { ...p, highlights: [...p.highlights, bullet] } : p) };
+      await page.route("**/api/occ/advise", route => route.fulfill({ json: { advice: { summary: "Review fixture", nextSteps: [], disclaimer: "Verify.",
+        recommendations: [{ requirement: "Clarity", assessment: "supported", cvEvidence: bullet, sampleWording: reworded, suggestion: "Rephrase.", question: null }] } } }));
+      await addCv(db, e2eUser.id, long);
+      await page.setViewportSize({ width: 1600, height: 760 });
+      await openStudioWithCopilot(page);
+      await template(page, name).click();
+      await ask(page, "Review my CV");
+      await useStudioCv(page);
+      await expect(page.getByRole("region", { name: "CV review from Copilot" })).toBeVisible();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await thread(page).getByRole("button", { name: "Apply to my CV", exact: true }).click();
+      await approval(page).getByRole("button", { name: "Approve and update Studio" }).click();
+      const mark = paper(page).locator(".cv-changed");
+      await expect(mark).toHaveCount(1);
+      await expect(mark).toContainText(reworded);
+      await expect(mark).toBeInViewport({ ratio: 1 });
+      if (name === "Aurora" || name === "Noir") await info.attach(`change-marked-${name}`, { body: await page.screenshot(), contentType: "image/png" });
+      await expect(mark).toHaveCount(0);
+      await expect(composer(page)).toBeVisible();
+    });
+  }
+
+  test("an approval survives moving between screens, and the change is marked when the CV is opened", async ({ page, db, e2eUser }) => {
+    await stubReview(page);
+    const doc = await addCv(db, e2eUser.id);
+    await openStudioWithCopilot(page);
+    await ask(page, "Review my CV");
+    await useStudioCv(page);
+    await thread(page).getByRole("button", { name: "Apply to my CV", exact: true }).click();
+    for (const tab of ["Interview", "Simulate"]) {
+      await tools(page).getByRole("link", { name: tab }).click();
+      await expect(page).toHaveURL(new RegExp(`${tab.toLowerCase()}$`));
+      await expect(approval(page)).toContainText(REWRITE);
+    }
+    await approval(page).getByRole("button", { name: "Approve and update Studio" }).click();
+    await expectSaved(db, doc.id, { summary: REWRITE });
+    await expect(page).toHaveURL(/simulate$/);
+    await tools(page).getByRole("link", { name: "Edit" }).click();
+    await expect(paper(page).locator(".cv-changed")).toHaveText(REWRITE);
+  });
+
+  test("opening a different CV still cancels an approval for the old one", async ({ page, db, e2eUser }) => {
+    await stubReview(page);
+    const other = await db.document.create({ data: { userId: e2eUser.id, title: "Other CV", template: "aurora", data: JSON.parse(JSON.stringify({ ...sampleCV, basics: { ...sampleCV.basics, summary: "The other CV." } })) } });
+    const doc = await addCv(db, e2eUser.id);
+    await openStudioWithCopilot(page);
+    await ask(page, "Review my CV");
+    await useStudioCv(page);
+    await thread(page).getByRole("button", { name: "Apply to my CV", exact: true }).click();
+    await expect(approval(page)).toBeVisible();
+    await menu(page).getByRole("link", { name: "Version library", exact: true }).click();
+    await page.getByRole("article").filter({ hasText: "Other CV" }).getByRole("button", { name: "Open in Studio" }).click();
+    await expect(paper(page)).toContainText("The other CV.");
+    await expect(approval(page)).toHaveCount(0);
+    await expectSaved(db, doc.id, { summary: ORIGINAL });
+    await expectSaved(db, other.id, { summary: "The other CV." });
   });
 
   test("a Copilot review opens in Studio and applies there", async ({ page, db, e2eUser }, info) => {
@@ -331,6 +397,11 @@ test.describe("CV Studio journeys", () => {
     await useStudioCv(page);
     await expect(page).toHaveURL(/\/app\/studio$/);
     const result = page.getByRole("region", { name: "CV review from Copilot" });
+    await expect(result).toContainText("CV review from Copilot · 1 suggestion");
+    // One line: the CV itself is what the user sees.
+    await expect(result.getByText("Review fixture")).toHaveCount(0);
+    expect((await result.boundingBox())!.height).toBeLessThan(70);
+    await result.getByRole("button", { name: "Show" }).click();
     await expect(result).toContainText("Review fixture");
     await info.attach("review-in-studio", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await result.getByRole("button", { name: "Apply to my CV", exact: true }).click();
