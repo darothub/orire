@@ -17,9 +17,9 @@ export function V4ComparePlans() {
         <h1>Compare plans</h1>
         <p>Prices are in US dollars (USD). Paid plans renew monthly until cancelled.</p>
       </header>
-      <section className="lp v4-compare" aria-label="Pricing">
+      <section className="lp v4-plans" aria-label="Pricing">
         <PlanCards onChoose={() => undefined} memberAction={(p, className) => p.id === plan
-          ? <span className="v4-compare-current">Your current plan</span>
+          ? <span className="v4-plans-current">Your current plan</span>
           : <Link className={className} href={V4_PLAN_HREF}>{`Choose ${p.label}`}</Link>} />
       </section>
     </div>
