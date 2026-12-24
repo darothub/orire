@@ -293,7 +293,10 @@ test.describe("CV Studio journeys", () => {
     await useStudioCv(page);
     await expect(page).toHaveURL(/\/app\/studio\/refine$/);
     const main = page.getByRole("main");
-    await expect(main.getByRole("heading", { name: "1 change proposed" })).toBeVisible();
+    const proposed = main.getByRole("heading", { name: "1 change proposed" });
+    await expect(proposed).toBeInViewport();
+    // Not hidden behind the bar that stays at the top of the page.
+    expect(await proposed.evaluate(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + 5, r.y + r.height / 2)); })).toBe(true);
     await expect(copilot(page)).toBeVisible();
     await expect(thread(page).getByRole("button", { name: "Apply 1 change" })).toBeVisible();
     await info.attach("refine-in-studio", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
@@ -455,6 +458,8 @@ test.describe("CV Studio journeys", () => {
         const plans = page.getByRole("region", { name: "Pricing" }).locator(".lp-plan");
         await expect(plans).toHaveCount(3);
         for (const card of await plans.all()) await expect(card).toHaveCSS("opacity", "1");
+        const [first, second] = [await plans.nth(0).boundingBox(), await plans.nth(1).boundingBox()];
+        expect(second!.y).toBe(first!.y);
         await expect(plans.first().getByText("Your current plan")).toBeInViewport();
         if (tab === "Edit") await info.attach("compare-plans", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
         await page.getByRole("link", { name: `← Back to CV Studio · ${tab}` }).click();
