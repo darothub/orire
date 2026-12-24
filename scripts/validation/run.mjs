@@ -6,7 +6,7 @@ import { e2eDatabaseUrl } from "../../e2e/database.ts";
 export const rollout = ["off", "beta", "public"];
 export const tiers = {
   "ai-off": ["e2e/v4-create-cv.spec.ts", "e2e/v4-occ-authorization.spec.ts", "e2e/career-data.spec.ts"],
-  copilot: ["e2e/v4-copilot.spec.ts", "e2e/v4-occ-resources.spec.ts", "e2e/v4-occ-authorization.spec.ts", "e2e/occ-legacy-api.spec.ts", "e2e/career-data.spec.ts"],
+  copilot: ["e2e/v4-studio-journeys.spec.ts", "e2e/v4-copilot.spec.ts", "e2e/v4-occ-resources.spec.ts", "e2e/v4-occ-authorization.spec.ts", "e2e/occ-legacy-api.spec.ts", "e2e/career-data.spec.ts"],
 };
 export const validateDatabase = e2eDatabaseUrl;
 

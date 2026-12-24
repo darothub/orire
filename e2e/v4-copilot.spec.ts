@@ -1431,8 +1431,8 @@ test.describe("v4 Copilot", () => {
     await testInfo.attach("copilot-full-benchmark-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await open.click();
-    await expect(page.getByText(/Opening this benchmark replaces the active simulation/)).toBeVisible();
-    await page.getByRole("button", { name: "Switch & open the full simulation", exact: true }).click();
+    // The chat works on Studio's own CV and job, so Studio already has the finished benchmark.
+    await expect(page.getByText(/Opening this benchmark replaces the active simulation/)).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Biggest wins" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Benchmark 2", exact: true })).toBeVisible();
     expect(requests).toBe(2);
@@ -2476,7 +2476,7 @@ test.describe("v4 Copilot", () => {
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await expect(page.getByRole("link", { name: "Upgrade to Pro" })).toHaveAttribute("href", "/app/plan");
       const compare = page.getByRole("link", { name: "Compare plans" });
-      await expect(compare).toHaveAttribute("href", "/pricing");
+      await expect(compare).toHaveAttribute("href", "/app/plan/compare");
       await testInfo.attach("plan-actions-desktop", { body: await page.screenshot(), contentType: "image/png" });
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(compare).toBeVisible();
@@ -2525,7 +2525,7 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByText("You've used your Copilot replies")).toBeVisible();
     const compare = page.getByRole("link", { name: "Compare plans" });
     await expect(compare).toBeVisible();
-    await expect(compare).toHaveAttribute("href", "/pricing");
+    await expect(compare).toHaveAttribute("href", "/app/plan/compare");
   });
 
   test("a pending reply stays in its original chat and the keyboard can start a clean chat afterward", async ({ page }) => {

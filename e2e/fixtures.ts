@@ -36,6 +36,28 @@ async function seedOnboarded(context: BrowserContext) {
  */
 const contextUsers = new WeakMap<BrowserContext, E2EUser>();
 
+export type DemoPlan = "free" | "pro" | "career";
+
+/**
+ * Sign in as a throwaway demo account on a real plan. The default E2E identity bypasses plan limits
+ * and always shows Career usage; this one is held to its plan, like a customer. Deleted by `run`'s end.
+ */
+export async function withDemoAccount(page: Page, db: PrismaClient, plan: DemoPlan, run: (user: E2EUser) => Promise<void>) {
+  const id = `demo-${plan}-${randomUUID()}`;
+  const user = { id, name: `Demo ${plan}`, email: `${id}@orire.test` };
+  await db.user.create({ data: { ...user, emailVerified: new Date() } });
+  await db.entitlement.create({ data: { userId: id, plan, ...(plan === "free" ? {} : { status: "active", currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000) }) } });
+  try {
+    await page.context().clearCookies();
+    await addSessionCookie(page.context(), user);
+    await run(user);
+  } finally {
+    // Stop autosaves before removing the rows they write to.
+    await page.goto("about:blank").catch(() => {});
+    await db.user.deleteMany({ where: { id } });
+  }
+}
+
 export async function signIn(page: Page) {
   const user = contextUsers.get(page.context());
   if (!user) throw new Error("Import test from ./fixtures to use an isolated E2E session.");
