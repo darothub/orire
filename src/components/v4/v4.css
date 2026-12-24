@@ -325,6 +325,7 @@
 /* The workspace scrolls inside a frame, so the landing page's scroll reveal does not apply here. */
 .v4-plans .lp-plan.lp-rv { opacity: 1; transform: none; }
 .v4-plans .lp-plans { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); max-width: none; margin: 8px 0 0; }
+.v4-plans .lp-btn--gold { color: #241a07; }
 .v4-plans-current { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; color: var(--or-ink-soft); }
 .v4-note-actions { display: flex; gap: 8px; flex: none; }
 .v4-sim-top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
