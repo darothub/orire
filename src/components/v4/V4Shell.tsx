@@ -9,6 +9,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { CloudSync } from "@/components/auth/CloudSync";
 import { useStorageScope } from "@/components/auth/StorageScope";
 import { V4_COPILOT_HREF, V4_HOME_HREF, V4_NAV, V4_STUDIO_HREF } from "@/lib/v4/nav";
+import { rememberScreen } from "@/lib/v4/returnPath";
 import { setClassicChosen } from "@/lib/v4/classic";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
 import { V4CoverLetterDraftProvider } from "./V4CoverLetterDraftProvider";
@@ -86,7 +87,9 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
 
   useEffect(() => setClassicChosen(false), []);
   useEffect(() => {
-    if (!bookmark) returnTo.current = pathname + (search.size ? "?" + search.toString() : "");
+    if (bookmark) return;
+    returnTo.current = pathname + (search.size ? "?" + search.toString() : "");
+    rememberScreen(returnTo.current);
   }, [bookmark, pathname, search]);
   useEffect(() => {
     if (!authorized) return;
@@ -128,6 +131,8 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
     setPresentation(p => ({ ...p, mode: narrow ? "closed" : "docked" }));
     router.push(href);
   }
+  /** Bring a finished result into view beside the docked conversation, which stays as it is. */
+  function showResult(href: string) { router.push(href, { scroll: false }); }
   function onHostKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.defaultPrevented) return;
     if (event.key === "Escape") {
@@ -197,7 +202,7 @@ export function V4Shell({ actorId, children }: { actorId: string; children: Reac
                 onClick={() => changeMode(mode === "expanded" ? "docked" : "expanded")}><Icon d={mode === "expanded" ? DOCK : EXPAND} /></button>
               <button type="button" className="v4-copilot-icon" aria-label="Close Copilot" title="Close Copilot" onClick={() => changeMode("closed")}><Icon d="M6 6l12 12M18 6L6 18" /></button>
             </header>
-            <Copilot key={actorId} actorId={actorId} compact={mode !== "expanded" || narrow} visible={open} modal={modal} onOpenStudio={openStudio} />
+            <Copilot key={actorId} actorId={actorId} compact={mode !== "expanded" || narrow} visible={open} modal={modal} onOpenStudio={openStudio} onShowResult={showResult} />
           </section>
         )}
       </>}

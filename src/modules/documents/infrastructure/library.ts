@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { updateDocumentMetadata } from "@/lib/db/documentMetadata";
 import { prisma } from "@/lib/db/prisma";
 import type { CVData } from "@/lib/cv/schema";
 import { documentTransaction } from "./activeDocument";
@@ -76,8 +77,7 @@ export async function updateLibraryMetadata(userId: string, id: string, patch: {
   if (Object.keys(data).length === 0) {
     return Boolean(await prisma.document.findUnique({ where: { id, userId }, select: { id: true } }));
   }
-  const result = await prisma.document.updateMany({ where: { id, userId }, data });
-  return result.count === 1;
+  return updateDocumentMetadata(userId, id, data);
 }
 
 export function duplicateLibraryVersion(userId: string, id: string): Promise<string | null> {

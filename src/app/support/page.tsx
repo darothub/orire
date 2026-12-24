@@ -1,5 +1,6 @@
 "use client";
 
+import { BackToOrire } from "@/components/BackToOrire";
 import { useState } from "react";
 import Link from "next/link";
 import "../content.css";
@@ -45,7 +46,7 @@ export default function SupportPage() {
 
   return (
     <main className="content content-narrow">
-      <Link href="/" className="content-back">← Back to Orire</Link>
+      <BackToOrire className="content-back" />
       <h1>Support</h1>
 
       {status === "sent" ? (

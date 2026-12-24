@@ -2,7 +2,11 @@ import { parseResume, type CopilotResume } from "@/lib/v4/copilotResume";
 import { isWorkspaceJobRef, type WorkspaceJobRef } from "@/modules/applications/contracts";
 import { DEFAULT_OCC_AGENT, OCC_AGENTS, type OccAgentId } from "./agents";
 
-export type SavedOccTurn = { role: "you" | "OCC"; text: string };
+/** `at` is when the turn was said. Turns are saved in batches, so the save time is not the same thing. */
+export type SavedOccTurn = { role: "you" | "OCC"; text: string; at?: string };
+const isIsoTime = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v) && Number.isFinite(Date.parse(v));
+/** The stored time of a turn. A device clock that runs ahead cannot date a message in the future. */
+export const turnTime = (turn: SavedOccTurn, now = Date.now()) => new Date(turn.at ? Math.min(Date.parse(turn.at), now) : now);
 /** What a chat was about. The CV is a saved library version, never CV text. */
 export type OccChatContext = { cvDocumentId: string | null; jobDescription: string | null; workspaceJobRef?: WorkspaceJobRef };
 export const CHAT_JD_MAX = 15000;
@@ -31,7 +35,7 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
   const x = input as Record<string, unknown>;
   const ids = new Set<string>(OCC_AGENTS.map(agent => agent.id));
   if (x.id !== undefined && (typeof x.id !== "string" || x.id.length > 100 || !/^c[a-z0-9]+$/i.test(x.id))) return null;
-  if (x.expectedUpdatedAt !== undefined && (typeof x.expectedUpdatedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(x.expectedUpdatedAt) || !Number.isFinite(Date.parse(x.expectedUpdatedAt)))) return null;
+  if (x.expectedUpdatedAt !== undefined && (!isIsoTime(x.expectedUpdatedAt))) return null;
   if (!x.id && x.expectedUpdatedAt !== undefined) return null;
   if (x.createKey !== undefined && (x.id !== undefined || !isConversationCreateKey(x.createKey))) return null;
   const offset = x.appendFrom;
@@ -66,9 +70,9 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
     if (!turn || typeof turn !== "object" || Array.isArray(turn)) return null;
     const t = turn as Record<string, unknown>;
     if ((t.role !== "you" && t.role !== "OCC") || typeof t.text !== "string" ||
-      t.text.trim().length < 1 || t.text.length > 2500) return null;
+      t.text.trim().length < 1 || t.text.length > 2500 || t.at !== undefined && !isIsoTime(t.at)) return null;
     total += t.text.length;
-    turns.push({ role: t.role, text: t.text });
+    turns.push({ role: t.role, text: t.text, ...(isIsoTime(t.at) ? { at: t.at } : {}) });
   }
   if (total > 60000) return null;
   return { ...(x.id ? { id: x.id as string } : {}),

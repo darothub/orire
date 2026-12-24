@@ -17,7 +17,7 @@ export function historyBoundary(cursor: string) {
 export const MESSAGE_PAGE_SIZE = 40;
 export const CHAT_WINDOW_HEADER = "X-Orire-Chat-Window";
 
-export type SavedMessage = { sequence: number; sender: string; text: string };
+export type SavedMessage = { sequence: number; sender: string; text: string; createdAt?: string };
 
 // The query requests one extra row to establish whether older messages exist.
 export function messagePage<T extends { sequence: number }>(descending: T[]) {

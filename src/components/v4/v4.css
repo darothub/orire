@@ -316,6 +316,15 @@
 .v4-stages li.done i { background: var(--or-match); border-color: var(--or-match); color: #06241a; }
 .v4-chip-x { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .v4-chip-x > button:last-child { width: 32px; height: 44px; border: 0; background: transparent; color: var(--or-muted); font: inherit; cursor: pointer; }
+.v4-save-problem { margin-bottom: 16px; border-color: var(--or-gap); flex-wrap: wrap; }
+.v4-save-problem > span:first-child { flex: 1 1 280px; }
+.v4-review-result { margin-bottom: 20px; }
+.v4-return { display: inline-block; margin-bottom: 10px; }
+.v4-compare.lp { flex: none; min-height: auto; overflow: visible; }
+/* The workspace scrolls inside a frame, so the landing page's scroll reveal does not apply here. */
+.v4-compare .lp-plan.lp-rv { opacity: 1; transform: none; }
+.v4-compare .lp-plans { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); max-width: none; margin: 8px 0 0; }
+.v4-compare-current { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; color: var(--or-ink-soft); }
 .v4-note-actions { display: flex; gap: 8px; flex: none; }
 .v4-sim-top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
 .v4-sim-score { display: flex; gap: 24px; flex-wrap: wrap; align-items: center; }
@@ -458,6 +467,10 @@
   color: var(--or-ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* The time sits under the title, so the role or number that tells similar chats apart has the full width. */
+.v4-cop-list li:has(> .v4-cop-time) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.v4-cop-list li:has(> .v4-cop-time) .v4-cop-chat { grid-area: 1 / 1; min-height: 48px; padding-bottom: 18px; }
+.v4-cop-time { grid-area: 1 / 1; align-self: end; pointer-events: none; padding: 0 10px 6px; font-size: 11.5px; color: var(--or-ink-soft); font-variant-numeric: tabular-nums; }
 .v4-cop-confirm { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
 .v4-cop-del, .v4-cop-confirm button {
   flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0;

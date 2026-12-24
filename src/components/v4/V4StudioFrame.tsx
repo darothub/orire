@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { V4_STUDIO_TABS, studioTabFor } from "@/lib/v4/nav";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
 import { V4FrameHead } from "./V4FrameHead";
+import { V4SaveProblem } from "./V4SaveProblem";
 
 function Icon({ d }: { d: string }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d={d} /></svg>;
@@ -37,7 +38,11 @@ export function V4StudioFrame({ children }: { children: ReactNode }) {
               <span className="v4-sublabel">Collapse</span>
             </button>
           </nav>
-          <div className="v4-frame-content">{children}</div>
+          <div className="v4-frame-content">
+            {/* Create reports its own save state. */}
+            {current.key !== "create" && <V4SaveProblem />}
+            {children}
+          </div>
         </div>
       </div>
     </>

@@ -4,8 +4,9 @@ import { useRef, useState } from "react";
 import { useUsageStore } from "@/lib/store/usageStore";
 import { useCollapsed } from "@/lib/v4/useCollapsed";
 import { chatMeta } from "@/lib/v4/copilot";
+import { fullTime, listTime } from "@/lib/v4/chatTime";
 
-export interface PanelChat { id: string; title: string; saved: boolean }
+export interface PanelChat { id: string; title: string; saved: boolean; /** Last activity, in epoch ms. */ at?: number }
 
 interface Props {
   chats: PanelChat[];
@@ -86,6 +87,7 @@ export function V4CopilotPanel({ chats, activeId, listStatus, hasOlder, onLoadPa
                 <button type="button" className="v4-cop-chat" title={c.title} aria-describedby={`chat-status-${c.id}`} aria-current={c.id === activeId} disabled={busy} onClick={() => { setConfirmDel(null); onOpen(c.id); onChoose(); }}>
                   {c.title}
                 </button>
+                {c.at !== undefined && <time className="v4-cop-time" dateTime={new Date(c.at).toISOString()} title={fullTime(c.at)}>{listTime(c.at)}</time>}
                 <span hidden id={`chat-status-${c.id}`}>{chatMeta(c.saved)}</span>
                 {confirmDel === c.id ? (
                   <span className="v4-cop-confirm">

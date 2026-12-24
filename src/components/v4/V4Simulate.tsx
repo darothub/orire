@@ -48,7 +48,10 @@ export function V4Simulate() {
   const ideal = useTargetStore((s) => s.ideal);
   const job = useTargetStore((s) => s.jd);
   const setJob = useTargetStore((s) => s.setJd);
-  const [recompose, setRecompose] = useState(false);
+  // The benchmark being replaced. A newer one, from here or from Copilot, shows its result again.
+  const createdAt = useTargetStore((s) => s.createdAt);
+  const [replacing, setReplacing] = useState<number | null>(null);
+  const recompose = replacing !== null && replacing === (createdAt ?? 0);
   const sim = useSimulateRun(ORIGIN);
 
   if (hydrated && !started) {
@@ -73,7 +76,7 @@ export function V4Simulate() {
   // Ordinary navigation keeps the results; Refine explicitly requests the form.
   const showSetup = !ideal || recompose || editJob;
   function closeSetup() {
-    setRecompose(false);
+    setReplacing(null);
     if (editJob) router.replace(V4_SIMULATE_HREF);
   }
   return (
@@ -81,7 +84,7 @@ export function V4Simulate() {
       {showSetup ? (
         <SetupView sim={sim} canKeep={Boolean(ideal)} onKeep={closeSetup} onDone={closeSetup} />
       ) : (
-        <ResultView onNew={() => { setRecompose(true); sim.backToInput(); }} usageNote={sim.usageNote} />
+        <ResultView onNew={() => { setReplacing(createdAt ?? 0); sim.backToInput(); }} usageNote={sim.usageNote} />
       )}
     </div>
   );

@@ -4,6 +4,8 @@ import type { CVData } from "@/lib/cv/schema";
 import { patchCvField, type CvField } from "@/lib/occ/versionPatch";
 import { documentTransaction, resolveActiveDocument } from "./activeDocument";
 
+const REVISION_SUFFIX = " (OCC revision)";
+
 export async function listRevisionSources(userId: string) {
   const rows = await prisma.document.findMany({
     where: { userId },
@@ -42,7 +44,7 @@ export function approveRevision(userId: string, input: {
     const saved = await tx.document.create({
       data: {
         userId,
-        title: `${source.title} (OCC revision)`,
+        title: source.title + REVISION_SUFFIX,
         company: source.company,
         template: source.template,
         data: revised as unknown as Prisma.InputJsonValue,
@@ -64,7 +66,9 @@ export function undoRevision(userId: string, id: string) {
     if (!record) return { status: 404, error: "Version not found" } as const;
     const document = await tx.document.findUnique({ where: { id: record.documentId, userId } });
     const { document: active } = await resolveActiveDocument(tx, userId);
-    if (!document || document.updatedAt.getTime() !== record.savedUpdatedAt.getTime() || active?.id === document.id) {
+    // Sharing, exporting and renaming keep `updatedAt`, so check them by name: undo deletes the version.
+    const used = !!document && (!!document.shareToken || !!document.lastExportedAt || !document.title.endsWith(REVISION_SUFFIX));
+    if (!document || used || document.updatedAt.getTime() !== record.savedUpdatedAt.getTime() || active?.id === document.id) {
       return { status: 409, error: "Version changed or is active. Use the Library to manage it." } as const;
     }
     // Deleting the version also cascades its provenance row.

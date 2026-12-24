@@ -1,3 +1,4 @@
+import { BackToOrire } from "@/components/BackToOrire";
 import { publicMetadata } from "@/lib/seo/metadata";
 import Link from "next/link";
 import "../content.css";
@@ -12,7 +13,7 @@ export const metadata = publicMetadata(
 export default function GuidesIndex() {
   return (
     <main className="content content-narrow">
-      <Link href="/" className="content-back">← Back to Orire</Link>
+      <BackToOrire className="content-back" />
       <h1>CV guides</h1>
       <p className="content-lede">
         Short, practical guides on building a stronger CV, tailoring to a role,

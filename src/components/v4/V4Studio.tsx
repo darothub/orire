@@ -15,6 +15,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import { AutoTextarea } from "@/components/editor/AutoTextarea";
 import { V4Paper } from "./V4Paper";
 import { V4CvImport } from "./V4CvImport";
+import { V4ReviewResult } from "./V4ReviewResult";
 import { V4StudioReview } from "./V4StudioReview";
 
 type MobileTab = "preview" | "blocks" | "coach";
@@ -82,6 +83,8 @@ export function V4Studio() {
           <V4StudioReview />
           <Toggle checked={previewEdit} onChange={setPreviewEdit} label="Live edit" tone="match" />
         </div>
+
+        <V4ReviewResult />
 
         <div className="v4-mtabs" role="tablist" aria-label="Studio view">
           {MOBILE_TABS.map((t) => (

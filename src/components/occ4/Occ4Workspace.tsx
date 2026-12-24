@@ -44,7 +44,7 @@ import { getStorageScopeState } from "@/lib/store/applyStorageScope";
 import { useSyncStore } from "@/lib/store/syncStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { sameCvContent, sameResourceRef, type CvResource, type RevisionPreview, type RestoreDirection } from "@/lib/v4/cvResource";
-import { activateResource, adoptStudioResource, commitStudioEdit, createResource, currentScope, fetchCvResource, fetchRevisionPreview, restoreResource, studioMatches, studioUnchanged, updateResource, type StudioSnapshot } from "@/lib/v4/cvResourceClient";
+import { activateResource, adoptStudioResource, settleStudioResource, commitStudioEdit, createResource, currentScope, fetchCvResource, fetchRevisionPreview, restoreResource, studioMatches, studioUnchanged, updateResource, type StudioSnapshot } from "@/lib/v4/cvResourceClient";
 import { revisionCommand, revisionScopeMatches, type RevisionCommand } from "@/lib/v4/revisionCommand";
 import { type CvField, writeCvField } from "@/lib/occ/versionPatch";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
@@ -78,7 +78,13 @@ import { CHAT_WINDOW_HEADER, type SavedMessage } from "@/lib/v4/copilotHistory";
 import { chatRetryDelay, encodeChatSave } from "@/lib/v4/copilotSave";
 import { CHAT_HISTORY_TURNS, CHAT_MESSAGE_MAX, type ChatIntent, type ChatReply } from "@/lib/occ/chat";
 import "./occ4.css";
-import { studioTabFor, V4_SIMULATE_HREF, V4_STUDIO_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
+import { studioTabFor, V4_COMPARE_HREF, V4_COVER_LETTER_HREF, V4_INTERVIEW_HREF, V4_LIBRARY_HREF, V4_PLAN_HREF, V4_REFINE_HREF, V4_SIMULATE_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
+import { lockTarget } from "@/lib/ai/lockTarget";
+import { useStudioResults, type InterviewSession } from "@/lib/store/studioResultStore";
+import { studioContext } from "@/lib/v4/studioContext";
+import { screenLabel } from "@/lib/v4/returnPath";
+import { chatTitle } from "@/lib/v4/chatTitle";
+import { clockTime, dayLabel, fullTime, messageTime, sameDay } from "@/lib/v4/chatTime";
 
 /**
  * occ4 — the Career Copilot conversational surface, rebuilt on the Orire design
@@ -96,7 +102,7 @@ import { studioTabFor, V4_SIMULATE_HREF, V4_STUDIO_HREF, V4_PLAN_HREF } from "@/
  */
 
 
-type Msg = { id: number; node: ReactNode };
+type Msg = { id: number; node: ReactNode; at: number; from: "you" | "OCC" };
 const interpret = process.env.NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER === "true";
 type PendingTask = { intent: Intent; text: string; dispatch?: boolean; chooseCv?: boolean; replaceCv?: boolean; interpreted?: IntentTask };
 type Offer = { tool: Exclude<Intent, "default"> | "compare"; text: string } | { plan: MultiEditPlan };
@@ -128,7 +134,7 @@ const Spark = () => (
 // swaps the full working state when you switch — so you can tailor for a few
 // jobs in parallel. Only the transcript, saved references and safe composer
 // settings survive a reload. Pending actions never run on restore.
-type ConvMeta = { id: string; title: string; backendId?: string; readOnly?: boolean; saveError?: boolean; conflict?: string };
+type ConvMeta = { id: string; title: string; /** The request an automatic title is made from. */ request?: string; at?: number; backendId?: string; readOnly?: boolean; saveError?: boolean; conflict?: string };
 type ChatWriter = {
   backendId?: string;
   writing: boolean;
@@ -173,8 +179,9 @@ type ConvSnapshot = {
 };
 
 /** The one conversation instance, retained by the authenticated V4 layout. */
-export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }: {
-  actorId: string; compact: boolean; visible: boolean; modal: boolean; onOpenStudio: (href: string) => void;
+export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, onShowResult }: {
+  actorId: string; compact: boolean; visible: boolean; modal: boolean;
+  onOpenStudio: (href: string) => void; onShowResult: (href: string) => void;
 }) {
   const actorFetch = useCallback((input: string, init?: RequestInit) => fetchForActor(actorId, input, init), [actorId]);
   const [agent, setAgent] = useState<CopilotAgent>(DEFAULT_SPECIALIST);
@@ -191,6 +198,9 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   const [task, setTask] = useState<IntentTask | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
   const pathname = usePathname();
+  // Cards and running requests outlive the render that made them, so they read the current screen here.
+  const surface = useRef({ pathname, visible, modal });
+  useEffect(() => { surface.current = { pathname, visible, modal }; }, [pathname, visible, modal]);
   const screen = pathname.startsWith(V4_STUDIO_HREF) ? studioTabFor(pathname) : null;
   const studioCv = useCVStore(s => s.cv);
   const studioTemplate = useCVStore(s => s.activeTemplate);
@@ -441,12 +451,12 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
         const data = await r.json();
         if (controller.signal.aborted) return;
         if (!Array.isArray(data.conversations)) throw new Error("Invalid chat list");
-        const saved: { id: string; title: string }[] = data.conversations;
+        const saved: { id: string; title: string; updatedAt?: string }[] = data.conversations;
         const deleted = deletedBackendIds.current;
         setConversations(cs => {
           const known = new Set(cs.map(c => c.backendId));
           const older = saved.filter(c => !deleted.has(c.id) && !known.has(c.id));
-          return [...cs, ...older.map(c => ({ id: "saved-" + c.id, title: c.title, backendId: c.id, readOnly: true }))];
+          return [...cs, ...older.map(c => ({ id: "saved-" + c.id, title: c.title, backendId: c.id, readOnly: true, at: c.updatedAt ? Date.parse(c.updatedAt) : undefined }))];
         });
         setNextCursor(data.nextCursor ?? null);
         setListStatus("ready");
@@ -629,7 +639,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       const data = await r.json();
       if (deletedBackendIds.current.has(backendId)) return;
       if (typeof data.conversation?.updatedAt !== "string") throw new Error("Missing conversation version");
-      const msgs: { sender: string; text: string }[] = Array.isArray(data.conversation?.messages) ? data.conversation.messages : [];
+      const msgs: { sender: string; text: string; createdAt?: string }[] = Array.isArray(data.conversation?.messages) ? data.conversation.messages : [];
       const start = data.window?.start ?? 0;
       const total = data.window?.total ?? msgs.length;
       setSequenceOffset(start);
@@ -659,6 +669,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
           <ChatMessage role={m.sender === "you" ? "user" : "bot"} avatar={m.sender === "you" ? "You" : undefined}>
             {m.text}
           </ChatMessage>,
+          m.sender === "you" ? "you" : "OCC", m.createdAt ? Date.parse(m.createdAt) : undefined,
         );
       }
       push(<ChatMessage role="bot">
@@ -736,7 +747,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (id && !writer.pending && savedSig.current.get(id) === latest) return;
     cancelWriterRetry(writer);
     writer.writing = true;
-    const title = activeChat && activeChat.title !== "New conversation" ? activeChat.title : (transcript[0]?.text.slice(0, 60) || "Conversation");
+    const title = activeChat && activeChat.title !== "New conversation" ? activeChat.title : chatTitle(transcript[0]?.text || "Conversation", description, []);
     let retryable = false;
     let failed = false;
     try {
@@ -838,18 +849,18 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (thread) thread.scrollTop = thread.scrollHeight;
   }, [messages, activeId]);
 
-  function push(node: ReactNode) {
+  function push(node: ReactNode, from: Msg["from"] = "OCC", at = messageTime()) {
     const id = idRef.current++;
-    setMessages((m) => [...m, { id, node }]);
+    setMessages((m) => [...m, { id, node, from, at }]);
   }
   // Keep a text transcript (you/OCC turns) for persistence — alongside the rich
   // card messages. The save writer applies the limits per request.
   const logTurn = (role: "you" | "OCC", text: string) => {
-    setConversations(cs => cs.some(c => c.id === activeId && c.saveError)
-      ? cs.map(c => c.id === activeId ? { ...c, saveError: false } : c) : cs);
-    setTranscript(t => [...t, { role, text: text.slice(0, 2500) }]);
+    const at = messageTime();
+    setConversations(cs => cs.map(c => c.id === activeId ? { ...c, at, ...(c.saveError ? { saveError: false } : {}) } : c));
+    setTranscript(t => [...t, { role, text: text.slice(0, 2500), at: new Date(at).toISOString() }]);
   };
-  const sayUser = (text: string) => { logTurn("you", text); push(<ChatMessage role="user" avatar="You">{text}</ChatMessage>); };
+  const sayUser = (text: string) => { logTurn("you", text); push(<ChatMessage role="user" avatar="You">{text}</ChatMessage>, "you"); };
   const sayBot = (text: string) => { logTurn("OCC", text); push(<ChatMessage role="bot">{text}</ChatMessage>); };
 
   function ensureContext(intent: Intent, text: string): boolean {
@@ -865,6 +876,32 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   // plan-gated flow: authorizeRefineRun consumes one monthly refine and mints a
   // run token that /api/ai/refine requires. The refined CV is grounded, diffed
   // against the draft, and the user accepts/rejects each change before applying.
+  /**
+   * Studio may show a result only when this chat works on the very CV and job that are open there.
+   * A temporary job never leaves the chat. `needsJob`: the result is about the role itself.
+   */
+  function sharesStudio(needsJob: boolean, needsCv = true) {
+    const scope = getStorageScopeState();
+    if (!currentScope(scope) || scope.userId !== actorId || temporaryJob) return false;
+    const sameCv = linkedCv && !!draft && draft === useCVStore.getState().cv;
+    if (needsCv || cvReady ? !sameCv : false) return false;
+    const job = description.trim();
+    return job ? job === useTargetStore.getState().jd.trim() : !needsJob;
+  }
+  /**
+   * Bring a finished result into view. Studio follows only if the user is still on the screen they
+   * started from with Copilot docked beside it; otherwise the chat offers a link instead.
+   */
+  function showInStudio(href: string, from: string) {
+    const now = surface.current;
+    const beside = now.visible && !now.modal && now.pathname === from &&
+      (from.startsWith(V4_STUDIO_HREF) || from === V4_COVER_LETTER_HREF);
+    if (beside) {
+      if (window.location.pathname + window.location.search !== href) onShowResult(href);
+      return;
+    }
+    push(<div className="occ4-chiprow"><button type="button" className="occ4-chip" onClick={() => onOpenStudio(href)}>View in {screenLabel(href)}</button></div>);
+  }
   async function runRefine(guidance?: TaskGuidance, chosen?: EvidencePlan, multi?: MultiEditPlan) {
     if (!draft) return sayBot("One moment — re-open or re-upload your CV so I can structure it first.");
     if (multi && !guidedCurrent(multi.before)) {
@@ -872,6 +909,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       return sayBot("Your CV changed. Start the edit list again.");
     }
     const scope = getStorageScopeState();
+    const from = surface.current.pathname;
     setMultiPlan(null); setGuided(null); setProposals(null);
     setRunning(true);
     sayBot(multi ? "Preparing your grouped edits for review." : "Preparing suggested edits for your review. This uses one monthly refine.");
@@ -887,6 +925,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       else remember("refine", guidance, JSON.stringify(changes.map(c => ({ field: c.label, wording: c.after }))));
       push(<CardRow><Occ4Refine exclusions={result.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} before={before} targeted={!multi && !chosen && roleReady} changes={changes} edit={edit}
         onApply={rejected => approve(result, changes.flatMap((c, i) => rejected.has(c.id) ? [] : [i + 1]))} /></CardRow>);
+      if (sharesStudio(false) && before === useCVStore.getState().cv) {
+        useStudioResults.getState().setRefine({ ...studioContext(), after, changes, edit });
+        showInStudio(V4_REFINE_HREF, from);
+      }
     } finally {
       setRunning(false);
     }
@@ -919,7 +961,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     setGuided(null);
     if (resolved.kind === "confirmation") {
       setPreviewOpen(false); setEditMode(false);
-      return setConfirmation({ before: resolved.before, after: resolved.after, path: linkedCv ? pathname : undefined, edit: resolved.edit });
+      return setConfirmation({ before: resolved.before, after: resolved.after, path: linkedCv ? surface.current.pathname : undefined, edit: resolved.edit });
     }
     return void runRefine(undefined, resolved.plan);
   }
@@ -970,7 +1012,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (!next || !current || outdated(false)) return false;
     if (linkedCv) {
       setPreviewOpen(false);
-      setConfirmation({ before: current, after: next, path: pathname, edit: selectedCvEdit(source, picks) ?? undefined });
+      setConfirmation({ before: current, after: next, path: surface.current.pathname, edit: selectedCvEdit(source, picks) ?? undefined });
       return true;
     }
     if (!commitEdit(current, next)) return false;
@@ -1036,10 +1078,17 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       }
       setEditMode(false);
       setConfirmation({ before: draft, after: preview.after.data, template: preview.after.template === templateId ? undefined : preview.after.template,
-        path: linkedCv ? pathname : undefined, restore: { preview, active } });
+        path: linkedCv ? surface.current.pathname : undefined, restore: { preview, active } });
     } catch {
       if (currentScope(scope)) sayBot("Couldn't read saved CV history. No changes were made.");
     } finally { setRunning(false); }
+  }
+
+  /** Keep the Studio changes made while an approval was saving, and let Studio offer the choice. */
+  function settle(studio: StudioSnapshot, saved: CvResource) {
+    const settled = settleStudioResource(studio, saved);
+    if (!settled) useSyncStore.getState().setStatus("error");
+    return settled;
   }
 
   async function applyRestore(restore: { preview: RevisionPreview; active: boolean }, studio: StudioSnapshot) {
@@ -1062,7 +1111,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
         if (active) useSyncStore.getState().setStatus("error");
         return sayBot("The CV or revision history changed before approval. Nothing was restored. Reopen the latest CV and try again.");
       }
-      const unchanged = studioUnchanged(studio);
+      const unchanged = active ? settle(studio, result.resource) : studioUnchanged(studio);
       setPast([]); setFuture([]);
       setOriginal(result.resource.data);
       setTemplateId(result.resource.template);
@@ -1071,13 +1120,11 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       if (active && unchanged) {
         setStudioId(result.resource.id);
         setResource(null);
-        adoptStudioResource(result.resource);
         setPreviewOpen(false);
       } else {
         setStudioId(undefined);
         setResource(result.resource);
         setPreviewOpen(true);
-        if (active) useSyncStore.getState().setStatus("error");
         void useLibraryStore.getState().refreshFromCloud();
       }
       const action = preview.direction === "undo" ? "Undid" : "Redid";
@@ -1108,7 +1155,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (!after) return sayBot("I couldn’t apply that selection safely. Choose numbers with distinct, supported rewrites. No changes were made.");
     setEditMode(false);
     setPreviewOpen(false);
-    setConfirmation({ before: draft, after, path: linkedCv ? pathname : undefined, edit: selectedCvEdit(proposals, picks) ?? undefined });
+    setConfirmation({ before: draft, after, path: linkedCv ? surface.current.pathname : undefined, edit: selectedCvEdit(proposals, picks) ?? undefined });
   }
 
   async function applyConfirmation() {
@@ -1120,7 +1167,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     setConfirmation(null);
     if (!currentScope(scope) || scope.userId !== actorId || before !== liveDraftRef.current ||
       (!restore && linkedJob && !sameJob({ jd: description, workspaceJobRef: jobRef, jobApplicationId }, useTargetStore.getState())) ||
-      (path && (!linkedCv || pathname !== path || studio.cv !== before || studio.activeTemplate !== templateId ||
+      (path && (!linkedCv || pathname !== path || studio.cv !== before || (!!restore && studio.activeTemplate !== templateId) ||
         (studio.cloudBinding?.id ?? null) !== studioId || studio.cloudBinding === undefined || !studio.started))) {
       return sayBot("Your draft or screen changed. Request the edits again.");
     }
@@ -1134,15 +1181,19 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     setRunning(true);
     useSyncStore.getState().setStatus("saving");
     try {
+      // The approval is about content, so it keeps whichever template Studio shows now.
       const result = await commitStudioEdit(studio.cloudBinding ?? null,
-        { data: before, template: templateId }, { data: after, template: template ?? templateId },
+        { data: before, template: studio.activeTemplate }, { data: after, template: template ?? studio.activeTemplate },
         studio.baseline, writers.current.get(activeId)?.backendId ?? activeBackendId, edit);
       if (!currentScope(scope)) return;
       if (!result.ok) {
         useSyncStore.getState().setStatus("error");
-        return sayBot("Studio changed before saving. No approved changes were applied. Reopen the latest CV and request the edits again.");
+        // Nothing was written. The same approval works once Studio has a saved CV again.
+        setConfirmation(confirmation);
+        return sayBot("Your saved CV is newer than the one open in Studio, so nothing was applied. Choose which one to keep in Studio, then approve again.");
       }
-      const unchanged = studioUnchanged(studio);
+      useStudioResults.getState().advance(before, result.resource.data);
+      const unchanged = settle(studio, result.resource);
       setTemplateId(result.resource.template);
       setEditMode(false);
       setPreviewOpen(false);
@@ -1152,17 +1203,17 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
         setResource(null);
         setStudioId(result.resource.id);
         if (proposals?.kind === "review") reviewSources.current.set(result.resource.data, proposals);
-        adoptStudioResource(result.resource);
         sayBot("Approved changes applied to your Studio CV.");
+        // The Refine screen has nothing left to decide, so go back to the CV with the changes in it.
+        if (surface.current.pathname === V4_REFINE_HREF) showInStudio(V4_STUDIO_HREF, V4_REFINE_HREF);
         if (task?.proposal === after && task.request?.then) setOffer({ tool: task.request.then, text: task.turns[0] });
       } else {
         setPast([]); setFuture([]);
         setOriginal(result.resource.data);
         setStudioId(undefined);
         setResource(result.resource);
-        useSyncStore.getState().setStatus("error");
         void useLibraryStore.getState().refreshFromCloud();
-        sayBot("Approved changes were saved. Studio changed while saving, so its local edits were preserved. Reopen the saved CV before continuing.");
+        sayBot("Approved changes were saved. You also edited the CV in Studio while they were saving, and those edits are not saved yet. Choose which version to keep in Studio.");
       }
     } catch {
       if (currentScope(scope)) {
@@ -1173,6 +1224,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   }
 
   async function runReview(guidance?: TaskGuidance) {
+    const from = surface.current.pathname;
     setProposals(null);
     setRunning(true);
     sayBot(roleReady ? "Reviewing your CV against the job description…" : "Reviewing your CV…");
@@ -1191,6 +1243,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
           )}
         </div>
       </CardRow>);
+      if (draft && sharesStudio(false)) {
+        useStudioResults.getState().setReview({ ...studioContext(), source: { kind: "review", before: draft, advice, skipped: new Set() } });
+        showInStudio(V4_STUDIO_HREF, from);
+      }
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "The review failed. Please try again.");
     } finally {
@@ -1224,7 +1280,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     const next = current && writeCvField(current, field, text);
     if (current && next && linkedCv && !resource) {
       setPreviewOpen(false);
-      setConfirmation({ before: current, after: next, path: pathname });
+      setConfirmation({ before: current, after: next, path: surface.current.pathname });
     } else if (current && next && commitEdit(current, next, true)) {
       // Saved-version preview edits stay local until "Update saved CV".
       setStudioId(undefined);
@@ -1311,11 +1367,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       if (view === "target" && roleReady) {
         const store = useTargetStore.getState();
         store.setJobContext(description, jobRef, jobApplicationId);
-        if (benchmark && (store.ideal !== benchmark || store.idealJd !== description)) {
-          const match = targetMatch(result.resource.data, benchmark, description);
-          store.setTarget(benchmark, description, match.score);
-          useCVStore.getState().setSkillSuggestions(match.gap.missingSkills, benchmark.skills);
-        }
+        if (benchmark && (store.ideal !== benchmark || store.idealJd !== description)) lockTarget(benchmark, description);
       }
       onOpenStudio(view === "target" ? V4_SIMULATE_HREF : V4_STUDIO_HREF);
     } catch {
@@ -1363,7 +1415,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (outdated(false)) return;
     if (linkedCv && liveDraftRef.current && sourceRef.current.templateId !== id) {
       setPreviewOpen(false);
-      return setConfirmation({ before: liveDraftRef.current, after: liveDraftRef.current, template: id, path: pathname });
+      return setConfirmation({ before: liveDraftRef.current, after: liveDraftRef.current, template: id, path: surface.current.pathname });
     }
     if (sourceRef.current.templateId !== id && liveDraftRef.current) {
       const checkpoint = { ...sourceRef.current, draft: liveDraftRef.current };
@@ -1416,7 +1468,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     }
   }
 
-  function showBenchmark(ideal: CVData) {
+  function showBenchmark(ideal: CVData, from: string) {
     if (!draft) return;
     const match = targetMatch(draft, ideal, description);
     const scope = getStorageScopeState();
@@ -1431,6 +1483,11 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     push(<CardRow>{renderFullBenchmark(draft, ideal, description, () => openInStudio("target", ideal),
       tone => { if (currentScope(scope)) void runBenchmarkRetone(ideal, tone); }, exportReport)}</CardRow>);
     remember("simulate", undefined, JSON.stringify({ score: match.score, metrics: match.metrics, gaps: match.gap.missingSkills }));
+    if (sharesStudio(true)) {
+      const target = useTargetStore.getState();
+      if (target.ideal !== ideal) lockTarget(ideal, target.jd);
+      showInStudio(V4_SIMULATE_HREF, from);
+    }
   }
 
   async function runBenchmarkRetone(ideal: CVData, tone: ToneLabel) {
@@ -1462,13 +1519,14 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
     if (!target.ideal || target.idealJd.trim() !== description.trim() || target.jd.trim() !== description.trim()) {
       return sayBot("Studio has no current benchmark for this job description. Run a full simulation or load the matching job first.");
     }
-    showBenchmark(target.ideal);
+    showBenchmark(target.ideal, surface.current.pathname);
   }
 
   async function runFullSimulation() {
     if (outdated() || requestLock.current || !draft || !roleReady) return;
     const scope = getStorageScopeState();
     if (scope.userId !== actorId || !currentScope(scope)) return;
+    const from = surface.current.pathname;
     setRunning(true);
     sayBot("Building an example ideal candidate. This uses your Studio simulation allowance.");
     try {
@@ -1476,12 +1534,13 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       if (!currentScope(scope) || liveGrounding.current !== grounding || liveRevision.current !== revision) return;
       void useUsageStore.getState().refresh(actorId);
       if (!result.ok) return sayBot(`${result.title}: ${result.body}`);
-      showBenchmark(result.ideal);
+      showBenchmark(result.ideal, from);
     } finally { setRunning(false); }
   }
 
   async function runCover(guidance?: TaskGuidance) {
     if (!draft) return sayBot("One moment — re-open or re-upload your CV so I can ground the cover letter in it.");
+    const from = surface.current.pathname;
     setRunning(true);
     sayBot("Drafting a cover letter grounded in your CV…");
     try {
@@ -1497,6 +1556,14 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       remember("cover", guidance, [letter.opening, ...letter.body, letter.closing, letter.signoff].join("\n"));
       push(<CardRow>{renderCover(letter)}</CardRow>);
       sayBot("Grounded in your draft. When you're happy with the CV, save it to your library.");
+      if (sharesStudio(true) && (letter.opening || letter.body.length || letter.closing)) {
+        const results = useStudioResults.getState();
+        if (results.letter && results.letterEdited) sayBot("The Cover Letter page already has a letter you edited, so I kept it. This draft stays here.");
+        else {
+          results.setLetter({ letter, cv: draft, templateId, jobDescription: description.trim() }, false);
+          showInStudio(V4_COVER_LETTER_HREF, from);
+        }
+      }
     } catch {
       sayBot("Couldn't reach the cover-letter service. Try again in a moment.");
     } finally {
@@ -1668,8 +1735,18 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
 
   const interviewCtx = { description, cv: cvReady ? cv : "", guidance: interviewGuidance };
 
+  /** Mirror this practice in Studio, but never over a run the user started or took over there. */
+  function shareInterview(values: Partial<InterviewSession>, step?: InterviewQuestion) {
+    const { interview, patchInterview } = useStudioResults.getState();
+    const free = interview.phase === "idle" || interview.phase === "done";
+    if (!sharesStudio(true, false) || !(interview.origin === "Copilot" || !step && free) || step && interview.question !== step) return false;
+    patchInterview({ ...values, origin: "Copilot", error: "" });
+    return true;
+  }
   async function askQuestion(index: number, guidance?: TaskGuidance) {
     if (busy || interviewLock.current || !ensureContext("interview", guidance?.instruction ?? "")) return;
+    const from = surface.current.pathname;
+    const scope = getStorageScopeState();
     interviewLock.current = true;
     setFeedbackRetry(null);
     if (index === 0) {
@@ -1685,6 +1762,9 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       setIntIndex(index);
       setIntPhase("question");
       push(<CardRow>{questionCard(q, index)}</CardRow>);
+      const shared = shareInterview({ phase: "question", index, question: q, feedback: null, answer: "",
+        practice: { context: { ...interviewCtx, guidance }, actorId, generation: scope.generation } });
+      if (shared && index === 0) showInStudio(V4_INTERVIEW_HREF, from);
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "Interview coaching failed. Please try again.");
     } finally {
@@ -1706,6 +1786,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       const feedback = await fetchFeedback(attempt.context, attempt.index, attempt.question, attempt.answer, "Copilot", actorId);
       setIntPhase("feedback");
       push(<CardRow>{feedbackCard(feedback, attempt.index, attempt.answer, q)}</CardRow>);
+      shareInterview({ phase: "feedback", feedback, answer: attempt.answer }, q);
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "Interview coaching failed. Please try again.");
       setFeedbackRetry(attempt);
@@ -1866,7 +1947,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       const after = previewScopedEdit(draft, edit);
       if (!after) return sayBot("That edit did not match the current CV or would make no change.");
       setPreviewOpen(false);
-      return setConfirmation({ before: draft, after, path: linkedCv ? pathname : undefined, edit });
+      return setConfirmation({ before: draft, after, path: linkedCv ? surface.current.pathname : undefined, edit });
     }
     if (intent in CHAT_ACTION_LABEL) {
       if (!ensureContext(intent, text)) return;
@@ -1903,7 +1984,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
           setProposals(null);
           setPreviewOpen(false);
           setEditMode(false);
-          return setConfirmation({ before: draft, after, path: linkedCv ? pathname : undefined, edit: explicit.edit });
+          return setConfirmation({ before: draft, after, path: linkedCv ? surface.current.pathname : undefined, edit: explicit.edit });
         }
       }
       return void runRefine(guidanceFor(intent, text, previous));
@@ -1930,7 +2011,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
         body: JSON.stringify({
           message: context.length + text.length <= CHAT_MESSAGE_MAX ? context + text : text,
           // send() queues the new user turn; this render still holds only prior turns.
-          history: transcript.slice(Math.max(0, historyStart - sequenceOffset, transcript.length - CHAT_HISTORY_TURNS)),
+          history: transcript.slice(Math.max(0, historyStart - sequenceOffset, transcript.length - CHAT_HISTORY_TURNS)).map(({ role, text }) => ({ role, text })),
           ...(cvReady ? { cv } : {}),
           ...(roleReady ? { description } : {}),
         }),
@@ -1955,7 +2036,12 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
   function recordRequest(value: string) {
     sayUser(value);
     setConversations(cs => cs.map(c => c.id === activeId && !c.backendId && (c.title === "New conversation" || c.title === "Draft " + activeId.slice(1))
-      ? { ...c, title: value.length > 40 ? value.slice(0, 40) + "…" : value } : c));
+      ? { ...c, request: value, title: chatTitle(value, description, otherTitles(cs)) } : c));
+  }
+  const otherTitles = (cs: ConvMeta[]) => cs.filter(c => c.id !== activeId).map(c => c.title);
+  /** A job added after the first message can still name the chat. Saved chats from earlier visits keep their title. */
+  function retitle(job: string) {
+    setConversations(cs => cs.map(c => c.id === activeId && c.request ? { ...c, title: chatTitle(c.request, job, otherTitles(cs)) } : c));
   }
 
   function clearIntent() {
@@ -1980,7 +2066,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       const { before, after, edit, changes } = outcome;
       setTask({ ...context, proposal: after, proposed: changes.map(c => c.after.join("\n")) });
       setPreviewOpen(false); setEditMode(false);
-      setConfirmation({ before, after, edit, path: linkedCv ? pathname : undefined });
+      setConfirmation({ before, after, edit, path: linkedCv ? surface.current.pathname : undefined });
       const follow = context.request?.then;
       const removed = changes.flatMap(c => {
         const metrics = (s: string) => s.match(/\b\d+(?:[.,]\d+)*(?:%|\s+(?:ms|(?:benchmark )?executions?))?/gi) ?? [];
@@ -2096,7 +2182,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
         body: JSON.stringify({
           interpreter: true, message: text, interview: answering, task: taskContext(task),
           cv: intentIndex(draft, text), description: roleReady ? description : "",
-          history: transcript.slice(Math.max(0, historyStart - sequenceOffset, transcript.length - CHAT_HISTORY_TURNS)),
+          history: transcript.slice(Math.max(0, historyStart - sequenceOffset, transcript.length - CHAT_HISTORY_TURNS)).map(({ role, text }) => ({ role, text })),
         }),
       });
       const data = await response.json();
@@ -2268,7 +2354,16 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       setStudioId(undefined);
       setPending(null);
       sayBot("The active Studio CV changed. Your previous draft is separate. Choose the new CV before continuing.");
-    } else if (linkedCv && (studioCv !== draft || studioTemplate !== templateId)) {
+    } else if (linkedCv && studioCv === draft && studioTemplate !== templateId) {
+      // Only the look changed. Results and a pending approval are about content, so they still stand.
+      setTemplateId(studioTemplate);
+      setResource(null);
+      if (confirmation?.restore) {
+        // Undo and redo restore an exact saved state, template included.
+        setConfirmation(null);
+        sayBot("The template changed. Ask again to undo or redo the last saved change.");
+      } else if (confirmation?.template === studioTemplate && confirmation.before === confirmation.after) setConfirmation(null);
+    } else if (linkedCv && studioCv !== draft) {
       resetDocumentResults();
       setResource(null);
       setPast([]); setFuture([]);
@@ -2360,6 +2455,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
       attach(kind, text, name, parsed);
     }
     if (!isCv) {
+      // A temporary job is never stored with the chat, and that includes its title.
+      retitle(temporary ? "" : text);
       setTemporaryJob(temporary);
       setLinkedJob(!temporary);
       if (!temporary) useTargetStore.getState().setJobContext(text, editor.jobRef ?? null, editor.applicationId ?? null);
@@ -2428,9 +2525,16 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
 
   const DraftTemplate = draft ? getTemplate(templateId).Component : null;
 
+  const timeline: { key: string; node: ReactNode; at?: number; from: Msg["from"] }[] = [
+    ...earlier.map(m => ({
+      key: `earlier-${m.sequence}`, at: m.createdAt ? Date.parse(m.createdAt) : undefined, from: m.sender === "you" ? "you" as const : "OCC" as const,
+      node: <ChatMessage role={m.sender === "you" ? "user" : "bot"} avatar={m.sender === "you" ? "You" : undefined}>{m.text}</ChatMessage>,
+    })),
+    ...messages.map(m => ({ ...m, key: String(m.id) })),
+  ];
   const panel = (
     <V4CopilotPanel
-      chats={conversations.filter(c => !c.backendId || !deletedIds.has(c.backendId)).map((c) => ({ id: c.id, title: c.title, saved: !!c.backendId }))}
+      chats={conversations.filter(c => !c.backendId || !deletedIds.has(c.backendId)).map((c) => ({ id: c.id, title: c.title, saved: !!c.backendId, at: c.at }))}
       activeId={activeId}
       busy={busy || activeDeleted}
       onNew={newConversation}
@@ -2496,13 +2600,12 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio }
               <button key={tool} type="button" className="occ4-chip" disabled={busy || loadFailed || !!editor}
                 onClick={() => send(CHAT_ACTION_LABEL[tool], tool)}>{CHAT_ACTION_LABEL[tool]}</button>)}
           </div>}
-          {earlier.map(m => (
-            <div key={`earlier-${m.sequence}`}>
-              <ChatMessage role={m.sender === "you" ? "user" : "bot"} avatar={m.sender === "you" ? "You" : undefined}>{m.text}</ChatMessage>
+          {timeline.map((m, i) => (
+            <div key={m.key} className="occ4-turn">
+              {m.at !== undefined && (i === 0 || timeline[i - 1].at === undefined || !sameDay(timeline[i - 1].at!, m.at)) && <p className="occ4-day">{dayLabel(m.at)}</p>}
+              {m.node}
+              {m.at !== undefined && <time className={`occ4-time occ4-time--${m.from}`} dateTime={new Date(m.at).toISOString()} title={fullTime(m.at)}>{clockTime(m.at)}</time>}
             </div>
-          ))}
-          {messages.map((m) => (
-            <div key={m.id}>{m.node}</div>
           ))}
           {running && (
             <ChatMessage role="bot">
@@ -3020,7 +3123,7 @@ function renderActionLock(label: string, needs: ActionLock): ReactNode {
       </p>
       <div className="occ4-rec-apply">
         <Link className="occ4-pv-toggle" href={V4_PLAN_HREF}>Upgrade to {plan}</Link>
-        <Link className="occ4-pv-toggle" href="/pricing">Compare plans</Link>
+        <Link className="occ4-pv-toggle" href={V4_COMPARE_HREF}>Compare plans</Link>
       </div>
     </CopilotCard>
   );
@@ -3032,7 +3135,7 @@ function renderNoReplies(cap: number | null, monthly: boolean): ReactNode {
       <p className="occ4-advice-summary">
         {`Your plan includes ${cap ?? "a set number of"} replies${monthly ? " a month, and they come back next month" : ""}. The quick actions still work within your Studio limits.`}
       </p>
-      <div className="occ4-rec-apply"><Link className="occ4-pv-toggle" href="/pricing">Compare plans</Link></div>
+      <div className="occ4-rec-apply"><Link className="occ4-pv-toggle" href={V4_COMPARE_HREF}>Compare plans</Link></div>
     </CopilotCard>
   );
 }
@@ -3077,10 +3180,10 @@ function renderSaved(title: string): ReactNode {
   return (
     <CopilotCard title="Saved to your library" icon={<Spark />} tag="done">
       <p className="occ4-advice-summary">
-        Saved <b>{title}</b> as a new private version. Your active CV is untouched — open Orire to find it in
+        Saved <b>{title}</b> as a new private version. Your active CV is untouched — open it from
         your library and export to PDF or DOCX.
       </p>
-      <div className="occ4-rec-apply"><Link className="occ4-pv-toggle" href="/">Open Orire</Link></div>
+      <div className="occ4-rec-apply"><Link className="occ4-pv-toggle" href={V4_LIBRARY_HREF}>Open library</Link></div>
     </CopilotCard>
   );
 }

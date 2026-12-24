@@ -1,5 +1,5 @@
+import { BackToOrire } from "@/components/BackToOrire";
 import { publicMetadata } from "@/lib/seo/metadata";
-import Link from "next/link";
 import "../legal.css";
 import { COMPANY } from "@/lib/legal/company";
 
@@ -12,7 +12,7 @@ export const metadata = publicMetadata(
 export default function PrivacyPage() {
   return (
     <main className="legal">
-      <Link href="/" className="legal-back">← Back to Orire</Link>
+      <BackToOrire className="legal-back" />
       <h1>Privacy Policy</h1>
       <p className="legal-updated">Last updated: {COMPANY.lastUpdated}</p>
 
