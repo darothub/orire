@@ -7,7 +7,7 @@ import { useLibraryStore } from "@/lib/store/libraryStore";
 import { persistWorkingCV } from "@/lib/store/persistWorkingCV";
 import { useSyncStore } from "@/lib/store/syncStore";
 import { newBuilderCv } from "./cvBuilder";
-import { currentScope, fetchCvResource, studioMatches } from "./cvResourceClient";
+import { adoptStudioResource, currentScope, fetchCvResource, studioMatches } from "./cvResourceClient";
 
 const SAVE_WAIT_MS = 15_000;
 
@@ -26,6 +26,45 @@ export async function saveWorkingNow(): Promise<boolean> {
   const scope = getStorageScopeState();
   if (!scope.userId || !(await saveIdle()) || !currentScope(scope)) return false;
   return persistWorkingCV(scope.userId, () => currentScope(scope));
+}
+
+/**
+ * Save what is open in Studio after a failed save. A newer revision of the same CV is replaced (its
+ * content stays in revision history). If another CV became active meanwhile, this one is saved as its own version.
+ */
+export async function keepStudioVersion(): Promise<boolean> {
+  const scope = getStorageScopeState();
+  if (!scope.userId || !(await saveIdle()) || !currentScope(scope)) return false;
+  try {
+    const remote = await fetchCvResource();
+    if (!currentScope(scope)) return false;
+    const { cv, activeTemplate, baseline, cloudBinding } = useCVStore.getState();
+    if (remote && remote.id !== cloudBinding?.id) {
+      const person = cv.basics.fullName.trim();
+      const id = await useLibraryStore.getState().saveVersion({ name: person ? `${person} · CV` : "Untitled version", company: "", person, template: activeTemplate, cv, baseline });
+      if (!id || !currentScope(scope) || useCVStore.getState().cloudBinding?.id !== id) return false;
+      useSyncStore.setState({ status: "saved", saved: { cv, activeTemplate, baseline } });
+      return true;
+    }
+    useCVStore.setState({ cloudBinding: remote && { id: remote.id, updatedAt: remote.updatedAt } });
+    return await persistWorkingCV(scope.userId, () => currentScope(scope));
+  } catch {
+    return false;
+  }
+}
+
+/** Drop unsaved Studio changes and open the CV as it is in the cloud. */
+export async function loadSavedVersion(): Promise<boolean> {
+  const scope = getStorageScopeState();
+  if (!scope.userId || !(await saveIdle()) || !currentScope(scope)) return false;
+  try {
+    const remote = await fetchCvResource();
+    if (!remote || !currentScope(scope)) return false;
+    adoptStudioResource(remote);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Make a saved version the working CV. False leaves the current one in place. */

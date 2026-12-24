@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { applyReviewed, type CvChange } from "@/lib/ai/cvDiff";
+import { applyReviewed } from "@/lib/ai/cvDiff";
 import type { CVData } from "@/lib/cv/schema";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
@@ -13,19 +13,10 @@ import { explicitCvEdit } from "./scopedRefine";
 import { scopedEditPreviews } from "./scopedEditPreview";
 import { packCvEdits } from "./structuredCvEdit";
 import { useIsRunning } from "@/lib/store/runStore";
-import { getStorageScopeState, type StorageScopeState } from "@/lib/store/applyStorageScope";
+import { useStudioResults } from "@/lib/store/studioResultStore";
 import { currentScope } from "./cvResourceClient";
-import { sameWorkspaceJobRef } from "@/modules/applications/contracts";
+import { contextMatches, studioContext, useContextMatches, type StudioContext } from "./studioContext";
 import type { TaskGuidance } from "@/lib/ai/taskGuidance";
-
-interface Review {
-  before: CVData;
-  after: CVData;
-  changes: CvChange[];
-  edit?: CvEdit;
-  target: ReturnType<typeof useTargetStore.getState>;
-  scope: StorageScopeState;
-}
 
 /**
  * Refine from the studio: a full-CV, job-tailored rewrite shown as changes the
@@ -33,22 +24,22 @@ interface Review {
  * spends one refine and mints the run token /api/ai/refine requires, and the
  * result is fact-grounded and diffed against the CV as it was when Refine ran.
  */
-function contextMatches(before: CVData, target: Review["target"], scope: StorageScopeState) {
-  const now = useTargetStore.getState();
-  return currentScope(scope) && useCVStore.getState().cv === before && now.jd === target.jd &&
-    sameWorkspaceJobRef(now.workspaceJobRef, target.workspaceJobRef) && now.jobApplicationId === target.jobApplicationId;
-}
-
 export function useStudioRefine() {
   const jd = useTargetStore((s) => s.jd);
   const applyRefinedCV = useCVStore((s) => s.applyRefinedCV);
   const [localRunning, setRunning] = useState(false);
   const running = useIsRunning("v4-refine") || localRunning;
-  const [review, setReview] = useState<Review | null>(null);
-  const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
-  const [message, setMessage] = useState("");
-  const [pending, setPending] = useState<{ before: CVData; target: Review["target"]; scope: StorageScopeState; guided?: GuidedEdit; multi?: MultiEditPlan } | null>(null);
-  const pendingValid = !!pending && contextMatches(pending.before, pending.target, pending.scope);
+  // Copilot's Refine lands here too, and the review stays while the user visits other screens.
+  const stored = useStudioResults((s) => s.refine);
+  const skipped = useStudioResults((s) => s.skipped);
+  const setReview = useStudioResults((s) => s.setRefine);
+  const setSkipped = useStudioResults((s) => s.setSkipped);
+  const reviewValid = useContextMatches(stored);
+  const review = reviewValid ? stored : null;
+  const [note, setMessage] = useState("");
+  const message = note || (stored && !reviewValid ? "Your CV or job changed after these suggestions were made. Run Refine again for the current ones." : "");
+  const [pending, setPending] = useState<(StudioContext & { guided?: GuidedEdit; multi?: MultiEditPlan }) | null>(null);
+  const pendingValid = useContextMatches(pending);
   const guided = pendingValid ? pending?.guided ?? null : null;
   const multiPlan = pendingValid ? pending?.multi ?? null : null;
 
@@ -62,7 +53,7 @@ export function useStudioRefine() {
     return selected ? previewScopedEdit(review.before, selected) : review.before;
   }, [review, skipped]);
 
-  function showEdit(before: CVData, edit: CvEdit, target: Review["target"], scope: StorageScopeState) {
+  function showEdit(before: CVData, edit: CvEdit, target: StudioContext["target"], scope: StudioContext["scope"]) {
     const after = previewScopedEdit(before, edit);
     const previews = after && scopedEditPreviews(before, after, edit);
     if (!after || !previews?.length) { setMessage("No safe change could be previewed. Your CV is unchanged."); return; }
@@ -71,13 +62,12 @@ export function useStudioRefine() {
     })) });
   }
 
-  async function execute(before: CVData, target: Review["target"], scope: StorageScopeState, guidance?: TaskGuidance, chosen?: Parameters<typeof runRefine>[5]) {
+  async function execute(before: CVData, target: StudioContext["target"], scope: StudioContext["scope"], guidance?: TaskGuidance, chosen?: Parameters<typeof runRefine>[5]) {
     setRunning(true);
     setMessage("");
     setReview(null);
-    setSkipped(new Set());
     const outcome = await runRefine(before, target.jd.trim(), guidance, "Studio", scope.userId ?? undefined, chosen);
-    if (!contextMatches(before, target, scope)) setMessage("The CV or job changed. Run Refine again for the current context.");
+    if (!contextMatches({ before, target, scope })) setMessage("The CV or job changed. Run Refine again for the current context.");
     else if (outcome.kind === "changes") setReview({ ...outcome, target, scope });
     else setMessage(outcome.message);
     setRunning(false);
@@ -104,8 +94,8 @@ export function useStudioRefine() {
     setPending(null);
     setRunning(true);
     setMessage("");
-    const outcome = await prepareGroupedCvEdits(plan, () => contextMatches(before, target, scope), scope.userId ?? undefined);
-    if (!contextMatches(before, target, scope)) setMessage("Your CV or job changed. No edits were applied.");
+    const outcome = await prepareGroupedCvEdits(plan, () => contextMatches({ before, target, scope }), scope.userId ?? undefined);
+    if (!contextMatches({ before, target, scope })) setMessage("Your CV or job changed. No edits were applied.");
     else if (outcome.kind === "changes") setReview({ ...outcome, target, scope });
     else setMessage(outcome.message);
     setRunning(false);
@@ -113,14 +103,11 @@ export function useStudioRefine() {
 
   async function run(guidance?: TaskGuidance) {
     if (running) return;
-    const before = useCVStore.getState().cv;
-    const scope = getStorageScopeState();
-    const target = useTargetStore.getState();
+    const { before, target, scope } = studioContext();
     if (!currentScope(scope)) return setMessage("Wait for your workspace to load.");
     setPending(null);
     setMessage("");
     setReview(null);
-    setSkipped(new Set());
     const instruction = guidance?.instruction?.trim() ?? "";
     if (instruction) {
       const multi = planMultiEdit(before, instruction);
@@ -143,16 +130,14 @@ export function useStudioRefine() {
   }
 
   function toggle(id: string) {
-    setSkipped((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+    const next = new Set(skipped);
+    if (!next.delete(id)) next.add(id);
+    setSkipped(next);
   }
 
   function apply() {
     if (!review || !selectedCv) return false;
-    if (!contextMatches(review.before, review.target, review.scope)) {
+    if (!contextMatches(review)) {
       setReview(null); setMessage("The CV or job changed. Run Refine again for the current context."); return false;
     }
     applyRefinedCV(selectedCv);
@@ -167,7 +152,6 @@ export function useStudioRefine() {
 
   function dismiss() {
     setReview(null);
-    setSkipped(new Set());
   }
 
   return { hasJob, running, review, selectedCv, skipped, message, run, toggle, acceptAll, apply, dismiss,

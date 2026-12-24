@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { isSerializableAbort, retrySerializable } from "@/lib/db/serializableRetry";
 import { requireV4Career } from "@/lib/v4/access";
-import { isConversationCreateKey, validateOccConversationSave } from "@/lib/occ/conversationSave";
+import { isConversationCreateKey, turnTime, validateOccConversationSave } from "@/lib/occ/conversationSave";
 import { HISTORY_PAGE_SIZE, historyBoundary, historyCursor } from "@/lib/v4/copilotHistory";
 import { Prisma } from "@prisma/client";
 
@@ -115,7 +115,7 @@ export async function POST(request: Request) {
           select: { id: true, updatedAt: true },
         });
         if (additions.length) await tx.occMessage.createMany({ data: additions.map((t, i) => ({
-          conversationId: existing.id, sender: t.role, text: t.text,
+          conversationId: existing.id, sender: t.role, text: t.text, createdAt: turnTime(t),
           sequence: offset + i, agentId: t.role === "OCC" ? data.primaryAgent : null,
         })) });
         if (data.appendKey && appendHash) await tx.occConversationAppendReceipt.create({
@@ -149,7 +149,7 @@ export async function POST(request: Request) {
         data: { userId: access.userId, title: data.title, primaryAgent: data.primaryAgent,
           usedAgents: data.usedAgents, ...contextData,
           messages: { create: data.turns.map((t, i) => ({
-            sender: t.role, text: t.text, sequence: i,
+            sender: t.role, text: t.text, sequence: i, createdAt: turnTime(t),
             agentId: t.role === "OCC" ? data.primaryAgent : null,
           })) },
         }, select: { id: true, updatedAt: true },

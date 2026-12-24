@@ -72,6 +72,17 @@ export function studioMatches(snapshot: StudioSnapshot, remote: CvResource | nul
     (snapshot.baseline === null && remote.baseline === null || !!snapshot.baseline && !!remote.baseline &&
       sameCvContent({ data: snapshot.baseline, template: remote.template }, { data: remote.baseline, template: remote.template }));
 }
+/**
+ * Open a resource that was just committed from `snapshot`. A template picked while it was saving is kept
+ * and autosaves next. False means Studio's content changed meanwhile, so nothing was replaced.
+ */
+export function settleStudioResource(snapshot: StudioSnapshot, resource: CvResource): boolean {
+  const { activeTemplate } = useCVStore.getState();
+  if (!studioUnchanged({ ...snapshot, activeTemplate })) return false;
+  adoptStudioResource(resource);
+  if (activeTemplate !== snapshot.activeTemplate) useCVStore.setState({ activeTemplate });
+  return true;
+}
 export function adoptStudioResource(resource: CvResource) {
   useCVStore.getState().hydrateFromCloud({
     cv: resource.data, template: resource.template, baseline: resource.baseline,

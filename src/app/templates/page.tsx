@@ -1,3 +1,4 @@
+import { BackToOrire } from "@/components/BackToOrire";
 import { publicMetadata } from "@/lib/seo/metadata";
 import Link from "next/link";
 import "../content.css";
@@ -13,7 +14,7 @@ export const metadata = publicMetadata(
 export default function TemplatesIndex() {
   return (
     <main className="content">
-      <Link href="/" className="content-back">← Back to Orire</Link>
+      <BackToOrire className="content-back" />
       <h1>CV templates</h1>
       <p className="content-lede">
         {TEMPLATE_CATALOG.length} professionally designed, ATS-ready templates,

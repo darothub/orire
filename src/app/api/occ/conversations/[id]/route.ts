@@ -26,7 +26,7 @@ export async function GET(request: Request, { params }: Params) {
       select: { updatedAt: true, messages: {
         where: { sequence: { lt: boundary.before } },
         orderBy: { sequence: "desc" }, take: MESSAGE_PAGE_SIZE + 1,
-        select: { id: true, sender: true, text: true, sequence: true },
+        select: { id: true, sender: true, text: true, sequence: true, createdAt: true },
       } },
     }), { isolationLevel: "RepeatableRead" });
     if (!earlier) return send({ error: "Not found" }, 404);
@@ -38,7 +38,7 @@ export async function GET(request: Request, { params }: Params) {
     where: { id, userId: access.userId },
     select: { id: true, updatedAt: true, title: true, primaryAgent: true, usedAgents: true, cvDocumentId: true, jobDescription: true, workspaceJobId: true, workspaceJobRevision: true,
       composerMode: true, historyStart: true, draftMissing: true, temporaryJob: true,
-      messages: { orderBy: { sequence: latest ? "desc" : "asc" }, ...(latest ? { take: MESSAGE_PAGE_SIZE + 1 } : {}), select: { id: true, sender: true, text: true, sequence: true } },
+      messages: { orderBy: { sequence: latest ? "desc" : "asc" }, ...(latest ? { take: MESSAGE_PAGE_SIZE + 1 } : {}), select: { id: true, sender: true, text: true, sequence: true, createdAt: true } },
       coachingSnapshots: { orderBy: { messageSequence: "asc" }, take: 40, select: { messageSequence: true, schemaVersion: true, kind: true, payload: true, consentedAt: true } },
     },
   }), { isolationLevel: "RepeatableRead" });

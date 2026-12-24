@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { landingPlans, type LandingPlan } from "@/components/landing/pricing";
 import { CheckIcon } from "@/components/landing/icons";
 import { Reveal } from "@/components/landing/Reveal";
@@ -15,11 +16,14 @@ export function PlanCards({
   disabled = false,
   signedIn = false,
   perkLimit,
+  memberAction,
 }: {
   onChoose: (plan: LandingPlan) => void;
   disabled?: boolean;
   signedIn?: boolean;
   perkLimit?: number;
+  /** What a signed-in member sees instead of the sign-up button. */
+  memberAction?: (plan: LandingPlan, className: string) => ReactNode;
 }) {
   return (
     <div className="lp-plans">
@@ -37,7 +41,7 @@ export function PlanCards({
             <ul>
               {(perkLimit ? p.perks.slice(0, perkLimit) : p.perks).map((perk) => <li key={perk}><CheckIcon />{perk}</li>)}
             </ul>
-            {signedIn ? (
+            {memberAction ? memberAction(p, btn) : signedIn ? (
               <Link className={btn} href="/">Open workspace</Link>
             ) : (
               <button className={btn} disabled={disabled} onClick={() => onChoose(p)}>{p.cta}</button>

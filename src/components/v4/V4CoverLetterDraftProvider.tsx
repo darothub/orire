@@ -3,19 +3,14 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { coerceCoverLetter, type CoverLetterTone } from "@/lib/ai/coverLetter";
 import type { CoverLetter } from "@/lib/cv/coverLetter";
-import type { CVData } from "@/lib/cv/schema";
 import { useCVStore } from "@/lib/store/cvStore";
+import { useStudioResults, type LetterDraft } from "@/lib/store/studioResultStore";
 import { useTargetStore } from "@/lib/store/targetStore";
 import { getStorageScopeState } from "@/lib/store/applyStorageScope";
 import { currentScope } from "@/lib/v4/cvResourceClient";
 import { fetchForActor } from "@/shared/requestActor";
 
-export type LetterDraft = {
-  letter: CoverLetter;
-  cv: CVData;
-  templateId: string;
-  jobDescription: string;
-};
+export type { LetterDraft };
 type DraftContext = {
   draft: LetterDraft | null;
   tone: CoverLetterTone;
@@ -32,7 +27,9 @@ const Context = createContext<DraftContext | null>(null);
  * scope changes unmount this provider. No new persistence is introduced.
  */
 export function V4CoverLetterDraftProvider({ actorId, children }: { actorId: string; children: ReactNode }) {
-  const [draft, setDraft] = useState<LetterDraft | null>(null);
+  // Shared with Copilot, which puts the letters it drafts for this CV and job here.
+  const draft = useStudioResults(s => s.letter);
+  const setDraft = useStudioResults(s => s.setLetter);
   const [tone, setTone] = useState<CoverLetterTone>("professional");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
@@ -69,7 +66,7 @@ export function V4CoverLetterDraftProvider({ actorId, children }: { actorId: str
         setError("The provider returned an empty letter. Try again.");
         return;
       }
-      setDraft({ letter, cv, templateId: activeTemplate, jobDescription });
+      setDraft({ letter, cv, templateId: activeTemplate, jobDescription }, false);
     } catch {
       if (currentScope(scope)) setError("Could not generate the cover letter. Try again.");
     } finally {
@@ -80,7 +77,8 @@ export function V4CoverLetterDraftProvider({ actorId, children }: { actorId: str
 
   function edit(update: (letter: CoverLetter) => CoverLetter) {
     if (lock.current) return;
-    setDraft(old => old ? { ...old, letter: update(old.letter) } : old);
+    const old = useStudioResults.getState().letter;
+    if (old) setDraft({ ...old, letter: update(old.letter) }, true);
   }
 
   return <Context.Provider value={{ draft, tone, setTone, running, error, generate, edit }}>{children}</Context.Provider>;

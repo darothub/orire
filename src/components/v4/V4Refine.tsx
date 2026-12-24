@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pill } from "@/components/ui/Pill";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore, isIdealStale } from "@/lib/store/targetStore";
@@ -27,6 +27,12 @@ export function V4Refine() {
   const usageNote = usage ? remainingNote("refine", usage.cap, usage.used) : "";
   const refine = useStudioRefine();
   const { hasJob, running, review, selectedCv, skipped, message } = refine;
+  const results = useRef<HTMLDivElement>(null);
+  // The tool's header fills a phone, so bring new suggestions up instead of leaving them below the fold.
+  useEffect(() => {
+    const top = results.current?.getBoundingClientRect().top;
+    if (review && top !== undefined && top > window.innerHeight * 0.6) results.current?.scrollIntoView({ block: "start" });
+  }, [review]);
   const previewDialog = useRef<HTMLDialogElement>(null);
   const [previewNotice, setPreviewNotice] = useState("");
   const [instruction, setInstruction] = useState("");
@@ -106,7 +112,7 @@ export function V4Refine() {
       {message && <p className="v4-muted" role="status">{message}</p>}
 
       {review && (
-        <div className="v4-refine-review">
+        <div className="v4-refine-review" ref={results}>
           <div className="v4-refine-changes">
             <div className="v4-refine-changes-head">
               <div>

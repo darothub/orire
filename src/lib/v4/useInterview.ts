@@ -1,104 +1,71 @@
 "use client";
 
-import { useRef, useState } from "react";
 import { getStorageScopeState } from "@/lib/store/applyStorageScope";
+import { idleInterview, useStudioResults, type InterviewSession } from "@/lib/store/studioResultStore";
 import { useUsageStore } from "@/lib/store/usageStore";
-import type { InterviewFeedback, InterviewQuestion } from "@/lib/occ/interview";
-import { TURNS } from "./interview";
+import { TURNS, type InterviewContext } from "./interview";
 import { fetchFeedback, fetchQuestion } from "./interviewApi";
 
-export type InterviewPhase = "idle" | "asking" | "question" | "reviewing" | "feedback" | "done";
+export type { InterviewPhase } from "@/lib/store/studioResultStore";
 
-interface Context { description: string; cv: string }
+const session = () => useStudioResults.getState().interview;
+const patch = (values: Partial<InterviewSession>) => useStudioResults.getState().patchInterview({ ...values, origin: "Studio" });
+const waiting = () => session().phase === "asking" || session().phase === "reviewing";
+const current = (run: NonNullable<InterviewSession["practice"]>) => {
+  const account = getStorageScopeState();
+  return account.ready && account.generation === run.generation && account.userId === run.actorId;
+};
 
 /**
  * One practice run: five topics, one question at a time, feedback on each
- * answer. Same API and allowance as the Copilot's Interview Coach.
+ * answer. Same API and allowance as the Copilot's Interview Coach, which also
+ * puts its questions here. The run is kept while the user visits other screens.
  */
-export function useInterview(ctx: Context) {
-  const [phase, setPhase] = useState<InterviewPhase>("idle");
-  const [index, setIndex] = useState(0);
-  const [question, setQuestion] = useState<InterviewQuestion | null>(null);
-  const [feedback, setFeedback] = useState<InterviewFeedback | null>(null);
-  const [answer, setAnswer] = useState("");
-  const [error, setError] = useState("");
+export function useInterview(ctx: InterviewContext) {
+  const { phase, index, question, feedback, answer, error } = useStudioResults(s => s.interview);
 
-  const lock = useRef(false);
-  const practice = useRef<{ context: Context; actorId: string | null; generation: number } | null>(null);
-  const current = (run: NonNullable<typeof practice.current>) => {
-    const account = getStorageScopeState();
-    return account.ready && account.generation === run.generation && account.userId === run.actorId;
-  };
+  function restart() { patch(idleInterview); }
 
   async function ask(turn: number) {
-    if (lock.current) return;
+    if (waiting()) return;
     const scope = getStorageScopeState();
-    if (turn === 0) practice.current = { context: { ...ctx }, actorId: scope.userId, generation: scope.generation };
-    const run = practice.current;
-    if (!run || !current(run)) { setError("Your account changed. Start a new interview."); return; }
-    lock.current = true;
-    setError("");
-    setPhase("asking");
-    setFeedback(null);
-    setAnswer("");
+    const run = turn === 0 ? { context: { ...ctx }, actorId: scope.userId, generation: scope.generation } : session().practice;
+    if (!run || !current(run)) { patch({ error: "Your account changed. Start a new interview." }); return; }
+    const previous = session().question;
+    patch({ practice: run, error: "", phase: "asking", feedback: null, answer: "" });
     try {
       const next = await fetchQuestion(run.context, turn, "Studio", run.actorId ?? undefined);
-      if (!current(run)) { restart(); return; }
-      setQuestion(next);
-      setIndex(turn);
-      setPhase("question");
+      if (!current(run)) return;
+      patch({ question: next, index: turn, phase: "question" });
     } catch (e) {
-      if (!current(run)) { restart(); return; }
-      setError(e instanceof Error ? e.message : "Interview coaching failed. Try again.");
+      if (!current(run)) return;
       // Stay where we were: a failed first question returns to the start.
-      setPhase(question ? "question" : "idle");
+      patch({ error: e instanceof Error ? e.message : "Interview coaching failed. Try again.", phase: previous ? "question" : "idle" });
     } finally {
-      lock.current = false;
       if (run.actorId) void useUsageStore.getState().refresh(run.actorId);
     }
   }
 
   async function submit() {
-    const run = practice.current;
-    if (!question || lock.current || !run || !current(run)) return;
-    lock.current = true;
-    setError("");
-    setPhase("reviewing");
+    const { practice: run, question: asked, index: turn, answer: given } = session();
+    if (!asked || waiting() || !run || !current(run)) return;
+    patch({ error: "", phase: "reviewing" });
     try {
-      const result = await fetchFeedback(run.context, index, question.question, answer, "Studio", run.actorId ?? undefined);
-      if (!current(run)) { restart(); return; }
-      setFeedback(result);
-      setPhase("feedback");
+      const result = await fetchFeedback(run.context, turn, asked.question, given, "Studio", run.actorId ?? undefined);
+      if (current(run)) patch({ feedback: result, phase: "feedback" });
     } catch (e) {
-      if (!current(run)) { restart(); return; }
-      setError(e instanceof Error ? e.message : "Interview coaching failed. Try again.");
-      setPhase("question");
-    } finally {
-      lock.current = false;
+      if (current(run)) patch({ error: e instanceof Error ? e.message : "Interview coaching failed. Try again.", phase: "question" });
     }
   }
 
   function next() {
-    if (index + 1 >= TURNS) return setPhase("done");
-    void ask(index + 1);
+    if (session().index + 1 >= TURNS) return patch({ phase: "done" });
+    void ask(session().index + 1);
   }
 
   /** Back to the same question with the answer kept, to improve it. */
-  function retry() {
-    setFeedback(null);
-    setError("");
-    setPhase("question");
-  }
+  function retry() { patch({ feedback: null, error: "", phase: "question" }); }
 
-  function restart() {
-    practice.current = null;
-    setQuestion(null);
-    setFeedback(null);
-    setAnswer("");
-    setError("");
-    setIndex(0);
-    setPhase("idle");
-  }
-
-  return { phase, index, question, feedback, answer, error, setAnswer, start: () => ask(0), submit, next, retry, skip: next, restart };
+  return { phase, index, question, feedback, answer, error, setAnswer: (value: string) => patch({ answer: value }),
+    start: () => ask(0), submit, next, retry, skip: next, restart };
 }

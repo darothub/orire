@@ -10,11 +10,13 @@ import { moveAt } from "@/lib/cv/reorder";
 import { blockRows, flaggedBullets, nextBlock, roleOptions, type RoleOption } from "@/lib/v4/studio";
 import { useBulletReview } from "@/lib/ai/useBulletReview";
 import { useHydrated } from "@/lib/v4/useHydrated";
+import { useShowChange } from "@/lib/v4/useShowChange";
 import { V4_CREATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
 import { Toggle } from "@/components/ui/Toggle";
 import { AutoTextarea } from "@/components/editor/AutoTextarea";
 import { V4Paper } from "./V4Paper";
 import { V4CvImport } from "./V4CvImport";
+import { V4ReviewResult } from "./V4ReviewResult";
 import { V4StudioReview } from "./V4StudioReview";
 
 type MobileTab = "preview" | "blocks" | "coach";
@@ -39,6 +41,8 @@ export function V4Studio() {
   const [panelTab, setPanelTab] = useState<PanelTab>("details");
   const [more, setMore] = useState(false);
   const moreRef = useRef<HTMLDialogElement>(null);
+  const paperRef = useRef<HTMLElement>(null);
+  useShowChange(paperRef);
 
   const featured = useMemo(() => {
     const top = TEMPLATES.slice(0, FEATURED_TEMPLATES);
@@ -83,6 +87,8 @@ export function V4Studio() {
           <Toggle checked={previewEdit} onChange={setPreviewEdit} label="Live edit" tone="match" />
         </div>
 
+        <V4ReviewResult />
+
         <div className="v4-mtabs" role="tablist" aria-label="Studio view">
           {MOBILE_TABS.map((t) => (
             <button key={t.id} type="button" role="tab" aria-selected={mobileTab === t.id} className={mobileTab === t.id ? "on" : ""} onClick={() => setMobileTab(t.id)}>
@@ -93,7 +99,7 @@ export function V4Studio() {
 
         <div className="v4-studio-grid">
           <BlocksRail />
-          <section className="v4-studio-paper" aria-label="CV preview">
+          <section ref={paperRef} className="v4-studio-paper" aria-label="CV preview">
             <V4Paper cv={cv} templateId={templateId} styled editing={previewEdit} />
             <div className="v4-mobile-edit"><DetailsPanel /></div>
           </section>

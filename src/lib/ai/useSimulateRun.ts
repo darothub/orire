@@ -1,12 +1,11 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { useCVStore } from "@/lib/store/cvStore";
 import { useTargetStore } from "@/lib/store/targetStore";
 import { useUsageStore } from "@/lib/store/usageStore";
 import { useIsRunning, useRunOrigin, useRunStore } from "@/lib/store/runStore";
 import { remainingNote } from "@/lib/plan/plan";
-import { targetMatch } from "@/lib/ai/simulate";
+import { lockTarget } from "@/lib/ai/lockTarget";
 import { requestIdealCandidate } from "@/lib/ai/simulationRun";
 import { getStorageScopeState } from "@/lib/store/applyStorageScope";
 import { sameWorkspaceJobRef } from "@/modules/applications/contracts";
@@ -25,7 +24,6 @@ export interface RunError {
  */
 export function useSimulateRun(origin: string) {
   const jd = useTargetStore((s) => s.jd);
-  const setTarget = useTargetStore((s) => s.setTarget);
   const requestLock = useRef(false);
   const [phase, setPhase] = useState<"input" | "running" | "error">("input");
   const [err, setErr] = useState<RunError | null>(null);
@@ -67,13 +65,9 @@ export function useSimulateRun(origin: string) {
         setPhase("error");
         return false;
       }
-      const built = data.ideal;
       // Baseline and chips use the CV as it is now (edits + applied refine),
       // not a snapshot from when the screen mounted.
-      const working = useCVStore.getState().cv;
-      const locked = targetMatch(working, built, jd);
-      setTarget(built, jd, locked.score, label);
-      useCVStore.getState().setSkillSuggestions(locked.gap.missingSkills, built.skills);
+      lockTarget(data.ideal, jd, label);
       setPhase("input");
       void useUsageStore.getState().refresh(scope.userId ?? undefined).then(() => {
         const currentScope = getStorageScopeState();

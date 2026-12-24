@@ -18,6 +18,7 @@ export const V4_APPLICATIONS_HREF = `${V4_BASE}/applications`;
 export const V4_LIBRARY_HREF = `${V4_BASE}/library`;
 export const V4_EXPORT_HREF = `${V4_BASE}/export`;
 export const V4_PLAN_HREF = `${V4_BASE}/plan`;
+export const V4_COMPARE_HREF = `${V4_PLAN_HREF}/compare`;
 
 /** The v4 navigation, declared once and used by the shell on every v4 page. */
 export type V4NavKey = "home" | "studio" | "cover-letter" | "applications" | "library" | "export" | "plan";

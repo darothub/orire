@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateOccConversationSave } from "./conversationSave";
+import { turnTime, validateOccConversationSave } from "./conversationSave";
 
 const base = {
   title: "  Backend role review  ", primaryAgent: "review",
@@ -19,6 +19,15 @@ describe("OCC private transcript validation", () => {
     for (const appendFrom of [-1, 0.5, "100", 2147483648, null]) {
       expect(validateOccConversationSave({ ...delta, resume: undefined, appendFrom })).toBeNull();
     }
+  });
+  it("keeps when a turn was said, and never dates it in the future", () => {
+    const at = "2026-12-24T09:03:00.000Z";
+    const now = Date.parse("2026-12-24T09:05:00.000Z");
+    expect(validateOccConversationSave({ ...base, turns: [{ ...base.turns[0], at }] })?.turns).toEqual([{ ...base.turns[0], at }]);
+    for (const bad of ["yesterday", 5, null]) expect(validateOccConversationSave({ ...base, turns: [{ ...base.turns[0], at: bad }] })).toBeNull();
+    expect(turnTime({ role: "you", text: "Hi", at }, now).toISOString()).toBe(at);
+    expect(turnTime({ role: "you", text: "Hi", at: "2030-01-01T00:00:00.000Z" }, now).getTime()).toBe(now);
+    expect(turnTime({ role: "you", text: "Hi" }, now).getTime()).toBe(now);
   });
   it("allows an opaque append key only with a versioned append", () => {
     const appendKey = "b41bcb82-bd82-43d4-87c2-603a6c4f2d31";

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { AuthOverlay } from "@/components/auth/AuthOverlay";
+import { BackToOrire } from "@/components/BackToOrire";
 import { BrandMark } from "@/components/BrandMark";
 import { LandingFooter } from "@/components/landing/LandingFooter";
 import { PlanCards } from "@/components/landing/PlanCards";
@@ -29,7 +30,7 @@ export function PricingView() {
             <b>Orire</b>
           </Link>
           <div className="lp-actions">
-            <Link className="lp-btn lp-btn--ghost lp-btn--sm" href="/">← Back to Orire</Link>
+            <BackToOrire className="lp-btn lp-btn--ghost lp-btn--sm" />
           </div>
         </div>
       </header>
