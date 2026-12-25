@@ -580,6 +580,78 @@ test.describe("CV Studio journeys", () => {
     await info.attach("chat-times", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
+  const mobicaCv = { ...cv, experience: [{ id: "mobica", company: "Mobica", role: "Engineer", location: "United Kingdom", startDate: "2021", endDate: "2023", current: false, highlights: ["Built reports."] }] };
+  const savedRole = async (db: PrismaClient, id: string) =>
+    ((await db.document.findUniqueOrThrow({ where: { id } })).data as unknown as typeof mobicaCv).experience[0];
+
+  test("a role's location can be edited on the CV in every template design", async ({ page, db, e2eUser }, info) => {
+    test.setTimeout(60_000);
+    const doc = await addCv(db, e2eUser.id, mobicaCv);
+    await open(page);
+    await page.getByRole("switch", { name: "Live edit" }).click();
+    let shown = "United Kingdom";
+    // One template per separate layout; the rest share Slate's.
+    for (const [name, next] of [["Aurora", "Porto"], ["Noir", "Lisbon"], ["Meridian", "Madrid"], ["Vertex", "Berlin"], ["Slate", "Remote, UK"]]) {
+      await template(page, name).click();
+      const place = paper(page).locator('[data-ph="Location"]');
+      await expect(place).toHaveText(shown);
+      await place.fill(next);
+      await place.blur();
+      await expect(paper(page)).toContainText(`Mobica${name === "Meridian" ? "," : " ·"} ${next}`);
+      await expect.poll(async () => (await savedRole(db, doc.id)).location).toBe(next);
+      shown = next;
+    }
+    await template(page, "Aurora").click();
+    await page.waitForTimeout(1500);
+    await info.attach("location-on-cv", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.reload();
+    await expect(paper(page)).toContainText("Mobica · Remote, UK");
+  });
+
+  test("a role's location and current job are edited in Details, and an empty location stays out of exports", async ({ page, db, e2eUser }, info) => {
+    const doc = await addCv(db, e2eUser.id, mobicaCv);
+    await open(page);
+    const details = page.locator(".v4-studio-side");
+    await details.getByLabel("Location").fill("Porto, Portugal");
+    await expect(paper(page)).toContainText("Mobica · Porto, Portugal");
+    await details.getByLabel("I work here now").check();
+    await expect(details.getByLabel("End")).toBeDisabled();
+    await expect(paper(page)).toContainText("2021 to Present");
+    await expect.poll(() => savedRole(db, doc.id)).toMatchObject({ location: "Porto, Portugal", current: true, endDate: "2023" });
+    await page.waitForTimeout(1500);
+    await info.attach("location-details", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await details.getByLabel("I work here now").uncheck();
+    await expect(details.getByLabel("End")).toHaveValue("2023");
+
+    await details.getByLabel("Location").fill("");
+    await page.getByRole("switch", { name: "Live edit" }).click();
+    const prompt = page.locator('[data-ph="Location"]');
+    await expect(prompt).toBeVisible();
+    await expect.poll(async () => (await savedRole(db, doc.id)).location).toBe("");
+    // Live edit stays on, but the prompt belongs to the editing paper only.
+    await menu(page).getByRole("link", { name: "Export", exact: true }).click();
+    await expect(page.locator("#cv-paper")).toContainText("Mobica");
+    await expect(prompt.filter({ visible: true })).toHaveCount(0);
+    await menu(page).getByRole("link", { name: "CV Studio", exact: true }).click();
+    await prompt.fill("Leeds");
+    await prompt.blur();
+    await expect(paper(page)).toContainText("Mobica · Leeds");
+    await expect.poll(async () => (await savedRole(db, doc.id)).location).toBe("Leeds");
+  });
+
+  test("a role's location can be edited on a phone", async ({ page, db, e2eUser }, info) => {
+    const doc = await addCv(db, e2eUser.id, mobicaCv);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page);
+    const details = page.locator(".v4-mobile-edit");
+    await details.getByLabel("Location").fill("Porto, Portugal");
+    await expect(paper(page)).toContainText("Mobica · Porto, Portugal");
+    await expect.poll(async () => (await savedRole(db, doc.id)).location).toBe("Porto, Portugal");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await details.getByLabel("I work here now").scrollIntoViewIfNeeded();
+    await info.attach("location-phone", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
   test("on a phone the Studio tools work and a Copilot result is one tap away", async ({ page, db, e2eUser }, info) => {
     await stubRefine(page);
     await addCv(db, e2eUser.id);

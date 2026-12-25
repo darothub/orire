@@ -221,7 +221,9 @@ function RoleEditor({ role }: { role: RoleOption }) {
             <label>Role<input value={exp.role} onChange={(e) => updateExperience(role.id, { role: e.target.value })} /></label>
             <label>Company<input value={exp.company} onChange={(e) => updateExperience(role.id, { company: e.target.value })} /></label>
             <label>Start<input value={exp.startDate ?? ""} onChange={(e) => updateExperience(role.id, { startDate: e.target.value })} /></label>
-            <label>End<input value={exp.endDate ?? ""} disabled={exp.current} onChange={(e) => updateExperience(role.id, { endDate: e.target.value })} /></label>
+            <label>End<input value={exp.current ? "Present" : exp.endDate ?? ""} disabled={exp.current} onChange={(e) => updateExperience(role.id, { endDate: e.target.value })} /></label>
+            <label className="wide">Location<input value={exp.location ?? ""} onChange={(e) => updateExperience(role.id, { location: e.target.value })} /></label>
+            <label className="v4-role-check wide"><input type="checkbox" checked={!!exp.current} onChange={(e) => updateExperience(role.id, { current: e.target.checked })} />I work here now</label>
           </>
         ) : prj ? (
           <>
