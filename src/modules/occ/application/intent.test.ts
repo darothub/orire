@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { executeChat } from "./chat";
+import { userSupplied } from "../contracts";
 import { parseIntentResult } from "../contracts/intent";
 
 const op = { section: "experience", name: "Example", position: 1, action: "replace", value: "32%" };
@@ -51,4 +52,19 @@ it("keeps proposal context and full indexed CV separate from user evidence", asy
   }
   generate.mockResolvedValueOnce(JSON.stringify(edit));
   expect(await executeChat(input, { generate })).toEqual({ ok: false, reason: "invalid-reply" });
+});
+
+it("accepts the user's words with a missing plural, but no new facts, figures or units", () => {
+  const source = ["supporting millions of user as SaaS application, 225 ms over 50 runs"];
+  for (const value of ["millions of users", "millions of user", "SaaS applications"]) expect(userSupplied(value, source)).toBe(true);
+  for (const value of ["billions of users", "millions of paying users", "users of millions", "22 ms", "500 runs", " "]) {
+    expect(userSupplied(value, source)).toBe(false);
+  }
+});
+
+it("takes the wording for a short answer from the earlier turn", () => {
+  const result = { kind: "edit", transition: "continue", operations: [{ ...op, name: "Mobica", from: "1000 users", value: "millions of users" }] };
+  const turns = ["Improve bullet 1 at Mobica to capture it as supporting millions of user"];
+  expect(parseIntentResult(JSON.stringify(result), "Replace it", turns)).toEqual(result);
+  expect(parseIntentResult(JSON.stringify(result), "Replace it")).toBeNull();
 });

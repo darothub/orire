@@ -27,7 +27,7 @@ import { cvDataFromParsed } from "@/lib/cv/fromParsed";
 import { cvDataToText } from "@/lib/cv/cvDataToText";
 import { parseCVText } from "@/lib/ingest/parse";
 import { explicitCvEdit, previewScopedEdit } from "@/lib/v4/scopedRefine";
-import { intentIndex, planIntent, taskContext, type IntentTask } from "@/lib/v4/intentPlan";
+import { continuedTask, intentIndex, planIntent, taskContext, type IntentTask } from "@/lib/v4/intentPlan";
 import type { IntentResult } from "@/lib/occ/chat";
 import { resolveEvidenceEdit, type EvidencePlan } from "@/lib/v4/evidenceScopedEdit";
 import { startGuidedEdit, guidedReply, resolveGuidedChoice, planMultiEdit, type GuidedChoice, type GuidedEdit, type MultiEditPlan } from "@/lib/v4/guidedCvEdit";
@@ -2077,7 +2077,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         return metrics(c.before.join(" ")).filter(metric => !retained.has(metric));
       });
       sayBot(`Review ${changes.map(c => c.label).join(", ")}. Nothing has been saved.` +
-        (removed.length ? ` Figures removed or changed: ${removed.join(", ")}.` : "") +
+        (removed.length ? ` Figures removed or changed: ${removed.join(", ")}. Approve only if the new wording is accurate.` : "") +
         (follow ? ` After approval, I'll offer to ${CHAT_ACTION_LABEL[follow].toLowerCase()}.` : ""));
     } finally {
       setRunning(false);
@@ -2137,7 +2137,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       setTask({ ...task, paused: false });
       return sayBot("Resumed. Review the pending request below.");
     }
-    const prior = result.transition === "start" ? null : task;
+    const prior = continuedTask(draft, task, result, text);
     const turns = prior ? [prior.turns[0], ...prior.turns.slice(1).slice(-3), text] : [text];
     if (result.kind === "answer" || result.kind === "clarify") {
       if (result.transition === "start") clearIntent();
@@ -2184,7 +2184,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
         body: JSON.stringify({
           interpreter: true, message: text, interview: answering, task: taskContext(task),
-          cv: intentIndex(draft, text), description: roleReady ? description : "",
+          cv: intentIndex(draft, text, task?.turns), description: roleReady ? description : "",
           history: transcript.slice(Math.max(0, historyStart - sequenceOffset, transcript.length - CHAT_HISTORY_TURNS)).map(({ role, text }) => ({ role, text })),
         }),
       });

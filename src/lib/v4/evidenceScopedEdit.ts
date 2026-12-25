@@ -25,7 +25,7 @@ export function evidencePlan(mode: ScopedRewriteRequest["mode"], evidence: strin
 
 const lead = /^(?:(?:i(?:'d| would)?\s+(?:like|want|need)\s+(?:you\s+)?to|please|can you|could you|would you|help me)\s+)*/i;
 const augmentRequest = /^(?:change|update|edit|improve|rewrite|revise|modify|amend|tweak|enhance|strengthen|refine)\b[\s\S]*?\b(?:bullet(?:\s+point)?|bulletin)\b[\s\S]*?\b(?:include|mention|incorporate|add|reflect|highlight)\s*:?\s*["“]([^"”]{3,500})["”]/i;
-const mentions = (name: string, text: string) => {
+export const mentions = (name: string, text: string) => {
   const pattern = normalize(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return pattern.length >= 2 && new RegExp("(?:^|[^\\p{L}\\p{N}])" + pattern + "(?:$|[^\\p{L}\\p{N}])", "u").test(normalize(text));
 };

@@ -2,7 +2,7 @@
 export const OCC_ENGINE_MANIFEST = Object.freeze({
   engineVersion: "0.1.0",
   contractMajor: 1,
-  chatPromptRevision: "chat-2-intent",
+  chatPromptRevision: "chat-3-intent",
   chatPolicyRevision: "chat-grounding-1",
   evaluationRevision: "intent-1-pending",
 });
@@ -44,6 +44,25 @@ export type IntentResult = { transition: typeof INTENT_TRANSITIONS[number] } & (
   | { kind: "tool"; tool: typeof INTENT_TOOLS[number] }
   | { kind: "edit"; operations: IntentOperation[]; then?: typeof INTENT_FOLLOW_UPS[number] }
 );
+
+const wordForms = (value: string) => value.trim().split(/\s+/).map(word => {
+  const bare = word.replace(/[.,;:!?]+$/, "");
+  return /^\p{L}{4,}$/u.test(bare) ? bare.replace(/([^s])s$/u, "$1") : bare;
+});
+
+/**
+ * The user's own words, verbatim or differing only in a plural "s", spacing or
+ * trailing punctuation ("millions of user"). Figures and word order must match.
+ */
+export function userSupplied(value: string, sources: readonly string[]): boolean {
+  if (!value.trim()) return false;
+  if (sources.some(source => source.includes(value))) return true;
+  const wanted = wordForms(value);
+  return sources.some(source => {
+    const words = wordForms(source);
+    return words.some((_, start) => wanted.every((word, i) => words[start + i] === word));
+  });
+}
 
 export const CHAT_MESSAGE_MAX = 1000;
 export const CHAT_HISTORY_TURNS = 6;

@@ -1,6 +1,6 @@
 import type { CVData } from "@/lib/cv/schema";
-import type { IntentResult } from "@/lib/occ/chat";
-import { evidencePlan } from "./evidenceScopedEdit";
+import { userSupplied, type IntentResult } from "@/lib/occ/chat";
+import { evidencePlan, mentions } from "./evidenceScopedEdit";
 import type { MultiEditPlan, MultiStep } from "./guidedCvEdit";
 import { swapWording } from "./scopedRefine";
 import { independentCvEdits, isAtomicCvEdit, type AtomicCvEdit } from "./structuredCvEdit";
@@ -24,10 +24,26 @@ function rows(cv: CVData) {
   ];
 }
 
-/** Never send contact fields, internal IDs or the entire document for target selection. */
-export function intentIndex(cv: CVData | null, message: string) {
+/**
+ * The task a result belongs to. A model can label the answer to its own question
+ * "start"; it still belongs to the open task when it relies on an employer, project
+ * or skill group that only the earlier turns named.
+ */
+export function continuedTask(cv: CVData | null, task: IntentTask | null, result: IntentResult, message: string): IntentTask | null {
+  if (!task || result.transition !== "start") return task;
+  if (!cv || !task.question || task.proposal) return null;
+  const used = result.kind === "edit" ? result.operations.map(op => op.name ?? "").join("\n")
+    : result.kind === "clarify" ? result.text : "";
+  const earlier = task.turns.join("\n");
+  return rows(cv).some(({ name }) => !!name && mentions(name, used) && mentions(name, earlier) && !mentions(name, message))
+    ? task : null;
+}
+
+/** Never send contact fields, internal IDs or the entire document for target selection.
+ * Earlier turns count: "Replace it" must still show the bullet under discussion. */
+export function intentIndex(cv: CVData | null, message: string, turns: readonly string[] = []) {
   if (!cv) return "";
-  const text = key(message);
+  const text = key([...turns, message].join("\n"));
   const lines = rows(cv).map(row => {
     const named = !!row.name && text.includes(key(row.name));
     const items = row.items.flatMap((item, i) =>
@@ -48,6 +64,24 @@ export function taskContext(task: IntentTask | null) {
 type Resolution = { plan: MultiEditPlan } | { error: string };
 const unclear = { error: "I couldn't verify a single target. Specify the exact employer, role and bullet number or paste the current wording. Nothing changed." };
 
+/** Say what is missing rather than asking the user to repeat the whole request. */
+function noSingleMatch(candidates: ReturnType<typeof rows>, op: EditRequest["operations"][number]): { error: string } {
+  const [row] = candidates;
+  if (!row || !op.name) return unclear;
+  const item = row.section === "skills" ? "item" : "bullet";
+  if (candidates.length > 1) {
+    const roles = [...new Set(candidates.map(r => r.role).filter(Boolean))];
+    return roles.length === candidates.length
+      ? { error: `You have ${candidates.length} entries for ${row.name}: ${roles.join(", ")}. Which one should I edit? Nothing changed.` } : unclear;
+  }
+  if (!op.position) return unclear;
+  const current = row.items[op.position - 1];
+  if (!current) return { error: `${row.name} has ${row.items.length} ${item}${row.items.length === 1 ? "" : "s"}, so I couldn't find ${item} ${op.position}. Which one should I edit? Nothing changed.` };
+  return op.from
+    ? { error: `I couldn't find “${op.from}” in ${row.name} ${item} ${op.position}. It currently says: “${current}” Which words should I replace? Nothing changed.` }
+    : unclear;
+}
+
 /** Model output supplies selectors, never document IDs, expected values or executable patches. */
 export function planIntent(cv: CVData, request: EditRequest, turns: string[], proposal?: CVData): Resolution {
   const steps: MultiStep[] = [];
@@ -67,7 +101,7 @@ export function planIntent(cv: CVData, request: EditRequest, turns: string[], pr
     }
   }
   const text = turns.join("\n");
-  const supplied = (s: string) => !!s.trim() && turns.some(turn => turn.includes(s));
+  const supplied = (s: string) => userSupplied(s, turns);
   for (const op of request.operations) {
     const { value, action, field, section } = op;
     let original: string;
@@ -104,7 +138,7 @@ export function planIntent(cv: CVData, request: EditRequest, turns: string[], pr
           return [{ row, index, item, current }];
         });
       });
-      if (matches.length !== 1) return unclear;
+      if (matches.length !== 1) return proposal ? unclear : noSingleMatch(candidates, op);
       const [{ row, index, item, current }] = matches;
       if (proposal && !changed.delete(`${section}:${row.id}:${index}`)) return unclear;
       if (!proposal && request.operations.length === 1) {
