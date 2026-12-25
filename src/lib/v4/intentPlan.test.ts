@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { blankCV } from "@/lib/cv/schema";
 import { scopedRewriteValue } from "@/lib/ai/scopedRewrite";
-import { intentIndex, planIntent, taskContext, type EditRequest } from "./intentPlan";
+import { continuedTask, intentIndex, planIntent, taskContext, type EditRequest, type IntentTask } from "./intentPlan";
 import { previewScopedEdit } from "./scopedRefine";
 
 function fixture() {
@@ -62,5 +62,55 @@ describe("interpreted edits", () => {
     expect(check("Measured 32% and 12% over 50 executions.")).toBeNull();
     expect(check("Targeted 32% and measured 12% over 50 ms.")).toBeNull();
     expect(check("Targeted 32% and measured 15% over 50 executions.")).toBeNull();
+  });
+});
+
+describe("answers to a clarification (Mobica, 25 December)", () => {
+  const first = "Improve the second bulletin under Mobica experience to capture the application as supporting millions of user as SaaS application";
+  const full = "Replace it with support for millions of users";
+  const swap = { section: "experience", name: "Mobica", position: 2, action: "replace", from: "1000 users", value: "millions of users" } as const;
+  const edit = (transition: EditRequest["transition"], op: EditRequest["operations"][number] = swap): EditRequest => ({ kind: "edit", transition, operations: [op] });
+  const mobica = () => {
+    const cv = fixture();
+    cv.experience.push({ id: "m", company: "Mobica", role: "Engineer", highlights: ["Built reports.", "Built a mobile application serving 1000 users."] });
+    return cv;
+  };
+  const task: IntentTask = { turns: [first], question: "For Mobica bullet 2, keep 1000 users or replace it?" };
+
+  it("keeps showing the bullet when the answer does not repeat the employer", () => {
+    expect(intentIndex(mobica(), "Replace it", task.turns)).toContain("2: Built a mobile application serving 1000 users.");
+    expect(intentIndex(mobica(), "Replace it")).not.toContain("1000 users");
+  });
+
+  it("completes the edit from a two-word answer", () => {
+    expect(planIntent(mobica(), edit("continue"), [first, "Replace it"])).toMatchObject({ plan: { paid: 0, steps: [{ edit: {
+      entryId: "m", index: 1, value: "Built a mobile application serving millions of users.",
+    } }] } });
+  });
+
+  it("keeps the open task when an answer is mislabelled as a new request", () => {
+    const cv = mobica();
+    expect(continuedTask(cv, task, edit("start"), full)).toBe(task);
+    expect(planIntent(cv, edit("start"), [...task.turns, full])).toHaveProperty("plan");
+    expect(continuedTask(cv, task, { kind: "clarify", transition: "start", text: "For Mobica bullet 2, keep or replace?" }, "Replace it")).toBe(task);
+  });
+
+  it("does not carry an open task into a new request, or past a proposal", () => {
+    const cv = mobica();
+    const other = edit("start", { ...swap, name: "Mastercard" });
+    expect(continuedTask(cv, task, other, "Change Mastercard bullet 2")).toBeNull();
+    expect(continuedTask(cv, task, edit("start"), "Change Mobica bullet 2")).toBeNull();
+    expect(continuedTask(cv, task, { kind: "tool", transition: "start", tool: "cover" }, "Write a letter")).toBeNull();
+    expect(continuedTask(cv, { ...task, proposal: cv }, edit("start"), full)).toBeNull();
+    expect(continuedTask(cv, { turns: [first] }, edit("start"), full)).toBeNull();
+  });
+
+  it("explains what did not match", () => {
+    const cv = mobica();
+    const error = (op: object) => planIntent(cv, edit("continue", { ...swap, ...op }), [first, full]);
+    expect(error({ from: "5000 users" })).toEqual({ error: expect.stringContaining("Built a mobile application serving 1000 users.") });
+    expect(error({ position: 7 })).toEqual({ error: expect.stringContaining("Mobica has 2 bullets") });
+    cv.experience.push({ ...cv.experience[1], id: "n", role: "Lead" });
+    expect(error({})).toEqual({ error: expect.stringContaining("Engineer, Lead") });
   });
 });

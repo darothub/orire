@@ -2233,6 +2233,50 @@ test.describe("v4 Copilot", () => {
     expect(calls).toHaveLength(2);
   });
 
+  test("interpreted clarifications keep the bullet and task until the edit is proposed", async ({ page, db, e2eUser }) => {
+    test.skip(process.env.NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER !== "true", "Requires the interpreter build");
+    await db.entitlement.updateMany({ where: { userId: e2eUser.id }, data: { plan: "pro" } });
+    const cv = structuredClone(sampleCV);
+    const original = "Built a mobile application serving 1000 users.";
+    cv.experience = [{ id: "clarify-one", company: "Mobica", role: "Engineer", highlights: ["Built reports.", original] }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Clarify", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const op = { section: "experience", action: "replace", name: "Mobica", position: 2 };
+    const replies = [
+      // No match on purpose: opens the CV picker, then explains what the bullet says.
+      { kind: "edit", transition: "start", operations: [{ ...op, from: "5000 users", value: "millions of user" }] },
+      { kind: "clarify", transition: "start", text: "For Mobica bullet 2, keep 1000 users or replace it?" },
+      // Mislabelled "start": the target is only named in the first message.
+      { kind: "edit", transition: "start", operations: [{ ...op, from: "1000 users", value: "millions of users" }] },
+    ];
+    const bodies: { cv: string; task?: string }[] = [];
+    await page.route("**/api/occ/chat", async route => {
+      bodies.push(route.request().postDataJSON());
+      await route.fulfill({ json: replies[bodies.length - 1] });
+    });
+    await page.goto("/app/studio");
+    await page.getByRole("dialog", { name: "Cookie consent" }).getByRole("button", { name: "Decline", exact: true }).click();
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "Career Copilot" });
+    const input = panel.getByRole("textbox", { name: "Message the Career Copilot" });
+    await input.fill("Improve the second bulletin under Mobica to capture it as supporting millions of user");
+    await input.press("Enter");
+    await panel.getByRole("button", { name: "Use active Studio CV" }).click();
+    await expect(panel.getByText(`It currently says: “${original}”`)).toBeVisible();
+    await input.fill("Replace it");
+    await input.press("Enter");
+    await expect(panel.getByText("For Mobica bullet 2, keep 1000 users or replace it?")).toBeVisible();
+    await input.fill("Replace it with support for millions of users");
+    await input.press("Enter");
+    const approval = panel.getByRole("region", { name: "Confirm CV changes" });
+    await expect(approval.locator(".or-diff__new")).toHaveText("Built a mobile application serving millions of users.");
+    for (const body of bodies.slice(1)) {
+      expect(body.cv).toContain(original);
+      expect(JSON.parse(body.task!).turns[0]).toContain("Mobica");
+    }
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+  });
+
   test("interpreted rewrites require a metered Refine and never treat yes as approval", async ({ page, db, e2eUser }) => {
     test.skip(process.env.NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER !== "true", "Requires the interpreter build");
     await db.entitlement.updateMany({ where: { userId: e2eUser.id }, data: { plan: "pro" } });
