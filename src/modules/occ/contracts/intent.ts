@@ -1,6 +1,6 @@
 import {
   CHAT_REPLY_MAX, INTENT_ACTIONS, INTENT_FIELDS, INTENT_FOLLOW_UPS, INTENT_SECTIONS,
-  INTENT_TOOLS, INTENT_TRANSITIONS, type IntentOperation, type IntentResult,
+  INTENT_TOOLS, INTENT_TRANSITIONS, userSupplied, type IntentOperation, type IntentResult,
 } from "./index";
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -40,7 +40,7 @@ function validOperation(op: unknown, sources: readonly string[]): op is IntentOp
     }
   }
   if (action === "replace" || action === "append" || action === "augment" || action === "set") {
-    if (!text(value) || !sources.some(source => source.includes(value))) return false;
+    if (!text(value) || !userSupplied(value, sources)) return false;
     keys.push("value");
   }
   return only(op, keys);
