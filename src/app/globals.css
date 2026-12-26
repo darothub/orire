@@ -743,7 +743,20 @@ body {
   opacity: 0.4;
   font-style: italic;
 }
+/* An empty optional field: offered on the editing paper, absent everywhere else. */
+.oe-optional {
+  display: none;
+}
+.paper.is-editing .oe-optional {
+  display: inline;
+}
+.oe-optional::before {
+  content: attr(data-sep);
+}
 @media print {
+  .paper.is-editing .oe-optional {
+    display: none;
+  }
   .oe-editable {
     box-shadow: none !important;
     background: none !important;

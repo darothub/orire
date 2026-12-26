@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import type { CVData, SectionKey } from "@/lib/cv/schema";
 import { container, item, dateRange, normalizedHref } from "./shared";
 import { EditableText } from "./EditableText";
+import { ExperienceLocation } from "./ExperienceLocation";
 import { AddBulletRow } from "./AddBulletRow";
 import { useCVStore } from "@/lib/store/cvStore";
 import { usePreviewEditing } from "./PreviewEditing";
@@ -66,7 +67,7 @@ export function Noir({ cv }: { cv: CVData }) {
                     placeholder="Company"
                     onCommit={(v) => updateExperience(exp.id, { company: v })}
                   />
-                  {exp.location ? ` · ${exp.location}` : ""}
+                  <ExperienceLocation exp={exp} />
                 </p>
                 {(exp.highlights.filter(Boolean).length > 0 || previewEdit) && (
                   <>
