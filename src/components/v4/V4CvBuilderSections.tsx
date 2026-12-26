@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type HTMLInputTypeAttribute, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type ComponentType, type HTMLInputTypeAttribute, type KeyboardEvent, type ReactNode } from "react";
 import { AutoTextarea } from "@/components/editor/AutoTextarea";
 import { analyzeBullet } from "@/lib/cv/coach";
 import { insertBlankAfter } from "@/lib/cv/highlights";
@@ -16,17 +16,22 @@ const focusSoon = (id: string) => requestAnimationFrame(() => document.getElemen
 const period = (start?: string, end?: string, current?: boolean) =>
   [start?.trim(), current ? "Present" : end?.trim()].filter(Boolean).join(" – ");
 
-/** The form for one step. Every field writes straight to the working CV, so the preview is live. */
-export function BuilderSection({ step, target }: { step: Exclude<BuilderStep, "review">; target: FixTarget | null }) {
+export interface BulletsProps { owner: string; items: string[]; onChange: (next: string[]) => void; placeholder: string }
+
+/**
+ * The form for one step, in Create and in the Studio's Details. Every field writes straight to the
+ * working CV, so the preview is live. Details passes its own bullet list, with the Improve action.
+ */
+export function BuilderSection({ step, target, bullets = Bullets }: { step: Exclude<BuilderStep, "review">; target: FixTarget | null; bullets?: ComponentType<BulletsProps> }) {
   if (step === "contact") return <ContactForm />;
   return (
     <>
       <HiddenNotice section={step} />
       {step === "summary" ? <SummaryForm />
         : step === "skills" ? <SkillsForm />
-        : step === "experience" ? <ExperienceForm target={target} />
+        : step === "experience" ? <ExperienceForm target={target} bullets={bullets} />
         : step === "education" ? <EducationForm target={target} />
-        : step === "projects" ? <ProjectsForm target={target} />
+        : step === "projects" ? <ProjectsForm target={target} bullets={bullets} />
         : <CertificationsForm target={target} />}
     </>
   );
@@ -45,14 +50,18 @@ function HiddenNotice({ section }: { section: SectionKey }) {
   );
 }
 
-function Field({ owner, name, label, value, onChange, placeholder, type = "text", autoComplete, disabled, wide }: {
+/** `wide` takes the full row; `grows` wraps long text instead of cutting it off, but never holds a line break. */
+function Field({ owner, name, label, value, onChange, placeholder, type = "text", autoComplete, disabled, wide, grows }: {
   owner: string; name: string; label: string; value: string | undefined; onChange: (value: string) => void;
-  placeholder?: string; type?: HTMLInputTypeAttribute; autoComplete?: string; disabled?: boolean; wide?: boolean;
+  placeholder?: string; type?: HTMLInputTypeAttribute; autoComplete?: string; disabled?: boolean; wide?: boolean; grows?: boolean;
 }) {
   return (
-    <label className={wide ? "wide" : undefined}>
+    <label className={wide ? "wide" : undefined} data-field={name}>
       {label}
-      <input id={fieldId(owner, name)} type={type} value={value ?? ""} placeholder={placeholder} autoComplete={autoComplete ?? "off"} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+      {grows ? (
+        <AutoTextarea id={fieldId(owner, name)} value={value ?? ""} placeholder={placeholder} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
+          onChange={(e) => onChange(e.target.value.replace(/\s*\n\s*/g, " "))} />
+      ) : <input id={fieldId(owner, name)} type={type} value={value ?? ""} placeholder={placeholder} autoComplete={autoComplete ?? "off"} disabled={disabled} onChange={(e) => onChange(e.target.value)} />}
     </label>
   );
 }
@@ -156,7 +165,7 @@ function SkillGroupCard({ group, existing, onChange, onRemove }: { group: SkillG
         {/* Leaving the box adds what was typed, so a skill is never lost by moving on. The short wait
             keeps the layout still while the click that caused the blur lands. */}
         <form className="v4-cvb-skilladd" onSubmit={(e) => { e.preventDefault(); add(); }}>
-          <input id={fieldId(group.id, "newSkill")} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={(e) => { if (draft.trim() && !e.currentTarget.form?.contains(e.relatedTarget)) setTimeout(add, 200); }} aria-label={`Add skills to ${name}`} placeholder="Type a skill, or several separated by commas" autoComplete="off" />
+          <input id={fieldId(group.id, "newSkill")} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={(e) => { if (draft.trim() && !e.currentTarget.form?.contains(e.relatedTarget)) setTimeout(add, 200); }} aria-label={`Add skills to ${name}`} placeholder="Java, SQL, Excel" autoComplete="off" />
           <button type="submit" className="or-btn">Add</button>
         </form>
       </div>
@@ -235,7 +244,7 @@ function EntryList<T extends { id: string }>({ items, setItems, create, noun, na
 }
 
 /** Bullet editor. Enter adds one below, Backspace on an empty one removes it, pasted lines become bullets. */
-function Bullets({ owner, items, onChange, placeholder }: { owner: string; items: string[]; onChange: (next: string[]) => void; placeholder: string }) {
+function Bullets({ owner, items, onChange, placeholder }: BulletsProps) {
   const id = (i: number) => fieldId(owner, `bullet-${i}`);
   const pending = useRef<number | null>(null);
   useEffect(() => {
@@ -290,7 +299,7 @@ function BulletFlags({ text }: { text: string }) {
   return <ul className="v4-cvb-flags">{flags.map((f) => <li key={f.id}><b>{f.label}</b> {f.hint}</li>)}</ul>;
 }
 
-function ExperienceForm({ target }: { target: FixTarget | null }) {
+function ExperienceForm({ target, bullets: BulletList }: { target: FixTarget | null; bullets: ComponentType<BulletsProps> }) {
   const items = useCVStore((s) => s.cv.experience);
   const setItems = useCVStore((s) => s.setExperience);
   return (
@@ -308,7 +317,7 @@ function ExperienceForm({ target }: { target: FixTarget | null }) {
               I work here now
             </label>
           </div>
-          <Bullets owner={e.id} items={e.highlights} onChange={(highlights) => patch({ highlights })} placeholder="Redesigned onboarding, lifting activation by 24%" />
+          <BulletList owner={e.id} items={e.highlights} onChange={(highlights) => patch({ highlights })} placeholder="Redesigned onboarding, lifting activation by 24%" />
         </>
       )}
     </EntryList>
@@ -327,14 +336,14 @@ function EducationForm({ target }: { target: FixTarget | null }) {
           <Field owner={e.id} name="institution" label="School or provider" value={e.institution} onChange={(institution) => patch({ institution })} wide />
           <Field owner={e.id} name="startDate" label="Start" value={e.startDate} onChange={(startDate) => patch({ startDate })} placeholder="2016" />
           <Field owner={e.id} name="endDate" label="End" value={e.endDate} onChange={(endDate) => patch({ endDate })} placeholder="2020" />
-          <Field owner={e.id} name="details" label="Details (optional)" value={e.details} onChange={(details) => patch({ details })} placeholder="First-class honours" wide />
+          <Field owner={e.id} name="details" label="Details (optional)" value={e.details} onChange={(details) => patch({ details })} placeholder="First-class honours" wide grows />
         </div>
       )}
     </EntryList>
   );
 }
 
-function ProjectsForm({ target }: { target: FixTarget | null }) {
+function ProjectsForm({ target, bullets: BulletList }: { target: FixTarget | null; bullets: ComponentType<BulletsProps> }) {
   const items = useCVStore((s) => s.cv.projects);
   const setItems = useCVStore((s) => s.setProjects);
   return (
@@ -348,7 +357,7 @@ function ProjectsForm({ target }: { target: FixTarget | null }) {
             <Field owner={p.id} name="endDate" label="End (optional)" value={p.endDate} onChange={(endDate) => patch({ endDate })} />
             <Field owner={p.id} name="url" label="Link (optional)" type="url" value={p.url} onChange={(url) => patch({ url })} placeholder="github.com/you/project" wide />
           </div>
-          <Bullets owner={p.id} items={p.highlights} onChange={(highlights) => patch({ highlights })} placeholder="What it does, and what came of it" />
+          <BulletList owner={p.id} items={p.highlights} onChange={(highlights) => patch({ highlights })} placeholder="What it does, and what came of it" />
         </>
       )}
     </EntryList>
@@ -362,7 +371,7 @@ function CertificationsForm({ target }: { target: FixTarget | null }) {
     <EntryList items={items} setItems={setItems} create={emptyCertification} noun="certification" nameOf={entryName.certifications} metaOf={(c) => c.date?.trim() ?? ""} firstField="name" target={target}>
       {(c, patch) => (
         <div className="v4-cvb-fields">
-          <Field owner={c.id} name="name" label="Name" value={c.name} onChange={(name) => patch({ name })} wide />
+          <Field owner={c.id} name="name" label="Name" value={c.name} onChange={(name) => patch({ name })} wide grows />
           <Field owner={c.id} name="issuer" label="Issued by (optional)" value={c.issuer} onChange={(issuer) => patch({ issuer })} />
           <Field owner={c.id} name="date" label="Date (optional)" value={c.date} onChange={(date) => patch({ date })} placeholder="2024" />
           <Field owner={c.id} name="url" label="Link (optional)" type="url" value={c.url} onChange={(url) => patch({ url })} wide />

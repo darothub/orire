@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { sampleCV } from "@/lib/cv/sample";
-import type { CVData } from "@/lib/cv/schema";
-import { blockRows, flaggedBullets, nextBlock, roleOptions } from "./studio";
+import { blankCV, type CVData } from "@/lib/cv/schema";
+import { dropEmptyEntries } from "./cvBuilder";
+import { blockRows, DETAILS_SECTIONS, flaggedBullets, nextBlock, roleOptions, sectionSummary } from "./studio";
 
 const clone = (): CVData => JSON.parse(JSON.stringify(sampleCV));
 
@@ -49,5 +50,17 @@ describe("flaggedBullets", () => {
     const first = flagged.find((f) => f.id === cv.experience[0].id && f.index === 0);
     expect(first?.flags.map((f) => f.id)).toContain("weak-verb");
     expect(flagged.some((f) => f.id === cv.experience[0].id && f.index === 1)).toBe(false);
+  });
+});
+
+describe("sectionSummary", () => {
+  it("counts what each section holds, and says when it is empty", () => {
+    // A blank starter row is not something the CV holds.
+    const cv = dropEmptyEntries(blankCV());
+    expect(DETAILS_SECTIONS.map((s) => sectionSummary(cv, s.key))).toEqual(Array(7).fill("Empty"));
+    cv.basics = { ...cv.basics, location: "Porto", summary: "Builds  payment systems." };
+    cv.skills = [{ id: "a", category: "A", items: ["Go"] }, { id: "b", category: "B", items: ["SQL", "Java"] }];
+    cv.education = [{ id: "d", institution: "X", degree: "BSc" }];
+    expect(DETAILS_SECTIONS.map((s) => sectionSummary(cv, s.key))).toEqual(["Porto", "3 words", "Empty", "1 qualification", "3 skills", "Empty", "Empty"]);
   });
 });

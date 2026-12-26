@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import type { PrismaClient } from "@prisma/client";
 import { test, expect, signIn, withDemoAccount, type DemoPlan } from "./fixtures";
 import { sampleCV } from "../src/lib/cv/sample";
+import type { CVData } from "../src/lib/cv/schema";
 
 /**
  * CV Studio, end to end, the way people use it: moving between screens, editing, exporting and
@@ -13,6 +14,20 @@ const REWRITE = "Developed payment services using Java for clients.";
 const JOB = "We are hiring a Senior Backend Engineer to build payment services. Java, Kafka and SQL are required.";
 const cv = { ...sampleCV, basics: { ...sampleCV.basics, summary: ORIGINAL } };
 
+/** Every field filled in. A field added to the CV won't compile here until it has a value, and then Details must offer it. */
+type Complete<T> = T extends (infer U)[] ? Complete<U>[] : T extends object ? { [K in keyof T]-?: Complete<T[K]> } : T;
+const DETAILS_TEXT = "First-class honours. Dissertation on settling payments between banks without a shared clock.";
+const CERTIFICATE = "Certified Professional in Secure Payment Systems and Distributed Ledgers";
+const fullCv: Complete<CVData> = {
+  basics: { fullName: "Ada Reis", title: "Backend Engineer", email: "ada@example.test", phone: "+351 911 111 111", location: "Porto, Portugal", summary: "Builds payment systems.", links: [{ id: "l1", label: "Portfolio", url: "ada.example.test" }] },
+  experience: [{ id: "e1", company: "Mobica", role: "Engineer", location: "United Kingdom", startDate: "2019", endDate: "2021", current: false, highlights: ["Cut settlement time by 40%."] }],
+  education: [{ id: "d1", institution: "University of Lagos", degree: "BSc", field: "Distributed systems", startDate: "2012", endDate: "2016", details: DETAILS_TEXT }],
+  skills: [{ id: "s1", category: "Languages", items: ["Kotlin"] }],
+  projects: [{ id: "p1", name: "Ledger", role: "Maintainer", url: "github.com/ada/ledger", startDate: "2022", endDate: "2023", highlights: ["Built the ledger."] }],
+  certifications: [{ id: "c1", name: CERTIFICATE, issuer: "Payments Institute", date: "2024", url: "certs.example.test/1" }],
+  order: ["summary", "experience", "education", "skills", "projects", "certifications"],
+};
+
 const menu = (page: Page) => page.getByRole("navigation", { name: "Orire", exact: true });
 const tools = (page: Page) => page.getByRole("navigation", { name: "Studio tools" });
 const paper = (page: Page) => page.getByRole("region", { name: "CV preview", exact: true });
@@ -23,7 +38,7 @@ const approval = (page: Page) => page.getByRole("region", { name: "Confirm CV ch
 const template = (page: Page, name: string) => page.getByRole("group", { name: "Template" }).getByRole("button", { name, exact: true });
 const saveProblem = (page: Page) => page.getByRole("alert").filter({ hasText: "Your latest changes aren’t saved." });
 
-async function addCv(db: PrismaClient, userId: string, data = cv, title = "Journey CV") {
+async function addCv(db: PrismaClient, userId: string, data: CVData = cv, title = "Journey CV") {
   const doc = await db.document.create({ data: { userId, title, template: "aurora", data: JSON.parse(JSON.stringify(data)) } });
   await db.user.update({ where: { id: userId }, data: { activeDocumentId: doc.id } });
   return doc;
@@ -643,13 +658,117 @@ test.describe("CV Studio journeys", () => {
     const doc = await addCv(db, e2eUser.id, mobicaCv);
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page);
-    const details = page.locator(".v4-mobile-edit");
+    await page.getByRole("button", { name: /^Experience/ }).click();
+    const details = page.getByRole("dialog", { name: "Edit Experience" });
     await details.getByLabel("Location").fill("Porto, Portugal");
     await expect(paper(page)).toContainText("Mobica · Porto, Portugal");
     await expect.poll(async () => (await savedRole(db, doc.id)).location).toBe("Porto, Portugal");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await details.getByLabel("I work here now").scrollIntoViewIfNeeded();
     await info.attach("location-phone", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
+  test("every field of a CV can be edited in Details, and long text is never cut off", async ({ page, db, e2eUser }, info) => {
+    test.setTimeout(60_000);
+    const doc = await addCv(db, e2eUser.id, fullCv);
+    await open(page);
+    const details = page.locator(".v4-studio-side");
+    const values = new Set<string>();
+    for (const section of ["Contact", "Summary", "Experience", "Education", "Skills", "Projects", "Certifications"]) {
+      await details.getByRole("combobox", { name: "Section" }).selectOption(section);
+      await expect(details.locator(".v4-cvb-form")).toBeVisible();
+      for (const field of await details.locator(".v4-cvb-form").locator("input:not([type=checkbox]), textarea").all()) values.add(await field.inputValue());
+      for (const skill of await details.locator(".v4-cvb-skills li").all()) values.add(((await skill.textContent()) ?? "").replace("×", ""));
+      expect(await details.locator("textarea").evaluateAll(all => all.every(t => t.scrollHeight <= t.clientHeight + 1)), section).toBe(true);
+      await info.attach(`details-${section.toLowerCase()}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    }
+    const texts: string[] = [];
+    JSON.stringify({ ...fullCv, order: [] }, (key, value) => { if (key !== "id" && typeof value === "string") texts.push(value); return value; });
+    expect(texts.filter(text => !values.has(text))).toEqual([]);
+
+    // A change made in the forms reaches the page and the saved CV.
+    await details.getByRole("combobox", { name: "Section" }).selectOption("Skills");
+    await details.getByRole("button", { name: "Remove Kotlin" }).click();
+    await details.getByRole("textbox", { name: "Add skills to Languages" }).fill("Go, Rust");
+    await details.getByRole("button", { name: "Add", exact: true }).click();
+    await details.getByRole("combobox", { name: "Section" }).selectOption("Contact");
+    await details.getByLabel("Phone").fill("+351 900 000 000");
+    await expect(paper(page)).toContainText("+351 900 000 000");
+    await expect.poll(async () => {
+      const data = (await stored(db, doc.id)).data as unknown as typeof fullCv;
+      return [data.skills[0].items, data.basics.phone];
+    }).toEqual([["Go", "Rust"], "+351 900 000 000"]);
+  });
+
+  test("clicking a value on the CV opens its field, in every template design", async ({ page, db, e2eUser }, info) => {
+    test.setTimeout(120_000);
+    await addCv(db, e2eUser.id, fullCv);
+    await open(page);
+    const details = page.locator(".v4-studio-side");
+    const picks: [text: string, section: string, label: string | RegExp][] = [
+      ["Porto, Portugal", "Contact", "City and country"], ["ada@example.test", "Contact", "Email"], ["+351 911 111 111", "Contact", "Phone"], ["Portfolio", "Contact", "Address"],
+      ["2019 to 2021", "Experience", "Start"], ["Distributed systems", "Education", "Subject"], ["2012 to 2016", "Education", "Start"], [DETAILS_TEXT, "Education", "Details"],
+      ["Maintainer", "Projects", "Your role"], ["github.com/ada/ledger", "Projects", "Link"], ["2022 to 2023", "Projects", "Start"],
+      [CERTIFICATE, "Certifications", "Name"], ["2024", "Certifications", "Date"],
+    ];
+    // Off, the CV is plain text and its links are links.
+    await expect(paper(page).getByRole("button", { name: "Porto, Portugal" })).toHaveCount(0);
+    await expect(paper(page).getByRole("link", { name: "Portfolio" })).toBeVisible();
+    await page.getByRole("switch", { name: "Live edit" }).click();
+    for (const name of ["Aurora", "Noir", "Meridian", "Vertex", "Slate"]) {
+      await template(page, name).click();
+      for (const [text, section, label] of picks) {
+        await paper(page).getByRole("button", { name: text, exact: true }).click();
+        await expect(details.getByRole("combobox", { name: "Section" }).locator("option:checked"), `${name}: ${text}`).toHaveText(section);
+        await expect(details.getByRole("textbox", { name: label }), `${name}: ${text}`).toBeFocused();
+      }
+      await paper(page).getByRole("button", { name: /Kotlin/ }).click();
+      await expect(details.getByRole("textbox", { name: "Add skills to Languages" }), name).toBeFocused();
+    }
+    // The same value again, from the Coach tab and by keyboard.
+    await details.getByRole("tab", { name: "Coach" }).click();
+    await paper(page).getByRole("button", { name: "2019 to 2021", exact: true }).press("Enter");
+    await expect(details.getByRole("textbox", { name: "Start" })).toBeFocused();
+    await expect(paper(page).locator(".is-picked")).toHaveText("2019 to 2021");
+    await info.attach("click-to-edit", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await details.getByRole("textbox", { name: "Company" }).focus();
+    await expect(paper(page).locator(".is-picked")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/app\/studio$/);
+    // Live edit stays on, but the Export page shows the CV as it will print.
+    await menu(page).getByRole("link", { name: "Export", exact: true }).click();
+    await expect(page.locator("#cv-paper").getByRole("link", { name: "Portfolio" })).toBeVisible();
+    await expect(page.locator("#cv-paper").getByRole("button", { name: "Porto, Portugal" })).toHaveCount(0);
+  });
+
+  test("on a phone, tapping the CV opens that part in a sheet", async ({ page, db, e2eUser }, info) => {
+    const doc = await addCv(db, e2eUser.id, fullCv);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page);
+    await expect(page.getByRole("heading", { name: "Edit a section" })).toBeAttached();
+    await info.attach("phone-sections", { body: await page.screenshot({ animations: "disabled", fullPage: true }), contentType: "image/png" });
+    const sheet = page.getByRole("dialog", { name: /^Edit / });
+
+    await paper(page).getByRole("button", { name: "2019 to 2021", exact: true }).click();
+    await expect(sheet).toHaveAccessibleName("Edit Experience");
+    await expect(sheet.getByRole("textbox", { name: "Start" })).toBeFocused();
+    await sheet.getByRole("textbox", { name: "Start" }).fill("2018");
+    await info.attach("phone-sheet", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await sheet.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(paper(page)).toContainText("2018 to 2021");
+
+    // Plain text opens its section too; nothing is typed on the page itself.
+    await paper(page).getByText("Built the ledger.").click();
+    await expect(sheet).toHaveAccessibleName("Edit Projects");
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(paper(page).locator("[contenteditable]")).toHaveCount(0);
+
+    await page.getByRole("button", { name: /^Certifications/ }).click();
+    await sheet.getByRole("button", { name: "+ Add another certification" }).click();
+    await sheet.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.getByRole("button", { name: /^Certifications/ })).toContainText("1 certification");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await expect.poll(async () => ((await stored(db, doc.id)).data as unknown as typeof fullCv).experience[0].startDate).toBe("2018");
   });
 
   test("on a phone the Studio tools work and a Copilot result is one tap away", async ({ page, db, e2eUser }, info) => {

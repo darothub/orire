@@ -39,6 +39,26 @@ export function nextBlock(cv: CVData): SectionKey | null {
   return blockRows(cv).find((r) => r.visible && r.empty)?.key ?? null;
 }
 
+/** Everything the Details panel can edit, in the order it lists them. */
+export type DetailsSection = "contact" | SectionKey;
+export const DETAILS_SECTIONS: { key: DetailsSection; label: string }[] =
+  [{ key: "contact", label: "Contact" }, ...ALL_SECTIONS.map((key) => ({ key, label: SECTION_LABELS[key] }))];
+
+const count = (n: number, noun: string) => (n ? `${n} ${noun}${n === 1 ? "" : "s"}` : "Empty");
+
+/** What a section holds, in a few words, for the phone's section list. */
+export function sectionSummary(cv: CVData, key: DetailsSection): string {
+  switch (key) {
+    case "contact": return cv.basics.location.trim() || cv.basics.email.trim() || "Empty";
+    case "summary": return count(cv.basics.summary.split(/\s+/).filter(Boolean).length, "word");
+    case "experience": return count(cv.experience.length, "role");
+    case "education": return count(cv.education.length, "qualification");
+    case "skills": return count(cv.skills.reduce((n, g) => n + g.items.length, 0), "skill");
+    case "projects": return count(cv.projects.length, "project");
+    case "certifications": return count(cv.certifications.length, "certification");
+  }
+}
+
 export type RoleKind = "experience" | "project";
 export interface RoleOption {
   kind: RoleKind;

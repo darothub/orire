@@ -743,6 +743,20 @@ body {
   opacity: 0.4;
   font-style: italic;
 }
+/* CV text that opens its form field in the Studio's Details panel. */
+.oe-field {
+  border-radius: 5px;
+  cursor: pointer;
+}
+.oe-field:hover {
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.42);
+  background-color: rgba(99, 102, 241, 0.08);
+}
+.oe-field:focus-visible,
+.paper.is-editing .oe-field.is-picked {
+  outline: 2px solid #6754e2;
+  outline-offset: 2px;
+}
 /* An empty optional field: offered on the editing paper, absent everywhere else. */
 .oe-optional {
   display: none;

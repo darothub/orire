@@ -1,23 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
+import { CvFieldOpener, type CvFieldRef } from "@/components/templates/CvField";
+import { ReadOnlyCvPreview } from "@/components/templates/PreviewEditing";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useUIStore } from "@/lib/store/uiStore";
 import { TEMPLATES } from "@/components/templates/registry";
-import { analyzeBullet } from "@/lib/cv/coach";
 import { moveAt } from "@/lib/cv/reorder";
-import { blockRows, flaggedBullets, nextBlock, roleOptions, type RoleOption } from "@/lib/v4/studio";
-import { useBulletReview } from "@/lib/ai/useBulletReview";
+import { blockRows, DETAILS_SECTIONS, flaggedBullets, nextBlock } from "@/lib/v4/studio";
 import { useHydrated } from "@/lib/v4/useHydrated";
 import { useShowChange } from "@/lib/v4/useShowChange";
-import { V4_CREATE_HREF, V4_PLAN_HREF } from "@/lib/v4/nav";
+import { V4_CREATE_HREF } from "@/lib/v4/nav";
 import { Toggle } from "@/components/ui/Toggle";
-import { AutoTextarea } from "@/components/editor/AutoTextarea";
 import { V4Paper } from "./V4Paper";
 import { V4CvImport } from "./V4CvImport";
 import { V4ReviewResult } from "./V4ReviewResult";
 import { V4StudioReview } from "./V4StudioReview";
+import { DetailsPanel, PhoneSections, useStudioPhone, type DetailsView } from "./V4StudioDetails";
 
 type MobileTab = "preview" | "blocks" | "coach";
 type PanelTab = "details" | "coach";
@@ -43,6 +43,24 @@ export function V4Studio() {
   const moreRef = useRef<HTMLDialogElement>(null);
   const paperRef = useRef<HTMLElement>(null);
   useShowChange(paperRef);
+  const phone = useStudioPhone();
+  const [details, setDetails] = useState<DetailsView>({ section: "experience" });
+  const [sheet, setSheet] = useState(false);
+  const canOpen = phone || previewEdit;
+
+  const openField = useCallback((field: CvFieldRef) => {
+    setPanelTab("details");
+    setDetails((d) => ({ section: field.section, jump: field, visit: (d.visit ?? 0) + 1 }));
+    if (phone) setSheet(true);
+  }, [phone]);
+  const opener = useMemo(() => (canOpen ? { open: openField, picked: details.jump?.source } : null), [canOpen, openField, details.jump]);
+  /** The page is too small to type on at phone size, so a tap anywhere opens the form for that part. */
+  function tapPaper(e: MouseEvent<HTMLElement>) {
+    if (!phone || !(e.target instanceof Element)) return;
+    const key = e.target.closest("[data-cv-section]")?.getAttribute("data-cv-section");
+    const section = DETAILS_SECTIONS.find((s) => s.key === key)?.key;
+    if (section) openField({ section, entry: e.target.closest("[data-cv-entry]")?.getAttribute("data-cv-entry") ?? undefined });
+  }
 
   const featured = useMemo(() => {
     const top = TEMPLATES.slice(0, FEATURED_TEMPLATES);
@@ -84,7 +102,7 @@ export function V4Studio() {
           </div>
           <V4CvImport />
           <V4StudioReview />
-          <Toggle checked={previewEdit} onChange={setPreviewEdit} label="Live edit" tone="match" />
+          {!phone && <Toggle checked={previewEdit} onChange={setPreviewEdit} label="Live edit" tone="match" />}
         </div>
 
         <V4ReviewResult />
@@ -100,8 +118,12 @@ export function V4Studio() {
         <div className="v4-studio-grid">
           <BlocksRail />
           <section ref={paperRef} className="v4-studio-paper" aria-label="CV preview">
-            <V4Paper cv={cv} templateId={templateId} styled editing={previewEdit} />
-            <div className="v4-mobile-edit"><DetailsPanel /></div>
+            <CvFieldOpener.Provider value={opener}>
+              {phone
+                ? <div className="v4-paper-tap" onClick={tapPaper}><ReadOnlyCvPreview><V4Paper cv={cv} templateId={templateId} styled /></ReadOnlyCvPreview></div>
+                : <V4Paper cv={cv} templateId={templateId} styled editing={previewEdit} />}
+            </CvFieldOpener.Provider>
+            {phone && <div className="v4-mobile-edit"><PhoneSections view={details} open={sheet} onView={(view) => { setDetails(view); setSheet(true); }} onClose={() => setSheet(false)} /></div>}
           </section>
           <aside className="v4-studio-side">
             <div className="v4-seg" role="tablist" aria-label="Side panel">
@@ -111,7 +133,7 @@ export function V4Studio() {
                 </button>
               ))}
             </div>
-            {panelTab === "details" ? <DetailsPanel /> : <CoachPanel />}
+            {panelTab === "coach" ? <CoachPanel /> : !phone && <DetailsPanel view={details} onView={setDetails} />}
           </aside>
         </div>
         <div className="v4-mobile-coach"><CoachPanel /></div>
@@ -169,112 +191,6 @@ function BlocksRail() {
         ))}
       </ul>
     </nav>
-  );
-}
-
-function DetailsPanel() {
-  const cv = useCVStore((s) => s.cv);
-  const roles = useMemo(() => roleOptions(cv), [cv]);
-  const [pick, setPick] = useState<string>("");
-  const current = roles.find((r) => r.id === pick) ?? roles[0];
-  if (!current) return <p className="v4-muted">Add a role or project to edit its bullets here.</p>;
-  return (
-    <div className="v4-details">
-      <div className="v4-chips" role="group" aria-label="Role">
-        {roles.map((r) => (
-          <button key={r.id} type="button" className={`v4-chip${r.id === current.id ? " on" : ""}`} aria-pressed={r.id === current.id} onClick={() => setPick(r.id)}>
-            {r.label}
-          </button>
-        ))}
-      </div>
-      <RoleEditor key={current.id} role={current} />
-    </div>
-  );
-}
-
-function RoleEditor({ role }: { role: RoleOption }) {
-  const exp = useCVStore((s) => s.cv.experience.find((e) => e.id === role.id));
-  const prj = useCVStore((s) => s.cv.projects.find((p) => p.id === role.id));
-  const updateExperience = useCVStore((s) => s.updateExperience);
-  const updateProject = useCVStore((s) => s.updateProject);
-  const setHighlight = useCVStore((s) => s.setHighlight);
-  const setProjectHighlight = useCVStore((s) => s.setProjectHighlight);
-  const addHighlight = useCVStore((s) => s.addHighlight);
-  const addProjectHighlight = useCVStore((s) => s.addProjectHighlight);
-  const removeHighlight = useCVStore((s) => s.removeHighlight);
-  const removeProjectHighlight = useCVStore((s) => s.removeProjectHighlight);
-  const setHighlights = useCVStore((s) => s.setHighlights);
-  const setProjectHighlights = useCVStore((s) => s.setProjectHighlights);
-  const isExp = role.kind === "experience";
-  const bullets = (isExp ? exp?.highlights : prj?.highlights) ?? [];
-
-  const set = (i: number, v: string) => (isExp ? setHighlight(role.id, i, v) : setProjectHighlight(role.id, i, v));
-  const add = () => (isExp ? addHighlight(role.id) : addProjectHighlight(role.id));
-  const remove = (i: number) => (isExp ? removeHighlight(role.id, i) : removeProjectHighlight(role.id, i));
-  const move = (i: number, dir: -1 | 1) => (isExp ? setHighlights(role.id, moveAt(bullets, i, dir)) : setProjectHighlights(role.id, moveAt(bullets, i, dir)));
-
-  return (
-    <div>
-      <div className="v4-role-fields">
-        {isExp && exp ? (
-          <>
-            <label>Role<input value={exp.role} onChange={(e) => updateExperience(role.id, { role: e.target.value })} /></label>
-            <label>Company<input value={exp.company} onChange={(e) => updateExperience(role.id, { company: e.target.value })} /></label>
-            <label>Start<input value={exp.startDate ?? ""} onChange={(e) => updateExperience(role.id, { startDate: e.target.value })} /></label>
-            <label>End<input value={exp.current ? "Present" : exp.endDate ?? ""} disabled={exp.current} onChange={(e) => updateExperience(role.id, { endDate: e.target.value })} /></label>
-            <label className="wide">Location<input value={exp.location ?? ""} onChange={(e) => updateExperience(role.id, { location: e.target.value })} /></label>
-            <label className="v4-role-check wide"><input type="checkbox" checked={!!exp.current} onChange={(e) => updateExperience(role.id, { current: e.target.checked })} />I work here now</label>
-          </>
-        ) : prj ? (
-          <>
-            <label>Project<input value={prj.name} onChange={(e) => updateProject(role.id, { name: e.target.value })} /></label>
-            <label>Your role<input value={prj.role ?? ""} onChange={(e) => updateProject(role.id, { role: e.target.value })} /></label>
-          </>
-        ) : null}
-      </div>
-      <ul className="v4-bullets">
-        {bullets.map((b, i) => (
-          <BulletRow key={`${role.id}-${i}`} value={b} onChange={(v) => set(i, v)} onRemove={() => remove(i)} onUp={i > 0 ? () => move(i, -1) : undefined} onDown={i < bullets.length - 1 ? () => move(i, 1) : undefined} />
-        ))}
-      </ul>
-      <button type="button" className="or-btn" onClick={add}>+ Add bullet</button>
-    </div>
-  );
-}
-
-function BulletRow({ value, onChange, onRemove, onUp, onDown }: { value: string; onChange: (v: string) => void; onRemove: () => void; onUp?: () => void; onDown?: () => void }) {
-  const flags = useMemo(() => analyzeBullet(value), [value]);
-  const { busy, review, err, improve, clearReview } = useBulletReview({ value, flags, onUpgrade: () => undefined });
-  return (
-    <li className="v4-bullet">
-      <AutoTextarea value={value} onChange={(e) => onChange(e.target.value)} aria-label="Bullet" className="v4-bullet-text" />
-      {flags.length > 0 && (
-        <div className="v4-flags">
-          {flags.map((f) => <span key={f.id} className={`v4-flag ${f.severity}`} title={f.hint}>{f.label}</span>)}
-        </div>
-      )}
-      <div className="v4-bullet-actions">
-        <button type="button" className="or-btn" onClick={() => void improve()} disabled={busy || !value.trim()}>{busy ? "Reviewing…" : "Improve"}</button>
-        <button type="button" aria-label="Move bullet up" disabled={!onUp} onClick={onUp}>▲</button>
-        <button type="button" aria-label="Move bullet down" disabled={!onDown} onClick={onDown}>▼</button>
-        <button type="button" aria-label="Remove bullet" onClick={onRemove}>Remove</button>
-      </div>
-      {err && (
-        <p className="v4-muted" role="status">{err} <Link href={V4_PLAN_HREF} className="v4-link">See plans</Link></p>
-      )}
-      {review && (
-        <div className="v4-review" role="status">
-          {review.issues.map((iss, i) => <p key={i}>{iss.message}</p>)}
-          {review.suggestion && (
-            <>
-              <p className="v4-suggest">{review.suggestion}</p>
-              <button type="button" className="or-btn gold" onClick={() => { onChange(review.suggestion); clearReview(); }}>Use this</button>
-            </>
-          )}
-          <button type="button" className="or-btn" onClick={clearReview}>Dismiss</button>
-        </div>
-      )}
-    </li>
   );
 }
 

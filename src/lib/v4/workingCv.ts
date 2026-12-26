@@ -6,7 +6,7 @@ import { useCVStore } from "@/lib/store/cvStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { persistWorkingCV } from "@/lib/store/persistWorkingCV";
 import { useSyncStore } from "@/lib/store/syncStore";
-import { newBuilderCv } from "./cvBuilder";
+import { dropEmptyEntries, newBuilderCv } from "./cvBuilder";
 import { adoptStudioResource, currentScope, fetchCvResource, studioMatches } from "./cvResourceClient";
 
 const SAVE_WAIT_MS = 15_000;
@@ -111,4 +111,11 @@ export async function startNewCv(title: string): Promise<StartCvResult> {
   } catch {
     return "not-opened";
   }
+}
+
+/** Drop rows that were added but never filled in. */
+export function tidyWorkingCv() {
+  const { cv } = useCVStore.getState();
+  const tidy = dropEmptyEntries(cv);
+  if (tidy !== cv) useCVStore.setState({ cv: tidy });
 }
