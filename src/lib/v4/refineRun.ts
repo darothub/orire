@@ -10,6 +10,7 @@ import type { MultiEditPlan } from "./guidedCvEdit";
 import { resolveEvidenceEdit, type EvidencePlan } from "./evidenceScopedEdit";
 import { scopedRewriteValue } from "@/lib/ai/scopedRewrite";
 import { refineScope } from "./copilotTask";
+import { newFigures, type Subject } from "./followUp";
 import { sectionChoiceRequest, sectionResult, type SectionPlan } from "./sectionRewrite";
 import { SECTION_JOB_MAX, sectionChoices } from "@/lib/ai/sectionChoice";
 import { applyReviewed, diffCv, type CvChange } from "@/lib/ai/cvDiff";
@@ -88,20 +89,20 @@ export async function runSectionRewrite(plan: SectionPlan, jobDescription: strin
  * spends one refine and mints the run token /api/ai/refine requires, then the
  * result is fact-grounded and diffed against the CV as it was when Refine ran.
  */
-export async function runRefine(before: CVData, jobDescription: string, guidance?: TaskGuidance, origin = "Copilot", actorId?: string, chosen?: EvidencePlan): Promise<RefineOutcome> {
+export async function runRefine(before: CVData, jobDescription: string, guidance?: TaskGuidance, origin = "Copilot", actorId?: string, chosen?: EvidencePlan, subject?: Subject): Promise<RefineOutcome> {
   if (isRunActive("v4-refine")) return { kind: "stopped", message: "A Refine run is already in progress. Wait for it to finish." };
   return sharedRun<RefineOutcome>("v4-refine", origin, async () => {
     try {
       const check = accountCheck();
       if (actorId && (!check.account.ready || check.account.userId !== actorId)) return ACCOUNT_CHANGED;
-      const targeted = chosen ?? resolveEvidenceEdit(before, guidance?.instruction ?? "");
+      const targeted = chosen ?? (subject ? { kind: "none" as const } : resolveEvidenceEdit(before, guidance?.instruction ?? ""));
       if (targeted.kind === "clarify") return { kind: "stopped", message: targeted.message };
       if (targeted.kind !== "edit" && /^(?:please |can you |could you )?(?:add|append|insert|delete|remove|move|merge|create|deduplicate)\b/i.test(guidance?.instruction ?? "")) {
         return { kind: "stopped", message: "For an addition or removal, specify the exact entry and wording in Copilot or use the Studio editor. No existing content was changed." };
       }
-      const focus = targeted.kind === "edit" ? { kind: "general" as const } : resolveBulletScope(before, guidance?.instruction ?? "", guidance?.previousInstruction);
-      if (focus.kind === "clarify") return { kind: "stopped", message: "Please identify one bullet by its exact text, or name the employer or project and bullet number. To add a bullet, provide its exact wording in Copilot: Add bullet to Employer: your wording." };
-      const scope = targeted.kind === "edit" || focus.kind === "bullet" ? undefined : refineScope(before, guidance);
+      const focus = targeted.kind === "edit" ? { kind: "general" as const } : subject ? resolveBulletScope(before, subject.source) : resolveBulletScope(before, guidance?.instruction ?? "", guidance?.previousInstruction);
+      if (focus.kind === "clarify" && !subject) return { kind: "stopped", message: "Please identify one bullet by its exact text, or name the employer or project and bullet number. To add a bullet, provide its exact wording in Copilot: Add bullet to Employer: your wording." };
+      const scope = targeted.kind === "edit" || focus.kind === "bullet" ? undefined : subject?.scope ?? refineScope(before, guidance);
       const input = focus.kind === "bullet" ? focusedBulletInput(before, focus.target) : before;
       const task = focus.kind === "bullet" ? { instruction: `Rewrite only the isolated bullet at ${focus.target.section} ref ${focus.target.ref}. Return exactly one highlight for that entry, using only its existing facts and substantive words. ` + (guidance?.instruction ?? "").slice(0, 700) } : guidance;
       if (scope?.size === 0) return { kind: "stopped", message: "Which section should I refine? Name a summary, headline, skill section, employer or project from your CV." };
@@ -134,6 +135,10 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
         } : { kind: "none", message: "No safe single-bullet rewrite was returned. Your existing bullets are unchanged." };
       }
       const candidate = factGround(before, applyRefinePatch(before, patch)).cv;
+      if (subject) {
+        const added = newFigures(before, `${candidate.basics.title ?? ""}\n${candidate.basics.summary ?? ""}`);
+        if (added.length) return { kind: "none", message: `The rewrite added a figure that isn't in your CV (${added.join(", ")}), so I discarded it. Your CV is unchanged.` };
+      }
       const outside = scope ? diffCv(before, candidate).filter(change => !scope.has(change.id)) : [];
       const after = scope ? applyReviewed(before, candidate, outside.map(c => c.id)) : candidate;
       const changes = diffCv(before, after);

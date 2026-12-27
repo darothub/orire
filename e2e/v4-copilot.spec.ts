@@ -3379,4 +3379,69 @@ test.describe("v4 Copilot CV choice", () => {
     expected.experience[2].highlights = [offered[2][1], offered[2][0], "Tuned Java services."];
     await expect.poll(read).toEqual(expected);
   });
+
+  test("“Do that” rewrites the summary under discussion, not the bullets refined earlier", async ({ page, db, e2eUser }, testInfo) => {
+    const cv = structuredClone(sampleCV);
+    cv.basics.summary = "Backend engineer working with Kotlin, Java and Spring Boot.";
+    cv.experience = [{ id: "f1", company: "Northwind", role: "Senior Software Engineer", highlights: ["Led API design reviews."] }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const read = async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data;
+    const advice = "It is solid for a senior profile. For Staff, I'd emphasize architecture influence. If you want, I can help rewrite it to sound more Staff-level.";
+    const chats: string[] = [];
+    await page.route("**/api/occ/chat", async route => {
+      chats.push(route.request().postDataJSON().message);
+      await route.fulfill({ json: interpret ? { kind: "answer", transition: "start", text: advice } : { reply: advice } });
+    });
+    const summary = "Backend engineer who guides API design across Kotlin, Java and Spring Boot services.";
+    let wording = summary;
+    const refines: { section?: { groups: unknown[] }; guidance?: { instruction: string } }[] = [];
+    await page.route("**/api/ai/refine", async route => {
+      const body = route.request().postDataJSON();
+      refines.push(body);
+      // The model oversteps on purpose: it also rewrites the bullets.
+      await route.fulfill({ json: { ok: true, raw: JSON.stringify(body.section
+        ? { groups: body.section.groups.map(() => ({ keep: ["n1", "c1"], reason: "Clear results." })) }
+        : { summary: wording, experience: [{ ref: 0, highlights: ["Rewrote the bullets again."] }] }) } });
+    });
+    await openAt(page);
+    await suggested(page).click();
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    await expect(thread(page)).toContainText("Section rewrite");
+    await composer(page).fill("What do you think about the summary for a Staff Backend Engineer?");
+    await composer(page).press("Enter");
+    await expect(thread(page)).toContainText("more Staff-level");
+    const go = async () => {
+      await composer(page).fill("Do that");
+      await composer(page).press("Enter");
+      if (!interpret) return;
+      await expect(thread(page)).toContainText("I’ll rewrite only your summary.");
+      await page.getByRole("button", { name: "Rewrite your summary · 1 refine", exact: true }).click();
+    };
+    await go();
+    await expect(thread(page)).toContainText("Rewriting only your summary.");
+    await expect(thread(page)).toContainText("Refine — suggested edits");
+    await expect(page.locator(".or-diff__new").last()).toHaveText(summary);
+    await expect(thread(page)).not.toContainText("Rewrote the bullets again.");
+    expect(chats).toHaveLength(1);
+    expect(refines).toHaveLength(2);
+    expect(refines[1].guidance?.instruction).toContain("Rewrite only your summary.");
+    expect(refines[1].guidance?.instruction).not.toContain("bulletins");
+    await testInfo.attach("follow-up-summary-only", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    expect(await read()).toEqual(cv);
+    await page.getByRole("button", { name: "Apply 1 change", exact: true }).last().click();
+    await page.getByRole("button", { name: "Approve and update Studio" }).click();
+    await expect.poll(read).toEqual({ ...cv, basics: { ...cv.basics, summary } });
+
+    // A figure the CV never mentions is discarded, not offered for review.
+    wording = "Backend engineer who guides 4500 engineers.";
+    await composer(page).fill("Is the summary strong enough now?");
+    await composer(page).press("Enter");
+    await expect.poll(() => chats.length).toBe(2);
+    await expect(thread(page).getByText(advice)).toHaveCount(2);
+    await go();
+    await expect(thread(page)).toContainText("added a figure that isn't in your CV (4500)");
+    await expect.poll(read).toEqual({ ...cv, basics: { ...cv.basics, summary } });
+  });
 });
