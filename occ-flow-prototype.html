@@ -280,10 +280,10 @@ const SEED = {
   contact:"Lisbon · amara.okafor@email.com · github.com/amarao",
   summary:"Backend engineer with 6 years building services for payments and fintech teams. Comfortable across the stack, from APIs to data.",
   exp:[
-    { company:"Mastercard", role:"Backend Engineer", when:"2022–now", bullets:[
-      "Worked on authentication services for the payments team.",
+    { company:"Northwind", role:"Backend Engineer", when:"2022–now", bullets:[
+      "Worked on booking services for the deliveries team.",
       "Built APIs used by internal teams." ] },
-    { company:"Moofwd", role:"Android Engineer", when:"2018–2022", bullets:[
+    { company:"Contoso", role:"Android Engineer", when:"2018–2022", bullets:[
       "Led Android app development for several clients." ] },
   ],
   skills:["Java","Kotlin","REST","Git"],
@@ -291,16 +291,16 @@ const SEED = {
 const ROLE = "Senior Backend Engineer · Payments platform";
 const SUGS = [
   { id:"s1", req:"Event-driven / Kafka", kind:"sup", exp:0, bi:0,
-    old:"Worked on authentication services for the payments team.",
-    neo:"Built Kafka-based, event-driven authentication services for the payments platform, handling high-volume auth events.",
+    old:"Worked on booking services for the deliveries team.",
+    neo:"Built Kafka-based, event-driven booking services for the deliveries platform, handling high-volume booking events.",
     why:"Reorders and clarifies your existing work — no new facts. Adds the role's exact terms.", adds:["Kafka","Event-driven"] },
   { id:"s2", req:"APIs backed by PostgreSQL", kind:"sup", exp:0, bi:1,
     old:"Built APIs used by internal teams.",
-    neo:"Designed and shipped REST APIs backed by PostgreSQL for internal payment teams.",
+    neo:"Designed and shipped REST APIs backed by PostgreSQL for internal delivery teams.",
     why:"Clarifies scope using terms from your CV. Verify PostgreSQL before saving.", adds:["PostgreSQL"] },
   { id:"s3", req:"Kubernetes / CI/CD", kind:"need", exp:0, bi:null,
     q:"Have you deployed services on Kubernetes with CI/CD? Add it in your words:",
-    placeholder:"e.g. Deployed auth services on Kubernetes via GitHub Actions CI/CD", adds:["Kubernetes","CI/CD"] },
+    placeholder:"e.g. Deployed booking services on Kubernetes via GitHub Actions CI/CD", adds:["Kubernetes","CI/CD"] },
 ];
 
 const AGENTS = [
@@ -454,7 +454,7 @@ function stepCover(){
   user("Draft a cover letter");
   card("Cover letter", "grounded draft",
     `<p class="summary">Drafted from your <b>working draft</b> and the JD — every claim traces to a bullet you kept.</p>
-     <div style="font-size:12px;line-height:1.6;color:var(--ink-soft);border-left:2px solid var(--violet);padding-left:12px">Dear Hiring Team,<br><br>I'm applying for the Senior Backend Engineer role on your payments platform. At Mastercard I built Kafka-based, event-driven authentication services handling high-volume auth events, and shipped PostgreSQL-backed APIs for internal payment teams…</div>
+     <div style="font-size:12px;line-height:1.6;color:var(--ink-soft);border-left:2px solid var(--violet);padding-left:12px">Dear Hiring Team,<br><br>I'm applying for the Senior Backend Engineer role on your payments platform. At Northwind I built Kafka-based, event-driven booking services handling high-volume booking events, and shipped PostgreSQL-backed APIs for internal delivery teams…</div>
      <div class="row"><button class="btn btn-ghost btn-sm" onclick="bot('Opened in the editor (prototype).')">Open in editor</button></div>
      <p class="disc">Grounded in your draft — no invented employers, metrics or skills.</p>`);
   setNext("Save this version", stepSave);

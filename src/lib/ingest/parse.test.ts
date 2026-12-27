@@ -153,43 +153,43 @@ describe("parseCVText — dates on their own line", () => {
 ${header}
 • Led the Android rewrite
 • Cut crash rate
-Software Engineer · Decagon
-October 2019 – February 2022
-• Built payment apps
+Software Engineer · Tailspin
+April 2018 – January 2021
+• Built delivery apps
 EDUCATION
-BSC · Statistics · Federal University of Agriculture
-2010 – 2014`;
+BSC · Geography · Example University
+2011 – 2015`;
 
   it("keeps a title and a date line below it in one entry", () => {
-    const { experience } = parseCVText(body("Senior Engineer · Mobica\nSeptember 2022 – Jan 2025"));
+    const { experience } = parseCVText(body("Senior Engineer · Fabrikam\nMarch 2021 – Aug 2024"));
     expect(experience).toHaveLength(2);
-    expect(experience[0].company).toBe("Mobica");
+    expect(experience[0].company).toBe("Fabrikam");
     expect(experience[0].highlights).toHaveLength(2);
-    expect(experience[0].startDate).toBe("September 2022");
-    expect(experience[1].company).toBe("Decagon");
-    expect(experience[1].highlights).toEqual(["Built payment apps"]);
+    expect(experience[0].startDate).toBe("March 2021");
+    expect(experience[1].company).toBe("Tailspin");
+    expect(experience[1].highlights).toEqual(["Built delivery apps"]);
   });
 
   it("keeps a date line followed by the title in one entry", () => {
-    const { experience } = parseCVText(body("September 2022 – Jan 2025\nSenior Engineer · Mobica"));
+    const { experience } = parseCVText(body("March 2021 – Aug 2024\nSenior Engineer · Fabrikam"));
     expect(experience).toHaveLength(2);
-    expect(experience[0].company).toBe("Mobica");
+    expect(experience[0].company).toBe("Fabrikam");
     expect(experience[0].highlights).toHaveLength(2);
   });
 });
 
 describe("parseCVText — dates with a comma after the month", () => {
-  it("reads 'Oct., 2025 – Present' as a date range", () => {
+  it("reads 'Nov., 2024 – Present' as a date range", () => {
     const { experience } = parseCVText(`EXPERIENCE
-Senior Engineer @ Mastercard · Porto, Portugal
-Oct., 2025 – Present
-• Built authentication services
-Engineer @ Mobica
-Sept., 2022 – Jan., 2025
-• Shipped Android features`);
-    expect(experience.map((e) => e.company)).toEqual(["Mastercard, Porto, Portugal", "Mobica"]);
+Senior Engineer @ Northwind · Lyon, France
+Nov., 2024 – Present
+• Built booking services
+Engineer @ Fabrikam
+Sept., 2021 – Aug., 2024
+• Shipped mobile features`);
+    expect(experience.map((e) => e.company)).toEqual(["Northwind, Lyon, France", "Fabrikam"]);
     expect(experience[0].current).toBe(true);
-    expect(experience[1].highlights).toEqual(["Shipped Android features"]);
+    expect(experience[1].highlights).toEqual(["Shipped mobile features"]);
   });
 });
 

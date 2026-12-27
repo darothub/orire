@@ -55,7 +55,7 @@ it("keeps proposal context and full indexed CV separate from user evidence", asy
 });
 
 it("accepts the user's words with a missing plural, but no new facts, figures or units", () => {
-  const source = ["supporting millions of user as SaaS application, 225 ms over 50 runs"];
+  const source = ["supporting millions of user as SaaS application, 310 ms over 40 runs"];
   for (const value of ["millions of users", "millions of user", "SaaS applications"]) expect(userSupplied(value, source)).toBe(true);
   for (const value of ["billions of users", "millions of paying users", "users of millions", "22 ms", "500 runs", " "]) {
     expect(userSupplied(value, source)).toBe(false);
@@ -63,8 +63,8 @@ it("accepts the user's words with a missing plural, but no new facts, figures or
 });
 
 it("takes the wording for a short answer from the earlier turn", () => {
-  const result = { kind: "edit", transition: "continue", operations: [{ ...op, name: "Mobica", from: "1000 users", value: "millions of users" }] };
-  const turns = ["Improve bullet 1 at Mobica to capture it as supporting millions of user"];
+  const result = { kind: "edit", transition: "continue", operations: [{ ...op, name: "Fabrikam", from: "1000 users", value: "millions of users" }] };
+  const turns = ["Improve bullet 1 at Fabrikam to capture it as supporting millions of user"];
   expect(parseIntentResult(JSON.stringify(result), "Replace it", turns)).toEqual(result);
   expect(parseIntentResult(JSON.stringify(result), "Replace it")).toBeNull();
 });

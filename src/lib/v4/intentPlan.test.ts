@@ -7,15 +7,15 @@ import { previewScopedEdit } from "./scopedRefine";
 function fixture() {
   const cv = blankCV();
   cv.basics.email = "private@example.test";
-  cv.experience = [{ id: "a", company: "Mastercard", role: "Engineer", highlights: [
-    "Designed an order pipeline.", "Engineered workflows by benchmarking 225 ms across 50 executions.",
+  cv.experience = [{ id: "a", company: "Northwind", role: "Engineer", highlights: [
+    "Designed an order pipeline.", "Engineered workflows by benchmarking 310 ms across 40 executions.",
   ] }];
   return cv;
 }
-const operation = { section: "experience", name: "Mastercard", position: 2, action: "replace",
-  from: "benchmarking 225 ms across 50 executions", value: "Reduced latency by 32%." } as const;
+const operation = { section: "experience", name: "Northwind", position: 2, action: "replace",
+  from: "benchmarking 310 ms across 40 executions", value: "Reduced latency by 27%." } as const;
 const request: EditRequest = { transition: "start", kind: "edit", operations: [operation] };
-const message = "Under Mastercard use Reduced latency by 32%. instead of benchmarking 225 ms across 50 executions";
+const message = "Under Northwind use Reduced latency by 27%. instead of benchmarking 310 ms across 40 executions";
 
 describe("interpreted edits", () => {
   it("revises a proposal against its original snapshot without editing siblings", () => {
@@ -25,9 +25,9 @@ describe("interpreted edits", () => {
     const [step] = result.plan.steps;
     if (!("edit" in step)) throw Error("Expected exact edit");
     const proposal = previewScopedEdit(cv, step.edit)!;
-    expect(proposal.experience[0].highlights).toEqual(["Designed an order pipeline.", "Engineered workflows and reduced latency by 32%."]);
-    expect(taskContext({ turns: [message], request, proposal, proposed: [proposal.experience[0].highlights[1]] })).toContain("reduced latency by 32%");
-    const correction = { ...operation, from: "32%", value: "31%" };
+    expect(proposal.experience[0].highlights).toEqual(["Designed an order pipeline.", "Engineered workflows and reduced latency by 27%."]);
+    expect(taskContext({ turns: [message], request, proposal, proposed: [proposal.experience[0].highlights[1]] })).toContain("reduced latency by 27%");
+    const correction = { ...operation, from: "27%", value: "31%" };
     const updated = planIntent(cv, { ...request, transition: "correct", operations: [correction] }, [message, "Actually 31%"], proposal);
     expect(updated).toMatchObject({ plan: { paid: 0, steps: [{ edit: {
       expectedValue: cv.experience[0].highlights[1], value: "Engineered workflows and reduced latency by 31%.",
@@ -42,7 +42,7 @@ describe("interpreted edits", () => {
     const cv = fixture();
     expect(planIntent(cv, request, [message + " in bullet 1"])).toHaveProperty("error");
     expect(planIntent(cv, request, [message + " Designed an order pipeline."])).toHaveProperty("error");
-    expect(planIntent(cv, request, ["Mastercard: do that"])).toHaveProperty("error");
+    expect(planIntent(cv, request, ["Northwind: do that"])).toHaveProperty("error");
     expect(planIntent(cv, { ...request, operations: [operation, operation] }, [message])).toHaveProperty("error");
     cv.experience.push({ ...cv.experience[0], id: "b" });
     expect(planIntent(cv, request, [message])).toHaveProperty("error");
@@ -51,65 +51,65 @@ describe("interpreted edits", () => {
   it("keeps contact fields out of the index and routes generated wording to paid Refine", () => {
     const cv = fixture();
     expect(intentIndex(cv, message)).not.toContain(cv.basics.email);
-    const result = planIntent(cv, { ...request, operations: [{ section: "experience", name: "Mastercard", position: 2, action: "rewrite" }] }, ["Shorten the second Mastercard bullet"]);
+    const result = planIntent(cv, { ...request, operations: [{ section: "experience", name: "Northwind", position: 2, action: "rewrite" }] }, ["Shorten the second Northwind bullet"]);
     expect(result).toMatchObject({ plan: { paid: 1, steps: [{ plan: { request: { mode: "polish", evidence: cv.experience[0].highlights[1] } } }] } });
   });
 
   it("rejects dropping qualifications, changing units or inventing facts during polishing", () => {
-    const input = { mode: "polish", evidence: "We targeted 32% and measured 12% over 50 executions.", instruction: "Shorten" } as const;
+    const input = { mode: "polish", evidence: "We targeted 27% and measured 12% over 40 executions.", instruction: "Shorten" } as const;
     const check = (value: string) => scopedRewriteValue(input, JSON.stringify({ value }));
-    expect(check("Targeted 32% and measured 12% over 50 executions.")).toBeTruthy();
-    expect(check("Measured 32% and 12% over 50 executions.")).toBeNull();
-    expect(check("Targeted 32% and measured 12% over 50 ms.")).toBeNull();
-    expect(check("Targeted 32% and measured 15% over 50 executions.")).toBeNull();
+    expect(check("Targeted 27% and measured 12% over 40 executions.")).toBeTruthy();
+    expect(check("Measured 27% and 12% over 40 executions.")).toBeNull();
+    expect(check("Targeted 27% and measured 12% over 50 ms.")).toBeNull();
+    expect(check("Targeted 27% and measured 15% over 40 executions.")).toBeNull();
   });
 });
 
-describe("answers to a clarification (Mobica, 25 December)", () => {
-  const first = "Improve the second bulletin under Mobica experience to capture the application as supporting millions of user as SaaS application";
+describe("answers to a clarification about a figure", () => {
+  const first = "Improve the second bulletin under Fabrikam experience to capture the application as supporting millions of user as SaaS application";
   const full = "Replace it with support for millions of users";
-  const swap = { section: "experience", name: "Mobica", position: 2, action: "replace", from: "1000 users", value: "millions of users" } as const;
+  const swap = { section: "experience", name: "Fabrikam", position: 2, action: "replace", from: "1000 users", value: "millions of users" } as const;
   const edit = (transition: EditRequest["transition"], op: EditRequest["operations"][number] = swap): EditRequest => ({ kind: "edit", transition, operations: [op] });
-  const mobica = () => {
+  const fabrikam = () => {
     const cv = fixture();
-    cv.experience.push({ id: "m", company: "Mobica", role: "Engineer", highlights: ["Built reports.", "Built a mobile application serving 1000 users."] });
+    cv.experience.push({ id: "m", company: "Fabrikam", role: "Engineer", highlights: ["Built reports.", "Built a mobile application serving 1000 users."] });
     return cv;
   };
-  const task: IntentTask = { turns: [first], question: "For Mobica bullet 2, keep 1000 users or replace it?" };
+  const task: IntentTask = { turns: [first], question: "For Fabrikam bullet 2, keep 1000 users or replace it?" };
 
   it("keeps showing the bullet when the answer does not repeat the employer", () => {
-    expect(intentIndex(mobica(), "Replace it", task.turns)).toContain("2: Built a mobile application serving 1000 users.");
-    expect(intentIndex(mobica(), "Replace it")).not.toContain("1000 users");
+    expect(intentIndex(fabrikam(), "Replace it", task.turns)).toContain("2: Built a mobile application serving 1000 users.");
+    expect(intentIndex(fabrikam(), "Replace it")).not.toContain("1000 users");
   });
 
   it("completes the edit from a two-word answer", () => {
-    expect(planIntent(mobica(), edit("continue"), [first, "Replace it"])).toMatchObject({ plan: { paid: 0, steps: [{ edit: {
+    expect(planIntent(fabrikam(), edit("continue"), [first, "Replace it"])).toMatchObject({ plan: { paid: 0, steps: [{ edit: {
       entryId: "m", index: 1, value: "Built a mobile application serving millions of users.",
     } }] } });
   });
 
   it("keeps the open task when an answer is mislabelled as a new request", () => {
-    const cv = mobica();
+    const cv = fabrikam();
     expect(continuedTask(cv, task, edit("start"), full)).toBe(task);
     expect(planIntent(cv, edit("start"), [...task.turns, full])).toHaveProperty("plan");
-    expect(continuedTask(cv, task, { kind: "clarify", transition: "start", text: "For Mobica bullet 2, keep or replace?" }, "Replace it")).toBe(task);
+    expect(continuedTask(cv, task, { kind: "clarify", transition: "start", text: "For Fabrikam bullet 2, keep or replace?" }, "Replace it")).toBe(task);
   });
 
   it("does not carry an open task into a new request, or past a proposal", () => {
-    const cv = mobica();
-    const other = edit("start", { ...swap, name: "Mastercard" });
-    expect(continuedTask(cv, task, other, "Change Mastercard bullet 2")).toBeNull();
-    expect(continuedTask(cv, task, edit("start"), "Change Mobica bullet 2")).toBeNull();
+    const cv = fabrikam();
+    const other = edit("start", { ...swap, name: "Northwind" });
+    expect(continuedTask(cv, task, other, "Change Northwind bullet 2")).toBeNull();
+    expect(continuedTask(cv, task, edit("start"), "Change Fabrikam bullet 2")).toBeNull();
     expect(continuedTask(cv, task, { kind: "tool", transition: "start", tool: "cover" }, "Write a letter")).toBeNull();
     expect(continuedTask(cv, { ...task, proposal: cv }, edit("start"), full)).toBeNull();
     expect(continuedTask(cv, { turns: [first] }, edit("start"), full)).toBeNull();
   });
 
   it("explains what did not match", () => {
-    const cv = mobica();
+    const cv = fabrikam();
     const error = (op: object) => planIntent(cv, edit("continue", { ...swap, ...op }), [first, full]);
     expect(error({ from: "5000 users" })).toEqual({ error: expect.stringContaining("Built a mobile application serving 1000 users.") });
-    expect(error({ position: 7 })).toEqual({ error: expect.stringContaining("Mobica has 2 bullets") });
+    expect(error({ position: 7 })).toEqual({ error: expect.stringContaining("Fabrikam has 2 bullets") });
     cv.experience.push({ ...cv.experience[1], id: "n", role: "Lead" });
     expect(error({})).toEqual({ error: expect.stringContaining("Engineer, Lead") });
   });

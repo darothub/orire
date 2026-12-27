@@ -2051,7 +2051,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         if (evidence.kind === "clarify") return sayBot(evidence.message);
         if (evidence.kind === "edit") return void runRefine(guidanceFor(intent, text, previous));
         const explicit = explicitCvEdit(draft, text);
-        if (explicit.kind === "clarify") return sayBot(explicit.message ?? "Identify exactly one CV entry and provide the required details. Examples: Add bullet to Mastercard: your achievement; Add education: University | BSc; Remove bullet 2 from Mastercard; Deduplicate skills in Backend.");
+        if (explicit.kind === "clarify") return sayBot(explicit.message ?? "Identify exactly one CV entry and provide the required details. Examples: Add bullet to Acme: your achievement; Add education: University | BSc; Remove bullet 2 from Acme; Deduplicate skills in Backend.");
         if (explicit.kind === "edit") {
           const after = previewScopedEdit(draft, explicit.edit);
           if (!after) return sayBot("That edit did not match the current CV or would make no change.");

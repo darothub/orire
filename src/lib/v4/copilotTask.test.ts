@@ -5,7 +5,7 @@ import type { CVData } from "@/lib/cv/schema";
 import { classify, guidanceFor, jobReadContext, missingDocument, refineScope, sameWorkingCv, shouldChooseCv, studioRequest } from "./copilotTask";
 import { feedbackRequest, questionRequest } from "./interview";
 
-const cv = { experience: [{ company: "Mastercard" }, { company: "Acme Ltd" }], projects: [{ name: "Orire" }] } as unknown as CVData;
+const cv = { experience: [{ company: "Northwind" }, { company: "Acme Ltd" }], projects: [{ name: "Orire" }] } as unknown as CVData;
 
 describe("Copilot instructions", () => {
   it.each([
@@ -20,9 +20,9 @@ describe("Copilot instructions", () => {
 
   it.each([
     ["Only improve my professional summary. Do not modify my work experience.", ["summary"]],
-    ["Only rewrite my summary to highlight my Mastercard experience and skills", ["summary"]],
+    ["Only rewrite my summary to highlight my Northwind experience and skills", ["summary"]],
     ["Only UnknownCorp experience", []],
-    ["Only my Mastercard experience", ["exp:0"]],
+    ["Only my Northwind experience", ["exp:0"]],
     ["Only my Acme experience", ["exp:1"]],
     ["Only my UnknownCorp experience", []],
     ["Only education", []],

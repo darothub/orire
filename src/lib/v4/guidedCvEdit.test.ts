@@ -35,11 +35,11 @@ describe("guided structured editing", () => {
   it("reviews multiple cross-entry candidate pairs without deleting facts", () => {
     const cv = fixture();
     cv.experience[0].highlights = [
-      "Optimized Kafka consumer batching and caching to reduce payment latency.",
+      "Optimized image request batching and caching to reduce page latency.",
       "Created dashboards and alerting for critical healthcare services.",
     ];
     cv.experience[1].highlights = [
-      "Reduced payment latency by optimizing Kafka consumer batching and caching.",
+      "Reduced page latency by optimizing image request batching and caching.",
       "Created dashboards and alerting for critical healthcare services.",
     ];
     const result = startGuidedEdit(cv, "Find similar achievements across entries");
@@ -58,8 +58,8 @@ describe("guided structured editing", () => {
   });
   it("requires explicit selection for cross-entry duplicate suggestions", () => {
     const cv = fixture();
-    cv.experience[0].highlights = ["Optimized Kafka consumer batching and caching to reduce payment latency."];
-    cv.experience[1].highlights = ["Reduced payment latency by optimizing Kafka consumer batching and caching."];
+    cv.experience[0].highlights = ["Optimized image request batching and caching to reduce page latency."];
+    cv.experience[1].highlights = ["Reduced page latency by optimizing image request batching and caching."];
     const start = startGuidedEdit(cv, "Find similar achievements across entries");
     if (start.kind !== "guided" || start.state.phase !== "choose") throw Error("Expected cross-entry choices");
     expect(start.state.choices).toHaveLength(2);

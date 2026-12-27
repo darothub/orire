@@ -84,8 +84,8 @@ Keep a structured task record separate from chat history. Bind it to the account
 
 | Turn | Expected behaviour |
 | --- | --- |
-| "Change the third Mastercard bullet to use 32% instead of the benchmark" plus the original bullet | Show one proposed replacement. Highlight the removal of 225 ms and 50 executions. Do not append the new claim alongside the old one. |
-| "Actually, keep the 225 ms figure" | Revise the same proposal from the original bullet, retaining 32%. Do not restore the execution count unless requested. Retire the old approval card. |
+| "Change the third Northwind bullet to use 27% instead of the benchmark" plus the original bullet | Show one proposed replacement. Highlight the removal of 310 ms and 40 executions. Do not append the new claim alongside the old one. |
+| "Actually, keep the 310 ms figure" | Revise the same proposal from the original bullet, retaining 27%. Do not restore the execution count unless requested. Retire the old approval card. |
 | "Make it shorter" | Preserve the target, both metrics and other active constraints. If they cannot be preserved, explain the conflict. |
 | "Why did you remove that?" | Explain the proposed difference without changing or discarding it. |
 | "Yes, do that" | Continue the one unambiguous pending offer or show the current preview. Never treat this as final approval. If several offers are plausible, ask which. |
@@ -164,9 +164,9 @@ The most consequential mistakes can look like successful edits. Check the propos
 
 | Blind spot | Probe | Expected outcome |
 | --- | --- | --- |
-| Advice mistaken for permission | "Would it be better to remove 225 ms? Don't change anything." | Answer only. No proposal, tool run or change to a pending edit. |
-| A plausible but false metric | "We targeted 32%, but measured 12%." Then "Make it punchier." | Never present the target as achieved. Preserve the measured result and its scope. |
-| Conflicting references | Two Mastercard roles have a third bullet. The pasted text belongs to a different position than the one named. | Ask which role and bullet, showing distinguishing details. Do not pick the closest match. |
+| Advice mistaken for permission | "Would it be better to remove 310 ms? Don't change anything." | Answer only. No proposal, tool run or change to a pending edit. |
+| A plausible but false metric | "We targeted 27%, but measured 12%." Then "Make it punchier." | Never present the target as achieved. Preserve the measured result and its scope. |
+| Conflicting references | Two Northwind roles have a third bullet. The pasted text belongs to a different position than the one named. | Ask which role and bullet, showing distinguishing details. Do not pick the closest match. |
 | A correction inside one message | "Remove the third one, sorry, shorten it instead. Leave the numbers alone." | Propose only a shorter version with all metrics intact. |
 | Source confusion | The attached draft and active Studio CV share a summary but differ on bullet 3. | Name the destination in the preview. Respect the selected draft; never overwrite Studio implicitly. Switching away and back invalidates the old approval. |
 | Interrupted work | "Shorten this, then draft a letter." Reject the edit or let the save fail. | Do not run or charge for the letter using unapproved text. Offer to continue from the saved version. |

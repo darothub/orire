@@ -93,10 +93,10 @@ it("refunds malformed replies, upstream input errors and unexpected exceptions w
 
 it("exercises the same parser and meter for keyless edit, clarification, answer and tool fixtures", async () => {
   vi.stubEnv("ORIRE_FAKE_AI", "1");
-  const cv = "experience: Mastercard (Engineer), 3 items\n3: Led reviews.";
-  const swap = await send({ cv, message: 'The bulletin 3 below under Mastercard should include "Ran" instead of "Led"' });
+  const cv = "experience: Northwind (Engineer), 3 items\n3: Led reviews.";
+  const swap = await send({ cv, message: 'The bulletin 3 below under Northwind should include "Ran" instead of "Led"' });
   expect(await swap.json()).toMatchObject({ kind: "edit", operations: [{ action: "replace", position: 3, from: "Led", value: "Ran" }] });
-  const augment = await send({ cv, message: 'Change the Mastercard bullet to include "32% faster"\n\nLed reviews.' });
+  const augment = await send({ cv, message: 'Change the Northwind bullet to include "32% faster"\n\nLed reviews.' });
   expect(await augment.json()).toMatchObject({ kind: "edit", operations: [{ action: "augment", from: "Led reviews.", value: "32% faster" }] });
   expect(await (await send({ message: "Improve that bullet" })).json()).toMatchObject({ kind: "clarify" });
   expect(await (await send({ message: "Cancel" })).json()).toMatchObject({ kind: "answer", transition: "cancel" });

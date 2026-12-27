@@ -10,7 +10,7 @@ the existing shared Refine runner and Copilot approval flow.
 
 - In Copilot or Studio Refine, identify the bullet by complete quoted text
   or a unique employer/project and a one-based bullet number (e.g. "Improve
-  Mastercard bullet 2"). Unknown, ambiguous, or multi-bullet targets stop
+  Northwind bullet 2"). Unknown, ambiguous, or multi-bullet targets stop
   before AI authorization rather than falling back to whole-CV refinement.
 - Send only the selected entry's target highlight in its highlight list.
   Accept exactly one rewrite for that entry, guard its evidence words and
@@ -20,7 +20,7 @@ the existing shared Refine runner and Copilot approval flow.
   accuracy.
 - Existing broad Refine remains a separate explicit workflow. No automatic
   removal or replacement of siblings for a single-item proposal.
-- Copilot accepts user-authored additions ("Add bullet to Mastercard: ..."
+- Copilot accepts user-authored additions ("Add bullet to Northwind: ..."
   or "Add skill to Backend: Kotlin") and corrections to named existing
   entries ("Set education University degree to MSc", "Set project Orire
   role to Founder", "Set certification Cloud Practitioner issuer to AWS").
