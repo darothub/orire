@@ -9,7 +9,7 @@ import { resolveEvidenceEdit } from "./evidenceScopedEdit";
 function fixture() {
   const cv = blankCV();
   cv.experience = [
-    { id: "e1", company: "Mastercard", role: "Engineer", highlights: ["Built reports for customers using SQL.", "Developed payment services using Java."] },
+    { id: "e1", company: "Northwind", role: "Engineer", highlights: ["Built reports for customers using SQL.", "Developed payment services using Java."] },
     { id: "e2", company: "Acme", role: "Engineer", highlights: ["Delivered mobile software."] },
   ];
   cv.projects = [{ id: "p1", name: "Orire", highlights: ["Built a CV editor.", "Improved search quality."] }];
@@ -20,20 +20,20 @@ function fixture() {
 }
 
 describe("single-item Refine", () => {
-  it.each(["Improve the second bullet at Mastercard", "Improve Mastercard bullet 2", 'Improve this bulletin: Developed payment services using Java.', 'Rewrite the bullet "Developed payment services using Java."'])("targets %s without guessing", text => {
+  it.each(["Improve the second bullet at Northwind", "Improve Northwind bullet 2", 'Improve this bulletin: Developed payment services using Java.', 'Rewrite the bullet "Developed payment services using Java."'])("targets %s without guessing", text => {
     const cv = fixture();
     expect(classify(text)).toBe("refine");
     const scope = resolveBulletScope(cv, text);
     expect(scope).toMatchObject({ kind: "bullet", target: { section: "experience", entryId: "e1", index: 1, expectedValue: cv.experience[0].highlights[1] } });
   });
 
-  it.each(["Improve this bullet", "Improve bullet 2", "Improve bullet 99 at Mastercard", "Improve the first bullet at UnknownCorp", "Improve the first and second bullet at Mastercard", "Add a new bullet under Mastercard"])("clarifies %s", text => {
+  it.each(["Improve this bullet", "Improve bullet 2", "Improve bullet 99 at Northwind", "Improve the first bullet at UnknownCorp", "Improve the first and second bullet at Northwind", "Add a new bullet under Northwind"])("clarifies %s", text => {
     expect(resolveBulletScope(fixture(), text)).toEqual({ kind: "clarify" });
   });
 
   it("isolates model input, then reconstructs only the requested item even if the model changes unrelated fields", () => {
     const cv = fixture();
-    const scope = resolveBulletScope(cv, "Improve Mastercard bullet 2");
+    const scope = resolveBulletScope(cv, "Improve Northwind bullet 2");
     if (scope.kind !== "bullet") throw Error("No target");
     const input = focusedBulletInput(cv, scope.target);
     expect(input.experience[0].highlights).toEqual([cv.experience[0].highlights[1]]);
@@ -54,18 +54,18 @@ describe("single-item Refine", () => {
     const cv = fixture();
     cv.projects[0].highlights.push(cv.experience[0].highlights[1]);
     expect(resolveBulletScope(cv, 'Improve the bullet "Developed payment services using Java."')).toEqual({ kind: "clarify" });
-    expect(resolveBulletScope(cv, 'Improve the bullet at Mastercard: Developed payment services using Java.')).toMatchObject({kind:"bullet", target:{entryId:"e1"}});
+    expect(resolveBulletScope(cv, 'Improve the bullet at Northwind: Developed payment services using Java.')).toMatchObject({kind:"bullet", target:{entryId:"e1"}});
   });
 
   it("keeps a follow-up within its original target and supports project bullets", () => {
-    expect(resolveBulletScope(fixture(), "Make it shorter", "Improve the second bullet at Mastercard")).toMatchObject({ kind: "bullet", target: { entryId: "e1", index: 1 } });
+    expect(resolveBulletScope(fixture(), "Make it shorter", "Improve the second bullet at Northwind")).toMatchObject({ kind: "bullet", target: { entryId: "e1", index: 1 } });
     expect(resolveBulletScope(fixture(), "Improve Orire bullet 2")).toMatchObject({ kind: "bullet", target: { section: "projects", entryId: "p1", index: 1 } });
   });
 });
 
 describe("explicit user-authored CV edits", () => {
   it.each([
-    ["Add bullet to Mastercard: Delivered new services.", (cv: ReturnType<typeof fixture>) => cv.experience[0].highlights.push("Delivered new services.")],
+    ["Add bullet to Northwind: Delivered new services.", (cv: ReturnType<typeof fixture>) => cv.experience[0].highlights.push("Delivered new services.")],
     ["Add bullet to Orire: Improved accessibility.", (cv: ReturnType<typeof fixture>) => cv.projects[0].highlights.push("Improved accessibility.")],
     ["Add skill to Backend: Kotlin", (cv: ReturnType<typeof fixture>) => cv.skills[0].items.push("Kotlin")],
     ["Set education University degree to MSc", (cv: ReturnType<typeof fixture>) => { cv.education[0].degree = "MSc"; }],
@@ -83,19 +83,19 @@ describe("explicit user-authored CV edits", () => {
 
   it("swaps the user's quoted words in one bullet without a model", () => {
     const cv = fixture();
-    const old = "replacing sequential cryptographic operations with concurrent processing, achieving 225 ms across 50 benchmark executions";
-    const bulletText = "Engineered payment authorization workflows by " + old + ".";
+    const old = "replacing sequential address lookups with concurrent processing, achieving 310 ms across 40 benchmark executions";
+    const bulletText = "Engineered parcel booking workflows by " + old + ".";
     cv.experience[0].highlights.push(bulletText);
-    const request = `The bulletin 3 below under Mastercard should be edited to include "Reduced API latency by 32% for purchase intent creation." instead of "${old}" ${bulletText}`;
+    const request = `The bulletin 3 below under Northwind should be edited to include "Reduced API latency by 27% for booking slot creation." instead of "${old}" ${bulletText}`;
     expect(classify(request)).toBe("refine");
     expect(detectPaste(request)).toBeNull();
     expect(resolveEvidenceEdit(cv, request)).toEqual({ kind: "none" });
     const parsed = explicitCvEdit(cv, request);
     if (parsed.kind !== "edit") throw Error("No edit");
     expect(previewScopedEdit(cv, parsed.edit)?.experience[0].highlights[2])
-      .toBe("Engineered payment authorization workflows and reduced API latency by 32% for purchase intent creation.");
-    expect(explicitCvEdit(cv, 'Replace "Java" with "Kotlin" at Mastercard')).toMatchObject({ edit: { value: "Developed payment services using Kotlin." } });
-    expect(explicitCvEdit(cv, 'Replace "Rust" with "Go" at Mastercard')).toMatchObject({ kind: "clarify" });
+      .toBe("Engineered parcel booking workflows and reduced API latency by 27% for booking slot creation.");
+    expect(explicitCvEdit(cv, 'Replace "Java" with "Kotlin" at Northwind')).toMatchObject({ edit: { value: "Developed payment services using Kotlin." } });
+    expect(explicitCvEdit(cv, 'Replace "Rust" with "Go" at Northwind')).toMatchObject({ kind: "clarify" });
   });
 
   it("does not accept duplicate skills, missing names or ambiguous employers", () => {
@@ -103,7 +103,7 @@ describe("explicit user-authored CV edits", () => {
     expect(explicitCvEdit(cv, "Add skill to Backend: SQL")).toEqual({ kind: "clarify" });
     expect(explicitCvEdit(cv, "Add bullet to Unknown: New statement")).toEqual({ kind: "clarify" });
     cv.experience.push({ ...cv.experience[0], id: "e3" });
-    expect(explicitCvEdit(cv, "Add bullet to Mastercard: New statement")).toEqual({ kind: "clarify" });
+    expect(explicitCvEdit(cv, "Add bullet to Northwind: New statement")).toEqual({ kind: "clarify" });
   });
 
   it("rejects malformed or prototype-based operations and accepts key-reordered expected entries", () => {

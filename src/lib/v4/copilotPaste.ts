@@ -1,12 +1,14 @@
 import { looksLikeCV, looksLikeJobDescription } from "@/lib/occ/document-validation";
-import { isEvidenceDraftCommand, quotedReplacement, type AttachmentKind } from "./copilotTask";
-import { INSTRUCTION_MAX } from "@/lib/ai/taskGuidance";
+import { isEvidenceDraftCommand, quotedReplacement, requestWithBullets, type AttachmentKind } from "./copilotTask";
+
+/** Beyond this, text that looks like a document is offered as an attachment before it is sent. */
+export const LONG_PASTE = 1000;
 
 export type PasteCandidate = { kind: AttachmentKind; text: string; instruction: string };
 
 // Only propose an interpretation. A document never enters history or triggers a run
 // until the user has seen the split and explicitly chosen how to use it.
-const request = /^(?:(?:please|now|can you|could you|would you)\s+)*(?:review|critique|assess|tailor|refine|rewrite|compare|simulate|evaluate|write|draft|create|generate|prepare|help me|interview me|how (?:do|can|would)|what (?:should|would|are))\b/i;
+const request = /^(?:(?:i(?:['’]d| would)?\s+(?:like|want|need)\s+(?:you\s+)?to|please|now|can you|could you|would you)\s+)*(?:review|critique|assess|tailor|refine|rewrite|compare|simulate|evaluate|write|draft|create|generate|prepare|help me|interview me|how (?:do|can|would)|what (?:should|would|are))\b/i;
 const heading = /^(?:here(?:'s| is) (?:my |the )?)?(?:cv|résumé|resume|jd|job description)\s*:?\s*$/i;
 const advert = /\b(?:we(?:'re| are) (?:hiring|looking for|seeking)|you will|ideal candidate|job vacancy|apply now|job description)\b|(?:^|\n)\s*(?:responsibilities|requirements|qualifications|duties)\s*[:\n]/i;
 const section = /(?:^|\n)\s*(?:professional summary|work experience|employment history|education|skills|projects|certifications)\s*[:\n]/i;
@@ -17,7 +19,9 @@ const edit = /^(?:(?:i(?:'d| would)?\s+(?:like|want|need)\s+(?:you\s+)?to|please
 export function detectPaste(raw: string): PasteCandidate | null {
   const value = raw.trim();
   if (value.length < 30 || isEvidenceDraftCommand(value) || /^edit list\s*:/i.test(value)) return null;
-  if ((quotedReplacement(value) || edit.test(value.split(/\r?\n/, 1)[0])) && value.length <= INSTRUCTION_MAX && !section.test(value)) return null;
+  if ((quotedReplacement(value) || edit.test(value.split(/\r?\n/, 1)[0])) && value.length <= LONG_PASTE && !section.test(value)) return null;
+  // At any length: the text under the request is the new wording, not a CV or a job.
+  if (requestWithBullets(value) && !section.test(value) && !advert.test(value)) return null;
   let text = value;
   let instruction = "";
   // Split only at a visible boundary. Leave the entire candidate editable.

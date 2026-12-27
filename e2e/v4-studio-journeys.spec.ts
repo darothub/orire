@@ -19,8 +19,8 @@ type Complete<T> = T extends (infer U)[] ? Complete<U>[] : T extends object ? { 
 const DETAILS_TEXT = "First-class honours. Dissertation on settling payments between banks without a shared clock.";
 const CERTIFICATE = "Certified Professional in Secure Payment Systems and Distributed Ledgers";
 const fullCv: Complete<CVData> = {
-  basics: { fullName: "Ada Reis", title: "Backend Engineer", email: "ada@example.test", phone: "+351 911 111 111", location: "Porto, Portugal", summary: "Builds payment systems.", links: [{ id: "l1", label: "Portfolio", url: "ada.example.test" }] },
-  experience: [{ id: "e1", company: "Mobica", role: "Engineer", location: "United Kingdom", startDate: "2019", endDate: "2021", current: false, highlights: ["Cut settlement time by 40%."] }],
+  basics: { fullName: "Ada Reis", title: "Backend Engineer", email: "ada@example.test", phone: "+351 911 111 111", location: "Lyon, France", summary: "Builds payment systems.", links: [{ id: "l1", label: "Portfolio", url: "ada.example.test" }] },
+  experience: [{ id: "e1", company: "Fabrikam", role: "Engineer", location: "United Kingdom", startDate: "2019", endDate: "2021", current: false, highlights: ["Cut settlement time by 40%."] }],
   education: [{ id: "d1", institution: "University of Lagos", degree: "BSc", field: "Distributed systems", startDate: "2012", endDate: "2016", details: DETAILS_TEXT }],
   skills: [{ id: "s1", category: "Languages", items: ["Kotlin"] }],
   projects: [{ id: "p1", name: "Ledger", role: "Maintainer", url: "github.com/ada/ledger", startDate: "2022", endDate: "2023", highlights: ["Built the ledger."] }],
@@ -595,13 +595,13 @@ test.describe("CV Studio journeys", () => {
     await info.attach("chat-times", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
 
-  const mobicaCv = { ...cv, experience: [{ id: "mobica", company: "Mobica", role: "Engineer", location: "United Kingdom", startDate: "2021", endDate: "2023", current: false, highlights: ["Built reports."] }] };
+  const roleCv = { ...cv, experience: [{ id: "fabrikam", company: "Fabrikam", role: "Engineer", location: "United Kingdom", startDate: "2021", endDate: "2023", current: false, highlights: ["Built reports."] }] };
   const savedRole = async (db: PrismaClient, id: string) =>
-    ((await db.document.findUniqueOrThrow({ where: { id } })).data as unknown as typeof mobicaCv).experience[0];
+    ((await db.document.findUniqueOrThrow({ where: { id } })).data as unknown as typeof roleCv).experience[0];
 
   test("a role's location can be edited on the CV in every template design", async ({ page, db, e2eUser }, info) => {
     test.setTimeout(60_000);
-    const doc = await addCv(db, e2eUser.id, mobicaCv);
+    const doc = await addCv(db, e2eUser.id, roleCv);
     await open(page);
     await page.getByRole("switch", { name: "Live edit" }).click();
     let shown = "United Kingdom";
@@ -612,7 +612,7 @@ test.describe("CV Studio journeys", () => {
       await expect(place).toHaveText(shown);
       await place.fill(next);
       await place.blur();
-      await expect(paper(page)).toContainText(`Mobica${name === "Meridian" ? "," : " ·"} ${next}`);
+      await expect(paper(page)).toContainText(`Fabrikam${name === "Meridian" ? "," : " ·"} ${next}`);
       await expect.poll(async () => (await savedRole(db, doc.id)).location).toBe(next);
       shown = next;
     }
@@ -620,19 +620,19 @@ test.describe("CV Studio journeys", () => {
     await page.waitForTimeout(1500);
     await info.attach("location-on-cv", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await page.reload();
-    await expect(paper(page)).toContainText("Mobica · Remote, UK");
+    await expect(paper(page)).toContainText("Fabrikam · Remote, UK");
   });
 
   test("a role's location and current job are edited in Details, and an empty location stays out of exports", async ({ page, db, e2eUser }, info) => {
-    const doc = await addCv(db, e2eUser.id, mobicaCv);
+    const doc = await addCv(db, e2eUser.id, roleCv);
     await open(page);
     const details = page.locator(".v4-studio-side");
-    await details.getByLabel("Location").fill("Porto, Portugal");
-    await expect(paper(page)).toContainText("Mobica · Porto, Portugal");
+    await details.getByLabel("Location").fill("Lyon, France");
+    await expect(paper(page)).toContainText("Fabrikam · Lyon, France");
     await details.getByLabel("I work here now").check();
     await expect(details.getByLabel("End")).toBeDisabled();
     await expect(paper(page)).toContainText("2021 to Present");
-    await expect.poll(() => savedRole(db, doc.id)).toMatchObject({ location: "Porto, Portugal", current: true, endDate: "2023" });
+    await expect.poll(() => savedRole(db, doc.id)).toMatchObject({ location: "Lyon, France", current: true, endDate: "2023" });
     await page.waitForTimeout(1500);
     await info.attach("location-details", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await details.getByLabel("I work here now").uncheck();
@@ -645,24 +645,24 @@ test.describe("CV Studio journeys", () => {
     await expect.poll(async () => (await savedRole(db, doc.id)).location).toBe("");
     // Live edit stays on, but the prompt belongs to the editing paper only.
     await menu(page).getByRole("link", { name: "Export", exact: true }).click();
-    await expect(page.locator("#cv-paper")).toContainText("Mobica");
+    await expect(page.locator("#cv-paper")).toContainText("Fabrikam");
     await expect(prompt.filter({ visible: true })).toHaveCount(0);
     await menu(page).getByRole("link", { name: "CV Studio", exact: true }).click();
     await prompt.fill("Leeds");
     await prompt.blur();
-    await expect(paper(page)).toContainText("Mobica · Leeds");
+    await expect(paper(page)).toContainText("Fabrikam · Leeds");
     await expect.poll(async () => (await savedRole(db, doc.id)).location).toBe("Leeds");
   });
 
   test("a role's location can be edited on a phone", async ({ page, db, e2eUser }, info) => {
-    const doc = await addCv(db, e2eUser.id, mobicaCv);
+    const doc = await addCv(db, e2eUser.id, roleCv);
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page);
     await page.getByRole("button", { name: /^Experience/ }).click();
     const details = page.getByRole("dialog", { name: "Edit Experience" });
-    await details.getByLabel("Location").fill("Porto, Portugal");
-    await expect(paper(page)).toContainText("Mobica · Porto, Portugal");
-    await expect.poll(async () => (await savedRole(db, doc.id)).location).toBe("Porto, Portugal");
+    await details.getByLabel("Location").fill("Lyon, France");
+    await expect(paper(page)).toContainText("Fabrikam · Lyon, France");
+    await expect.poll(async () => (await savedRole(db, doc.id)).location).toBe("Lyon, France");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await info.attach("location-phone", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
   });
@@ -705,13 +705,13 @@ test.describe("CV Studio journeys", () => {
     await open(page);
     const details = page.locator(".v4-studio-side");
     const picks: [text: string, section: string, label: string | RegExp][] = [
-      ["Porto, Portugal", "Contact", "City and country"], ["ada@example.test", "Contact", "Email"], ["+351 911 111 111", "Contact", "Phone"], ["Portfolio", "Contact", "Address"],
+      ["Lyon, France", "Contact", "City and country"], ["ada@example.test", "Contact", "Email"], ["+351 911 111 111", "Contact", "Phone"], ["Portfolio", "Contact", "Address"],
       ["2019 to 2021", "Experience", "Start"], ["Distributed systems", "Education", "Subject"], ["2012 to 2016", "Education", "Start"], [DETAILS_TEXT, "Education", "Details"],
       ["Maintainer", "Projects", "Your role"], ["github.com/ada/ledger", "Projects", "Link"], ["2022 to 2023", "Projects", "Start"],
       [CERTIFICATE, "Certifications", "Name"], ["2024", "Certifications", "Date"],
     ];
     // Off, the CV is plain text and its links are links.
-    await expect(paper(page).getByRole("button", { name: "Porto, Portugal" })).toHaveCount(0);
+    await expect(paper(page).getByRole("button", { name: "Lyon, France" })).toHaveCount(0);
     await expect(paper(page).getByRole("link", { name: "Portfolio" })).toBeVisible();
     await page.getByRole("switch", { name: "Live edit" }).click();
     for (const name of ["Aurora", "Noir", "Meridian", "Vertex", "Slate"]) {
@@ -736,7 +736,7 @@ test.describe("CV Studio journeys", () => {
     // Live edit stays on, but the Export page shows the CV as it will print.
     await menu(page).getByRole("link", { name: "Export", exact: true }).click();
     await expect(page.locator("#cv-paper").getByRole("link", { name: "Portfolio" })).toBeVisible();
-    await expect(page.locator("#cv-paper").getByRole("button", { name: "Porto, Portugal" })).toHaveCount(0);
+    await expect(page.locator("#cv-paper").getByRole("button", { name: "Lyon, France" })).toHaveCount(0);
   });
 
   test("on a phone, tapping the CV opens that part in a sheet", async ({ page, db, e2eUser }, info) => {

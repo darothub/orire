@@ -11,9 +11,8 @@ const Spark = () => (
 );
 
 /**
- * Your saved CV library, in chat. Opening a version loads it as the working
- * draft for this conversation (via onOpen) — the saved copy is untouched until
- * you save again. Closes the Save → retrieve loop.
+ * Your saved CV library, in chat. Opening a version (via onOpen) makes it the
+ * active CV in this conversation and in CV Studio.
  */
 export function Occ4Library({ docs, onOpen }: { docs: SavedDoc[]; onOpen: (doc: SavedDoc) => void }) {
   return (
@@ -42,8 +41,7 @@ export function Occ4Library({ docs, onOpen }: { docs: SavedDoc[]; onOpen: (doc: 
         </div>
       )}
       <p className="occ4-disclaimer">
-        Opening a version loads it as your working draft here — your saved copy stays untouched until you save
-        again.
+        Opening a version makes it the active CV here and in CV Studio. Your other saved CVs are not changed.
       </p>
     </CopilotCard>
   );

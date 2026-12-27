@@ -10,6 +10,8 @@ import type { MultiEditPlan } from "./guidedCvEdit";
 import { resolveEvidenceEdit, type EvidencePlan } from "./evidenceScopedEdit";
 import { scopedRewriteValue } from "@/lib/ai/scopedRewrite";
 import { refineScope } from "./copilotTask";
+import { sectionChoiceRequest, sectionResult, type SectionPlan } from "./sectionRewrite";
+import { SECTION_JOB_MAX, sectionChoices } from "@/lib/ai/sectionChoice";
 import { applyReviewed, diffCv, type CvChange } from "@/lib/ai/cvDiff";
 import type { CVData } from "@/lib/cv/schema";
 import { useSettingsStore } from "@/lib/store/settingsStore";
@@ -23,6 +25,64 @@ export type RefineOutcome =
 
 export const REFINE_NO_CHANGES = "Your CV already reads well for this role. Refine suggested no changes.";
 
+type Stopped = Extract<RefineOutcome, { kind: "stopped" }>;
+const accountCheck = () => {
+  const account = getStorageScopeState();
+  return { account, same: () => {
+    const now = getStorageScopeState();
+    return now.generation === account.generation && now.ready === account.ready && now.userId === account.userId;
+  } };
+};
+const ACCOUNT_CHANGED: Stopped = { kind: "stopped", message: "Your account changed. Start again in the current workspace." };
+
+/** Authorize one refine and call the model. Every kind of refine is metered here. */
+async function meteredRefine(payload: Record<string, unknown>, actorId: string | undefined, { account, same }: ReturnType<typeof accountCheck>): Promise<{ raw: string } | Stopped> {
+  const { provider, models } = useSettingsStore.getState();
+  const model = models[provider] ?? "";
+  const authz = await authorizeRefineRun([{ provider, model }], actorId ?? account.userId ?? undefined);
+  if (!authz.ok || !authz.token) {
+    return { kind: "stopped", message: authz.block ? `${authz.block.title}: ${authz.block.body}` : "Refine isn’t available on your plan." };
+  }
+  if (!same()) return ACCOUNT_CHANGED;
+  const response = await fetchForActor(actorId ?? account.userId, "/api/ai/refine", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider, model, runToken: authz.token, ...payload }),
+    cache: "no-store",
+  });
+  const data = await response.json();
+  if (!same()) return ACCOUNT_CHANGED;
+  if (!data?.ok || !data.raw) {
+    return { kind: "stopped", message: typeof data?.error?.message === "string" ? data.error.message : "Couldn’t refine the CV. Try again in a moment." };
+  }
+  return { raw: data.raw };
+}
+
+/**
+ * Rewrite whole entries from bullets the user supplied. Choosing the strongest uses one refine for
+ * the whole request, however many bullets it covers. Replacing or adding them is exact and free.
+ */
+export async function runSectionRewrite(plan: SectionPlan, jobDescription: string, actorId?: string): Promise<RefineOutcome> {
+  const done = (result: ReturnType<typeof sectionResult>): RefineOutcome => result.changes.length
+    ? { kind: "changes", before: plan.before, ...result }
+    : { kind: "none", message: "Your current bullets are already the strongest set. Your CV is unchanged." };
+  if (plan.mode !== "choose") return done(sectionResult(plan));
+  if (isRunActive("v4-refine")) return { kind: "stopped", message: "A Refine run is already in progress. Wait for it to finish." };
+  return sharedRun<RefineOutcome>("v4-refine", "Copilot", async () => {
+    try {
+      const check = accountCheck();
+      if (actorId && (!check.account.ready || check.account.userId !== actorId)) return ACCOUNT_CHANGED;
+      const section = sectionChoiceRequest(plan, jobDescription.slice(0, SECTION_JOB_MAX));
+      const answer = await meteredRefine({ jobDescription: "", general: true, section }, actorId, check);
+      if ("kind" in answer) return answer;
+      const choices = sectionChoices(section, answer.raw);
+      return choices ? done(sectionResult(plan, choices)) : { kind: "none", message: "I couldn't get a reliable comparison. Your CV is unchanged." };
+    } catch {
+      return { kind: "stopped", message: "Couldn’t run Refine. Try again in a moment." };
+    }
+  });
+}
+
 /**
  * The one Refine run, used by the CV Studio and the Copilot: authorizeRefineRun
  * spends one refine and mints the run token /api/ai/refine requires, then the
@@ -32,12 +92,8 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
   if (isRunActive("v4-refine")) return { kind: "stopped", message: "A Refine run is already in progress. Wait for it to finish." };
   return sharedRun<RefineOutcome>("v4-refine", origin, async () => {
     try {
-      const account = getStorageScopeState();
-      if (actorId && (!account.ready || account.userId !== actorId)) return { kind: "stopped", message: "Your account changed. Start again in the current workspace." };
-      const sameAccount = () => {
-        const now = getStorageScopeState();
-        return now.generation === account.generation && now.ready === account.ready && now.userId === account.userId;
-      };
+      const check = accountCheck();
+      if (actorId && (!check.account.ready || check.account.userId !== actorId)) return ACCOUNT_CHANGED;
       const targeted = chosen ?? resolveEvidenceEdit(before, guidance?.instruction ?? "");
       if (targeted.kind === "clarify") return { kind: "stopped", message: targeted.message };
       if (targeted.kind !== "edit" && /^(?:please |can you |could you )?(?:add|append|insert|delete|remove|move|merge|create|deduplicate)\b/i.test(guidance?.instruction ?? "")) {
@@ -49,26 +105,10 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
       const input = focus.kind === "bullet" ? focusedBulletInput(before, focus.target) : before;
       const task = focus.kind === "bullet" ? { instruction: `Rewrite only the isolated bullet at ${focus.target.section} ref ${focus.target.ref}. Return exactly one highlight for that entry, using only its existing facts and substantive words. ` + (guidance?.instruction ?? "").slice(0, 700) } : guidance;
       if (scope?.size === 0) return { kind: "stopped", message: "Which section should I refine? Name a summary, headline, skill section, employer or project from your CV." };
-      const { provider, models } = useSettingsStore.getState();
-      const model = models[provider] ?? "";
-      const authz = await authorizeRefineRun([{ provider, model }], actorId ?? account.userId ?? undefined);
-      if (!authz.ok || !authz.token) {
-        return { kind: "stopped", message: authz.block ? `${authz.block.title}: ${authz.block.body}` : "Refine isn’t available on your plan." };
-      }
-      if (!sameAccount()) return { kind: "stopped", message: "Your account changed. Start again in the current workspace." };
-      const response = await fetchForActor(actorId ?? account.userId, "/api/ai/refine", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(targeted.kind === "edit"
-          ? { provider, model, jobDescription: "", general: true, runToken: authz.token, scoped: targeted.request }
-          : { provider, model, jobDescription, cv: input, runToken: authz.token, facts: [], guidance: task, general: jobDescription === "" }),
-        cache: "no-store",
-      });
-      const data = await response.json();
-      if (!sameAccount()) return { kind: "stopped", message: "Your account changed. Start again in the current workspace." };
-      if (!data?.ok || !data.raw) {
-        return { kind: "stopped", message: typeof data?.error?.message === "string" ? data.error.message : "Couldn’t refine the CV. Try again in a moment." };
-      }
+      const data = await meteredRefine(targeted.kind === "edit"
+        ? { jobDescription: "", general: true, scoped: targeted.request }
+        : { jobDescription, cv: input, facts: [], guidance: task, general: jobDescription === "" }, actorId, check);
+      if ("kind" in data) return data;
       if (targeted.kind === "edit") {
         const value = scopedRewriteValue(targeted.request, data.raw);
         const edit = value ? targeted.makeEdit(value) : null;

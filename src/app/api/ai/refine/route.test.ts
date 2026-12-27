@@ -67,3 +67,23 @@ it("returns no candidate for a provider's invented qualification", async () => {
   expect(await (await POST(scopedRequest({ mode: "format", evidence: "aws certified developer" }))).json()).toMatchObject({ ok: true, raw: '{"value":""}' });
   expect(m.account).toHaveBeenCalledTimes(1);
 });
+
+const section = { instruction: "Choose the strongest", groups: [{ role: "Engineer, Acme", current: ["Built services."], offered: ["Cut latency by 30%.", "Led a team of 4."] }] };
+const sectionRequest = (value: unknown, extra: Record<string, unknown> = {}) => new Request("http://localhost/api/ai/refine", {
+  method: "POST", body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini", jobDescription: "", general: true, runToken: "signed", section: value, ...extra }),
+});
+it("charges one refine for a whole section and nothing for an unusable choice", async () => {
+  m.provider.mockResolvedValue({ ok: true, content: '{"groups":[{"keep":["n1","c1"],"reason":"Measured."}]}' });
+  expect(await (await POST(sectionRequest(section))).json()).toMatchObject({ ok: true });
+  expect(m.account).toHaveBeenCalledExactlyOnceWith("owner", "free", "run");
+  m.account.mockClear();
+  m.provider.mockResolvedValue({ ok: true, content: '{"groups":[{"keep":["Invented a claim"],"reason":""}]}' });
+  expect(await (await POST(sectionRequest(section))).json()).toMatchObject({ ok: false, error: { status: 502 } });
+  expect(m.account).not.toHaveBeenCalled();
+});
+it("rejects malformed or mixed section requests before calling a provider", async () => {
+  for (const invalid of [sectionRequest({ ...section, groups: [] }), sectionRequest(section, { cv: {} }), sectionRequest(section, { jobDescription: "A job" })]) {
+    expect((await POST(invalid)).status).toBe(400);
+  }
+  expect(m.provider).not.toHaveBeenCalled();
+});

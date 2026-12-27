@@ -6,7 +6,7 @@ import { EditableText } from "./EditableText";
 import { usePreviewEditing } from "./PreviewEditing";
 
 /**
- * The location after a company name, e.g. "Mobica · United Kingdom". An empty
+ * The location after a company name, e.g. "Fabrikam · United Kingdom". An empty
  * one is offered only on the paper being edited (`.paper.is-editing`): Live edit
  * stays on across screens, and exports and thumbnails must not show the prompt.
  */

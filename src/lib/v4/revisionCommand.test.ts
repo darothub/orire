@@ -6,12 +6,12 @@ describe("conversational restoration", () => {
   it.each([
     "Undo", "Please undo my last change", "Revert the changes you just made",
     "Could you roll back the last edit?", "Go back to the previous version",
-    "You reduced the Mastercard experience bulletins tp two, revert the last change",
+    "You reduced the Northwind experience bulletins tp two, revert the last change",
   ])("recognizes %s", text => expect(revisionCommand(text)).toEqual({ direction: "undo" }));
 
   it("recognizes redo and scope while excluding questions and negation", () => {
     expect(revisionCommand("Redo the last change")).toEqual({ direction: "redo" });
-    expect(revisionCommand("Revert the changes you made to my Mastercard experience on the CV")).toEqual({ direction: "undo", scope: "my Mastercard experience on the CV" });
+    expect(revisionCommand("Revert the changes you made to my Northwind experience on the CV")).toEqual({ direction: "undo", scope: "my Northwind experience on the CV" });
     expect(revisionCommand("How do I undo an edit?")).toBeNull();
     expect(revisionCommand("Do not undo anything")).toBeNull();
   });

@@ -5,7 +5,7 @@ import { applyCvEdit, isCvEdit } from "./structuredCvEdit";
 function fixture() {
   const data = blankCV();
   data.basics.summary = "Original summary";
-  data.experience = [{ id: "exp-1", company: "Mastercard", role: "Engineer", highlights: ["First achievement", "Second achievement"] }];
+  data.experience = [{ id: "exp-1", company: "Northwind", role: "Engineer", highlights: ["First achievement", "Second achievement"] }];
   data.projects = [{ id: "prj-1", name: "Orire", highlights: ["Project one", "Project two"] }];
   data.skills = [{ id: "skl-1", category: "Backend", items: ["Java", "Kotlin"] }];
   return { data, template: "aurora" };

@@ -16,6 +16,9 @@ const Spark = () => (
   </svg>
 );
 
+/** A whole section is a list, so it reads as one. */
+const lines = (items: string[], list: boolean) => items.map(item => list ? `• ${item}` : item).join("\n");
+
 /**
  * Refine review card — a full-CV, JD-tailored pass. Each proposed change can be
  * accepted or rejected; applying writes the accepted set into the working draft
@@ -39,6 +42,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
     e.id === c.id && JSON.stringify(e.after) === JSON.stringify(c.after))).map(c => c.id));
   const applied = appliedIds.size > 0;
   const [conflict, setConflict] = useState(false);
+  const section = changes.some(c => c.why);
   const accepted = changes.filter((c) => !rejected.has(c.id)).length;
 
   function toggle(id: string) {
@@ -53,7 +57,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
   }
 
   return (
-    <CopilotCard title={edit?.kind === "batch" ? "Scoped edits — review changes" : voice ? "Tone rewrite — suggested edits" : targeted ? "Refine — tailored to the JD" : "Refine — suggested edits"} icon={<Spark />} tag={`${changes.length} change${changes.length === 1 ? "" : "s"}`}>
+    <CopilotCard title={edit?.kind === "batch" ? "Scoped edits — review changes" : voice ? "Tone rewrite — suggested edits" : section ? "Section rewrite — review changes" : targeted ? "Refine — tailored to the JD" : "Refine — suggested edits"} icon={<Spark />} tag={`${changes.length} change${changes.length === 1 ? "" : "s"}`}>
       <p className="occ4-advice-summary">
         Review each change, drop any you don&rsquo;t want, then apply the
         rest to your working draft.
@@ -73,7 +77,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
             </button>
           </div>
           {c.evidence && <p className="occ4-advice-summary">Your confirmed facts: {c.evidence}</p>}
-          <Diff oldText={c.before.join("\n")} newText={c.after.join("\n")} grounded={edit?.kind !== "batch" || !!c.evidence} why={c.evidence ? "Based on the facts you supplied. Verify the wording." : edit?.kind === "batch" ? "Review this individual change before applying." : "Fact-grounded — rephrases evidence already in your CV."} />
+          <Diff oldText={lines(c.before, !!c.why)} newText={lines(c.after, !!c.why)} grounded={edit?.kind !== "batch" || !!c.evidence} why={c.why ?? (c.evidence ? "Based on the facts you supplied. Verify the wording." : edit?.kind === "batch" ? "Review this individual change before applying." : "Fact-grounded — rephrases evidence already in your CV.")} />
         </div>
       ))}
       <div className="occ4-rec-apply">
@@ -87,7 +91,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
       </div>
       {conflict && <p role="alert">{voice ? "Your CV or job has changed. Preview the tone rewrite again before applying these changes." : "Your draft has changed. Run Refine again before applying these changes."}</p>}
       <p className="occ4-disclaimer">
-        {edit?.kind === "batch" ? "Only selected edits will be applied. Verify every change." : changes.some(c => c.evidence) ? "New achievements use your supplied facts, not the job description. Verify each claim before saving." : voice ? "Tone rewrite is intended to change wording only. Verify each claim before saving." : <>Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
+        {edit?.kind === "batch" ? "Only selected edits will be applied. Verify every change." : section ? "Every bullet is word for word from your CV or your message. Check each claim before saving." : changes.some(c => c.evidence) ? "New achievements use your supplied facts, not the job description. Verify each claim before saving." : voice ? "Tone rewrite is intended to change wording only. Verify each claim before saving." : <>Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
         already in your CV. Verify before saving.</>}
       </p>
     </CopilotCard>

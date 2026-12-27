@@ -32,8 +32,8 @@ describe("cross-entry achievement suggestions", () => {
 
   it("suggests overlapping claims without modifying either entry", () => {
     const cv = makeCv(
-      ["Reduced payment latency by optimizing Kafka consumer batching and caching."],
-      ["Optimizing Kafka consumer batching and caching reduced payment latency."],
+      ["Reduced page latency by optimizing image request batching and caching."],
+      ["Optimizing image request batching and caching reduced page latency."],
     );
     const original = JSON.stringify(cv);
     const candidates = findCrossEntryAchievementCandidates(cv);
@@ -45,8 +45,8 @@ describe("cross-entry achievement suggestions", () => {
 
   it("does not conflate distinct numerical outcomes", () => {
     const cv = makeCv(
-      ["Reduced payment latency by 30% through Kafka consumer batching and caching."],
-      ["Reduced payment latency by 15% through Kafka consumer batching and caching."],
+      ["Reduced page latency by 30% through image request batching and caching."],
+      ["Reduced page latency by 15% through image request batching and caching."],
     );
     expect(findCrossEntryAchievementCandidates(cv)).toEqual([]);
   });

@@ -8,7 +8,7 @@ describe("cvDataToText", () => {
     cv.basics.fullName = "Amara Okafor";
     cv.basics.title = "Backend Engineer";
     cv.basics.summary = "Backend engineer with payments experience.";
-    cv.experience[0].company = "Mastercard";
+    cv.experience[0].company = "Northwind";
     cv.experience[0].role = "Backend Engineer";
     cv.experience[0].highlights = ["Built Kafka-based authentication services.", ""];
     cv.skills = [{ id: "sk1", category: "Languages", items: ["Java", "Kotlin", ""] }];
@@ -17,7 +17,7 @@ describe("cvDataToText", () => {
     expect(text).toContain("Amara Okafor — Backend Engineer");
     expect(text).toContain("SUMMARY");
     expect(text).toContain("Backend engineer with payments experience.");
-    expect(text).toContain("Backend Engineer · Mastercard");
+    expect(text).toContain("Backend Engineer · Northwind");
     expect(text).toContain("- Built Kafka-based authentication services.");
     expect(text).toContain("Languages: Java, Kotlin");
     // empty bullet and empty skill are dropped

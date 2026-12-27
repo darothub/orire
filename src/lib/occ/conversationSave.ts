@@ -29,6 +29,10 @@ export type SaveOccConversation = {
   turns: SavedOccTurn[];
 };
 
+/** One saved message. It must hold the longest request the composer accepts. */
+export const SAVED_TURN_MAX = 4000;
+export const SAVED_BATCH_MAX = 60000;
+
 /** Explicit transcript-only saving; document contents are intentionally excluded. */
 export function validateOccConversationSave(input: unknown): SaveOccConversation | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
@@ -70,11 +74,11 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
     if (!turn || typeof turn !== "object" || Array.isArray(turn)) return null;
     const t = turn as Record<string, unknown>;
     if ((t.role !== "you" && t.role !== "OCC") || typeof t.text !== "string" ||
-      t.text.trim().length < 1 || t.text.length > 2500 || t.at !== undefined && !isIsoTime(t.at)) return null;
+      t.text.trim().length < 1 || t.text.length > SAVED_TURN_MAX || t.at !== undefined && !isIsoTime(t.at)) return null;
     total += t.text.length;
     turns.push({ role: t.role, text: t.text, ...(isIsoTime(t.at) ? { at: t.at } : {}) });
   }
-  if (total > 60000) return null;
+  if (total > SAVED_BATCH_MAX) return null;
   return { ...(x.id ? { id: x.id as string } : {}),
     ...(offset !== undefined ? { appendFrom: offset } : {}),
     ...(x.expectedUpdatedAt ? { expectedUpdatedAt: x.expectedUpdatedAt as string } : {}),

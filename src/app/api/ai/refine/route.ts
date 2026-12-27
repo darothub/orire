@@ -13,10 +13,11 @@ import type { CVData } from "@/lib/cv/schema";
 import { sanitizePromptFacts } from "@/lib/tailor/facts";
 import { PATCH_SYSTEM, buildPatchPrompt } from "@/lib/ai/prompt";
 import { SCOPED_REWRITE_SYSTEM, validScopedRewrite, scopedRewriteValue } from "@/lib/ai/scopedRewrite";
+import { SECTION_CHOICE_SYSTEM, sectionChoicePrompt, sectionChoices, validSectionChoice } from "@/lib/ai/sectionChoice";
 import { PROVIDERS, type ProviderId, type RefineResponse } from "@/lib/ai/types";
 import { runProvider, DETERMINISTIC, type ProviderCall } from "@/lib/ai/server/providerCall";
 import { serverKeyFor, notConfiguredMessage } from "@/lib/ai/server/serverKey";
-import { fakeAiFor, fakeRefinePatch } from "@/lib/ai/server/fakeProvider";
+import { fakeAiFor, fakeRefinePatch, fakeSectionChoice } from "@/lib/ai/server/fakeProvider";
 import { isAvailabilityFailure } from "@/lib/ai/server/failover";
 import { verifyRunToken } from "@/lib/plan/runToken";
 import { modelAllowedOnPlan, meterFor } from "@/lib/plan/plan";
@@ -30,6 +31,7 @@ export const runtime = "nodejs";
 interface Body {
   guidance?: TaskGuidance;
   scoped?: unknown;
+  section?: unknown;
   provider?: ProviderId;
   model?: string;
   jobDescription?: string;
@@ -74,7 +76,11 @@ export async function POST(req: Request) {
   if (scoped === null || scoped && (body.cv !== undefined || body.guidance !== undefined || body.facts !== undefined || body.jobDescription !== "" || body.general !== true)) {
     return NextResponse.json(fail(provider, "Invalid single-evidence request."), { status: 400 });
   }
-  if (!scoped && !body.cv) {
+  const section = body.section === undefined ? undefined : validSectionChoice(body.section) ? body.section : null;
+  if (section === null || section && (scoped || body.cv !== undefined || body.guidance !== undefined || body.facts !== undefined || body.jobDescription !== "" || body.general !== true)) {
+    return NextResponse.json(fail(provider, "Invalid section request."), { status: 400 });
+  }
+  if (!scoped && !section && !body.cv) {
     return NextResponse.json(fail(provider, "Missing CV data."), { status: 400 });
   }
   const general = body.general === true && body.jobDescription === "";
@@ -126,14 +132,15 @@ export async function POST(req: Request) {
     );
   }
 
-  const user = scoped ? JSON.stringify(scoped) : buildPatchPrompt(body.cv!, body.jobDescription!, sanitizePromptFacts(body.facts)) + guidancePrompt(body.guidance);
-  const system = scoped ? SCOPED_REWRITE_SYSTEM : (body.guidance ? PATCH_SYSTEM + "\n" + GUIDANCE_POLICY + " Limit the patch to the requested sections and entries. Omit unchanged fields." : PATCH_SYSTEM)
-    + (general ? " No job description is supplied. Improve clarity, concision and impact using the CV alone. Ignore role matching and never invent a target role or new facts." : "");
+  const user = section ? sectionChoicePrompt(section) : scoped ? JSON.stringify(scoped) : buildPatchPrompt(body.cv!, body.jobDescription!, sanitizePromptFacts(body.facts)) + guidancePrompt(body.guidance);
+  const system = section ? SECTION_CHOICE_SYSTEM : scoped ? SCOPED_REWRITE_SYSTEM : (body.guidance ? PATCH_SYSTEM + "\n" + GUIDANCE_POLICY + " Limit the patch to the requested sections and entries. Omit unchanged fields." : PATCH_SYSTEM)
+    + (general && !section ? " No job description is supplied. Improve clarity, concision and impact using the CV alone. Ignore role matching and never invent a target role or new facts." : "");
 
   // One provider attempt on orire's managed key (or the dev mock). The prompt
   // is provider-agnostic and deterministic, so a failover produces a comparable,
   // identically fact-grounded patch.
   const callOnce = async (p: ProviderId, m: string): Promise<ProviderCall> => {
+    if (fakeAiFor(p) && section) return { ok: true, content: fakeSectionChoice(section) };
     if (fakeAiFor(p)) return { ok: true, content: scoped
       ? JSON.stringify({ value: scoped.mode === "augment"
         ? scoped.evidence.trim().replace(/[.;\s]+$/, "") + "; " + scoped.addition.trim().replace(/\s+/g, " ")
@@ -176,6 +183,10 @@ export async function POST(req: Request) {
         { ok: false, provider, model, error: { provider, ...err } } as RefineResponse,
         { status: 200 }
       );
+    }
+    // An unusable choice changes nothing, so it costs nothing.
+    if (section && !sectionChoices(section, served.call.content)) {
+      return NextResponse.json(fail(provider, "I couldn't get a reliable comparison, so nothing changed and no refine was used. Please try again.", 502));
     }
     // Success: consume the refine (once per run, metered plans only) regardless
     // of which managed provider ultimately served it.
