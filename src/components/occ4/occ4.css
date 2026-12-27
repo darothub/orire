@@ -493,6 +493,31 @@
 .occ4-document button:last-child { color: var(--or-violet-soft); flex: 0 0 34px; padding: 0; font-size: 18px; }
 .occ4-document button:hover { background: var(--or-line); }
 
+/* Studio's CV, offered but not yet part of the message */
+.occ4-suggested {
+  display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; min-height: 34px; padding: 0 12px;
+  border: 1px dashed var(--or-line-strong); border-radius: 12px; background: transparent;
+  color: var(--or-muted); font: inherit; font-size: 13px; cursor: pointer;
+}
+.occ4-suggested span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.occ4-suggested:hover { border-color: var(--or-violet); color: var(--or-ink); }
+
+/* ---- choose a CV: one row that scrolls sideways, on phones too ---- */
+.occ4-cvs { display: flex; gap: 10px; overflow-x: auto; padding: 3px 3px 8px; scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
+.occ4-cv {
+  flex: 0 0 132px; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 7px; text-align: left; scroll-snap-align: start;
+  border: 1px solid var(--or-line-strong); border-radius: var(--or-radius-md); background: var(--or-surface);
+  color: var(--or-ink); font: inherit; cursor: pointer;
+}
+.occ4-cv:hover, .occ4-cv.on { border-color: var(--or-violet); }
+.occ4-cv:disabled { cursor: not-allowed; opacity: .6; }
+.occ4-cv-paper { display: block; height: 104px; overflow: hidden; border-radius: 6px; background: #fff; margin-bottom: 3px; }
+.occ4-cv b, .occ4-cv small { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.occ4-cv b { font-size: 12.5px; }
+.occ4-cv small { font-size: 11px; color: var(--or-muted); }
+.occ4-cv.on small { color: var(--or-violet-soft); }
+.occ4-cv-more { justify-content: center; font-size: 12.5px; color: var(--or-ink-soft); }
+
 .occ4-detect { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .occ4-detect button[aria-pressed="true"] { border-color: var(--or-violet-soft); background: var(--or-violet-ghost); color: var(--or-ink); }
 .occ4-request {

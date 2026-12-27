@@ -1,4 +1,4 @@
-import type { SavedOccTurn, OccChatContext } from "@/lib/occ/conversationSave";
+import { SAVED_BATCH_MAX, SAVED_TURN_MAX, type SavedOccTurn, type OccChatContext } from "@/lib/occ/conversationSave";
 import type { CopilotResume } from "./copilotResume";
 
 type Snapshot = {
@@ -17,9 +17,9 @@ export function encodeChatSave(snapshot: Snapshot, turns: SavedOccTurn[], start:
   const offset = start - baseSequence;
   if (baseSequence < 0 || offset < 0 || offset > turns.length || (!snapshot.id && (start !== 0 || baseSequence !== 0))) throw new Error("Invalid chat position");
   const encoder = new TextEncoder();
-  // At most 24 messages of 2,500 characters fit the 60,000-character budget
-  // in the worst case. Escaping and non-ASCII text can require smaller batches.
-  let count = Math.min(24, turns.length - offset);
+  // Only as many messages as fit the character budget when every one is full
+  // length. Escaping and non-ASCII text can require smaller batches.
+  let count = Math.min(Math.floor(SAVED_BATCH_MAX / SAVED_TURN_MAX), turns.length - offset);
   for (;;) {
     const end = start + count;
     const body = JSON.stringify({

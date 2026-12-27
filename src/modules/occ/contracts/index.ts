@@ -64,7 +64,9 @@ export function userSupplied(value: string, sources: readonly string[]): boolean
   });
 }
 
-export const CHAT_MESSAGE_MAX = 1000;
+export const CHAT_MESSAGE_MAX = 4000;
+/** Earlier turns are context only, so each is cut shorter than the message being answered. */
+export const CHAT_HISTORY_TEXT_MAX = 1000;
 export const CHAT_HISTORY_TURNS = 6;
 export const CHAT_REPLY_MAX = 900;
 export const CHAT_CV_MAX = 30000;
@@ -98,7 +100,7 @@ export function sanitizeHistory(raw: unknown): ChatTurn[] {
     if (!item || typeof item !== "object") continue;
     const { role, text } = item as Record<string, unknown>;
     if ((role !== "you" && role !== "OCC") || typeof text !== "string" || !text.trim()) continue;
-    turns.push({ role, text: clip(text.trim(), CHAT_MESSAGE_MAX) });
+    turns.push({ role, text: clip(text.trim(), CHAT_HISTORY_TEXT_MAX) });
   }
   return turns.slice(-CHAT_HISTORY_TURNS);
 }

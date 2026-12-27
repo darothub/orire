@@ -3,6 +3,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { test, expect, signIn } from "./fixtures";
 import { addSessionCookie } from "./session";
 import { sampleCV } from "../src/lib/cv/sample";
+import type { PrismaClient } from "@prisma/client";
+import { BULLET_COMPARISON } from "./bulletComparison";
 
 function nextSave(page: Page) {
   return page.waitForResponse(response => response.url().endsWith("/api/occ/conversations")
@@ -3204,5 +3206,177 @@ test.describe("v4 Interview page", () => {
     expect(feedbackRequests).toHaveLength(2);
     expect(feedbackRequests[0]).toMatchObject({ mode: "feedback", description: jd, question, answer, turnIndex: 0 });
     expect(feedbackRequests[1]).toEqual(feedbackRequests[0]);
+  });
+});
+
+const interpret = process.env.NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER === "true";
+const composer = (page: Page) => page.getByRole("textbox", { name: "Message the Career Copilot" });
+const thread = (page: Page) => page.getByRole("log", { name: "Conversation messages" });
+const picker = (page: Page) => page.getByRole("group", { name: "Choose a CV" });
+const suggested = (page: Page) => page.getByRole("button", { name: /^Add active CV/ });
+const attached = (page: Page) => page.getByRole("button", { name: "Preview CV", exact: true });
+
+const cvFor = (company: string) => {
+  const cv = structuredClone(sampleCV);
+  cv.experience[0] = { ...cv.experience[0], company };
+  return cv;
+};
+const save = (db: PrismaClient, userId: string, title: string, company: string) =>
+  db.document.create({ data: { userId, title, template: "aurora", data: JSON.parse(JSON.stringify(cvFor(company))) } });
+
+async function openAt(page: Page, path = "/app/copilot") {
+  await page.goto(path);
+  const consent = page.getByRole("dialog", { name: "Cookie consent" });
+  await consent.getByRole("button", { name: "Decline", exact: true }).click();
+  await expect(consent).toBeHidden();
+}
+
+/** The section comparison is the only AI call these requests may make. */
+async function stubChoice(page: Page) {
+  const requests: { instruction: string; groups: { role: string; current: string[]; offered: string[] }[] }[] = [];
+  await page.route("**/api/occ/{advise,chat}", route => route.fulfill({ status: 500, json: { error: "Unexpected AI request" } }));
+  await page.route("**/api/ai/refine", async route => {
+    const { section } = route.request().postDataJSON();
+    requests.push(section);
+    await route.fulfill({ json: { ok: true, raw: JSON.stringify({ groups: section.groups.map((g: { current: string[] }) => ({ keep: ["n2", "n1", ...(g.current.length ? ["c1"] : [])], reason: "These show measured results." })) }) } });
+  });
+  return requests;
+}
+
+test.describe("v4 Copilot CV choice", () => {
+  test.skip(process.env.ORIRE_OCC_ENABLED !== "true" || process.env.ORIRE_V4_ROLLOUT_MODE !== "public", "Run with ORIRE_OCC_ENABLED=true");
+
+  test.beforeEach(async ({ page, db, e2eUser }) => {
+    await db.user.update({ where: { id: e2eUser.id }, data: { emailVerified: new Date() } });
+    await db.entitlement.create({ data: { userId: e2eUser.id, plan: "career" } });
+    await signIn(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  test("a request with pasted bullets asks which CV to use, and the chosen CV becomes active in Studio", async ({ page, db, e2eUser }, testInfo) => {
+    const active = await save(db, e2eUser.id, "General CV", "Acme Payments");
+    const other = await save(db, e2eUser.id, "Northwind CV", "Northwind");
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: active.id } });
+    const requests = await stubChoice(page);
+    await openAt(page);
+    await expect(suggested(page)).toBeVisible();
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    await expect(page.getByRole("group", { name: "How should I use this text?" })).toHaveCount(0);
+    await expect(thread(page)).toContainText("Which CV should I use");
+    await expect(picker(page).getByRole("button", { name: /General CV/ })).toBeVisible();
+    const choice = picker(page).getByRole("button", { name: /Northwind CV/ });
+    await expect(choice).toBeVisible();
+    expect(requests).toHaveLength(0);
+    await testInfo.attach("cv-choice-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(choice).toBeInViewport();
+    await expect(composer(page)).toBeInViewport();
+    await testInfo.attach("cv-choice-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await choice.click();
+    await expect(thread(page)).toContainText("Section rewrite");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].groups).toHaveLength(1);
+    expect(requests[0].groups[0].role).toContain("Northwind");
+    expect(requests[0].groups[0].offered).toHaveLength(13);
+    await expect(picker(page)).toHaveCount(0);
+    await expect(attached(page)).toHaveText("Northwind CV");
+    await expect.poll(async () => (await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(other.id);
+    expect((await db.document.findUniqueOrThrow({ where: { id: active.id } })).data).toEqual(cvFor("Acme Payments"));
+    // The saved chat keeps the whole request.
+    await expect.poll(async () => (await db.occMessage.findFirst({ where: { conversation: { userId: e2eUser.id }, sender: "you" } }))?.text)
+      .toBe(BULLET_COMPARISON);
+    await page.goto("/app/studio");
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText("Northwind");
+  });
+
+  test("the active CV waits greyed in the message box until it is clicked", async ({ page, db, e2eUser }, testInfo) => {
+    const active = await save(db, e2eUser.id, "Northwind CV", "Northwind");
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: active.id } });
+    const requests = await stubChoice(page);
+    await openAt(page, "/app/studio");
+    await expect(page.getByRole("region", { name: "CV preview", exact: true })).toContainText("Northwind");
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await expect(suggested(page)).toContainText("Northwind CV");
+    await expect(attached(page)).toHaveCount(0);
+    await testInfo.attach("suggested-cv-docked", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await suggested(page).click();
+    await expect(attached(page)).toHaveText("Northwind CV");
+    await expect(suggested(page)).toHaveCount(0);
+    await testInfo.attach("attached-cv-docked", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Remove CV", exact: true }).click();
+    await expect(suggested(page)).toBeVisible();
+    await suggested(page).click();
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    await expect(thread(page)).toContainText("Section rewrite");
+    await expect(thread(page)).not.toContainText("Which CV should I use");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].groups[0].role).toContain("Northwind");
+  });
+
+  test("a new account is asked to add a CV and keeps the request", async ({ page }) => {
+    const requests = await stubChoice(page);
+    await openAt(page);
+    await expect(suggested(page)).toHaveCount(0);
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    await page.getByRole("button", { name: "Add CV", exact: true }).click();
+    await page.getByRole("textbox", { name: "CV text" }).fill("Jane Example\nWork Experience\nSoftware Engineer at Northwind\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(thread(page)).toContainText("Section rewrite");
+    expect(requests.map(r => r.groups[0].offered.length)).toEqual([13]);
+  });
+
+  test("choosing another CV never discards an unsaved chat CV without a second confirmation", async ({ page, db, e2eUser }) => {
+    test.skip(interpret, "The picker flow is identical; the interpreter does not ask again for an attached CV");
+    await save(db, e2eUser.id, "Northwind CV", "Northwind");
+    await openAt(page);
+    await page.getByRole("button", { name: "Tools and attachments" }).click();
+    await page.getByRole("menuitem", { name: "Upload CV" }).click();
+    await page.getByRole("textbox", { name: "CV text" }).fill("Jane Example\nWork Experience\nSoftware Engineer at Example Ltd\nSkills: Java and SQL");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: "Tools and attachments" }).click();
+    await page.getByRole("menuitem", { name: "Choose from library" }).click();
+    await page.locator(".occ4-lib-row").getByRole("button", { name: "Open", exact: true }).click();
+    await expect(page.getByText("Replace the Copilot draft?", { exact: true })).toBeVisible();
+    await expect(page.locator("#copilot-cv-paper")).toContainText("Jane Example");
+  });
+
+  test("one request rewrites every role it covers, one skippable change each, only after approval", async ({ page, db, e2eUser }, testInfo) => {
+    const cv = structuredClone(sampleCV);
+    cv.experience = [
+      { id: "s1", company: "Northwind", role: "Staff Software Engineer", highlights: ["Led API design reviews."] },
+      { id: "s2", company: "Northwind", role: "Senior Software Engineer", highlights: ["Built payment services."] },
+      { id: "s3", company: "Northwind", role: "Senior Java Software Engineer", highlights: ["Tuned Java services."] },
+    ];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const read = async () => (await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data;
+    const requests = await stubChoice(page);
+    await openAt(page);
+    await suggested(page).click();
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    await expect(thread(page)).toContainText("Section rewrite");
+    await expect(page.getByRole("button", { name: "Apply 3 changes", exact: true })).toBeVisible();
+    expect(requests).toHaveLength(1);
+    expect(requests[0].groups.map(g => g.offered.length)).toEqual([5, 4, 4]);
+    await expect(thread(page)).toContainText("Keeps 1 from your CV and 2 of your 5 new bullets.");
+    await page.locator(".or-diff__new").first().scrollIntoViewIfNeeded();
+    await testInfo.attach("section-rewrite-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator(".or-diff__new").first().scrollIntoViewIfNeeded();
+    await testInfo.attach("section-rewrite-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "Accepted", exact: true }).nth(1).click();
+    await page.getByRole("button", { name: "Apply 2 changes", exact: true }).click();
+    expect(await read()).toEqual(cv);
+    await page.getByRole("button", { name: "Approve and update Studio" }).click();
+    const offered = requests[0].groups.map(g => g.offered);
+    const expected = structuredClone(cv);
+    expected.experience[0].highlights = [offered[0][1], offered[0][0], "Led API design reviews."];
+    expected.experience[2].highlights = [offered[2][1], offered[2][0], "Tuned Java services."];
+    await expect.poll(read).toEqual(expected);
   });
 });

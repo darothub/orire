@@ -80,8 +80,25 @@ export function isEvidenceDraftCommand(text: string): boolean {
   return /^(?:(?:please|can you|could you)\s+)?(?:draft|generate|suggest|write|create|add|append|insert)\s+(?:(?:a|new|another)\s+)*(?:bullet(?: point|in)?|achievement)\b/i.test(text.trim());
 }
 
+const bulletAsk = /^(?:(?:i(?:'d| would)?\s+(?:like|want|need)\s+(?:you\s+)?to|please|can you|could you|would you|help me|let's)\s+)*(?:review|compare|check|critique|assess|evaluate|choose|pick|select|rank|merge|combine|change|update|edit|improve|rewrite|revise|refine|rephrase|replace|add|include|strengthen|shorten)\b.*\b(?:bullet(?:\s+point)?s?|bulletins?|achievements?|highlights?|entr(?:y|ies))\b/i;
+
+/**
+ * The opening line of a request about CV bullets that carries its own material, such as
+ * "Compare the bullets under Acme with the new ones below" followed by those bullets. What
+ * follows is part of the request, never a document to attach. Null for anything else.
+ */
+export function requestWithBullets(text: string): string | null {
+  const [first, ...rest] = text.trim().split(/\r?\n/);
+  const ask = first.trim();
+  if (!rest.some(line => line.trim()) || !bulletAsk.test(ask.replaceAll("’", "'"))) return null;
+  return /\b(?:job|jd|posting|vacancy|advert)\b/i.test(ask) ? null : ask;
+}
+
 // General questions and ambiguous requests go to conversational chat.
 export function classify(text: string, previous?: ChatIntent): Intent {
+  // Pasted bullets can mention "simulation" or "projects". Only the request itself names the task.
+  const ask = quotedReplacement(text) ? null : requestWithBullets(text);
+  if (ask) return classify(ask, previous);
   const t = text.trim().toLowerCase().replaceAll("’", "'");
   if (/^(?:why|how (?:do|can|should) i|what (?:is|are)|explain|should i)\b/.test(t)) return "default";
   if (/\b(?:do not|don't|never) (?:rewrite|refine|save|export)\b/.test(t)) return /\breview\b/.test(t) ? "review" : "default";

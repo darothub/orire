@@ -25,6 +25,8 @@ export interface CvChange {
   after: string[];
   /** Explicit candidate-supplied evidence for a new achievement. */
   evidence?: string;
+  /** Why this change is proposed, when it is more specific than "rephrased". */
+  why?: string;
 }
 
 function clone<T>(v: T): T {

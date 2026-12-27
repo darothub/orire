@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guidancePrompt, validGuidance, wordCeiling } from "@/lib/ai/taskGuidance";
+import { INSTRUCTION_MAX, guidancePrompt, validGuidance, wordCeiling } from "@/lib/ai/taskGuidance";
 import { sampleCV } from "@/lib/cv/sample";
 import type { CVData } from "@/lib/cv/schema";
 import { classify, guidanceFor, jobReadContext, missingDocument, refineScope, sameWorkingCv, shouldChooseCv, studioRequest } from "./copilotTask";
@@ -47,7 +47,7 @@ describe("Copilot instructions", () => {
   });
 
   it("validates preferences and distinguishes strict and inclusive word limits", () => {
-    expect(validGuidance({ instruction: "x".repeat(1001) })).toBe(false);
+    expect(validGuidance({ instruction: "x".repeat(INSTRUCTION_MAX + 1) })).toBe(false);
     expect(validGuidance({ instruction: "brief", facts: [] })).toBe(false);
     expect(guidancePrompt()).toBe("");
     expect(wordCeiling("Under 150 words")).toBe(149);

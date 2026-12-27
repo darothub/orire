@@ -4,7 +4,8 @@ export type TaskGuidance = {
   previousInstruction?: string;
   previousResult?: string;
 };
-export const INSTRUCTION_MAX = 1000;
+/** Room for a request that carries its own material, such as a set of new bullets to compare. */
+export const INSTRUCTION_MAX = 4000;
 export const RESULT_MAX = 3500;
 
 export function validGuidance(value: unknown): value is TaskGuidance | undefined {

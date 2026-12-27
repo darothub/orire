@@ -15,6 +15,7 @@
  * var — a missing key there still returns the honest "not configured" error.
  */
 
+import type { SectionChoiceRequest } from "@/lib/ai/sectionChoice";
 import type { CVData } from "@/lib/cv/schema";
 import type { JudgeCandidate } from "@/lib/ai/judge";
 import type { ProviderId } from "@/lib/ai/types";
@@ -65,6 +66,14 @@ function patchJson(cv: CVData, summarySuffix: string): string {
 /** Refine patch (refinePatch.ts). */
 export function fakeRefinePatch(cv: CVData, jd: string): string {
   return patchJson(cv, `Tailored for ${roleWord(jd)}: foregrounding the most relevant experience and measurable impact.`);
+}
+
+/** Section choice (sectionChoice.ts): the newest bullets, then the first one already in the CV. */
+export function fakeSectionChoice({ groups }: SectionChoiceRequest): string {
+  return JSON.stringify({ groups: groups.map(g => ({
+    keep: [...g.offered.slice(0, 3).map((_, i) => `n${i + 1}`), ...g.current.slice(0, g.offered.length ? 1 : 3).map((_, i) => `c${i + 1}`)],
+    reason: "These name a clear action and result.",
+  })) });
 }
 
 /** Retone patch (retone.ts — same PATCH shape as refine). */
