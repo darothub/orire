@@ -15,7 +15,8 @@ export function AutoTextarea({ value, className = "", ...rest }: Props) {
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
+    // scrollHeight leaves out the border, which a border-box height includes.
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
   };
 
   useEffect(resize, [value]);

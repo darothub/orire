@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import type { CVData, SectionKey } from "@/lib/cv/schema";
 import { container, item, dateRange, normalizedHref } from "./shared";
+import { CvField } from "./CvField";
 import { EditableText } from "./EditableText";
 import { ExperienceLocation } from "./ExperienceLocation";
 import { AddBulletRow } from "./AddBulletRow";
@@ -39,7 +40,7 @@ export function Vertex({ cv }: { cv: CVData }) {
     switch (key) {
       case "summary":
         return basics.summary || previewEdit ? (
-          <motion.section key="summary" variants={item} layout className="vx-block">
+          <motion.section key="summary" data-cv-section="summary" variants={item} layout className="vx-block">
             <h2 className="vx-h2">Profile</h2>
             <EditableText
               as="p"
@@ -53,10 +54,10 @@ export function Vertex({ cv }: { cv: CVData }) {
         ) : null;
       case "experience":
         return cv.experience.length ? (
-          <motion.section key="experience" variants={item} layout className="vx-block">
+          <motion.section key="experience" data-cv-section="experience" variants={item} layout className="vx-block">
             <h2 className="vx-h2">Experience</h2>
             {cv.experience.map((exp) => (
-              <motion.div key={exp.id} variants={item} layout className="vx-role">
+              <motion.div key={exp.id} data-cv-entry={exp.id} variants={item} layout className="vx-role">
                 <span className="vx-node" />
                 <div className="vx-role-head">
                   <EditableText
@@ -66,7 +67,7 @@ export function Vertex({ cv }: { cv: CVData }) {
                     placeholder="Role"
                     onCommit={(v) => updateExperience(exp.id, { role: v })}
                   />
-                  <span className="vx-dates">{dateRange(exp.startDate, exp.endDate, exp.current)}</span>
+                  <CvField section="experience" entry={exp.id} field="startDate" className="vx-dates">{dateRange(exp.startDate, exp.endDate, exp.current)}</CvField>
                 </div>
                 <p className="vx-co">
                   <EditableText
@@ -104,10 +105,10 @@ export function Vertex({ cv }: { cv: CVData }) {
         ) : null;
       case "education":
         return cv.education.length ? (
-          <motion.section key="education" variants={item} layout className="vx-block">
+          <motion.section key="education" data-cv-section="education" variants={item} layout className="vx-block">
             <h2 className="vx-h2">Education</h2>
             {cv.education.map((ed) => (
-              <motion.div key={ed.id} variants={item} layout className="vx-role">
+              <motion.div key={ed.id} data-cv-entry={ed.id} variants={item} layout className="vx-role">
                 <span className="vx-node" />
                 <div className="vx-role-head">
                   <p className="vx-role-title">
@@ -117,9 +118,9 @@ export function Vertex({ cv }: { cv: CVData }) {
                       placeholder="Degree"
                       onCommit={(v) => updateEducation(ed.id, { degree: v })}
                     />
-                    {ed.field ? ` · ${ed.field}` : ""}
+                    {ed.field && <>{" · "}<CvField section="education" entry={ed.id} field="field">{ed.field}</CvField></>}
                   </p>
-                  <span className="vx-dates">{dateRange(ed.startDate, ed.endDate)}</span>
+                  <CvField section="education" entry={ed.id} field="startDate" className="vx-dates">{dateRange(ed.startDate, ed.endDate)}</CvField>
                 </div>
                 <EditableText
                   as="p"
@@ -128,17 +129,17 @@ export function Vertex({ cv }: { cv: CVData }) {
                   placeholder="Institution"
                   onCommit={(v) => updateEducation(ed.id, { institution: v })}
                 />
-                {ed.details && <p className="vx-details">{ed.details}</p>}
+                {ed.details && <CvField section="education" entry={ed.id} field="details" as="p" className="vx-details">{ed.details}</CvField>}
               </motion.div>
             ))}
           </motion.section>
         ) : null;
       case "projects":
         return cv.projects.length ? (
-          <motion.section key="projects" variants={item} layout className="vx-block">
+          <motion.section key="projects" data-cv-section="projects" variants={item} layout className="vx-block">
             <h2 className="vx-h2">Projects</h2>
             {cv.projects.map((prj) => (
-              <motion.div key={prj.id} variants={item} layout className="vx-role">
+              <motion.div key={prj.id} data-cv-entry={prj.id} variants={item} layout className="vx-role">
                 <span className="vx-node" />
                 <div className="vx-role-head">
                   <EditableText
@@ -148,14 +149,14 @@ export function Vertex({ cv }: { cv: CVData }) {
                     placeholder="Project"
                     onCommit={(v) => updateProject(prj.id, { name: v })}
                   />
-                  <span className="vx-dates">{dateRange(prj.startDate, prj.endDate)}</span>
+                  <CvField section="projects" entry={prj.id} field="startDate" className="vx-dates">{dateRange(prj.startDate, prj.endDate)}</CvField>
                 </div>
                 {(prj.role || prj.url) && (
                   <p className="vx-co">
-                    {prj.role}
+                    {prj.role && <CvField section="projects" entry={prj.id} field="role">{prj.role}</CvField>}
                     {prj.role && prj.url ? " · " : ""}
                     {prj.url && (
-                      <a href={normalizedHref(prj.url)} className="vx-link">{prj.url}</a>
+                      <CvField section="projects" entry={prj.id} field="url" href={normalizedHref(prj.url)} className="vx-link">{prj.url}</CvField>
                     )}
                   </p>
                 )}
@@ -186,15 +187,15 @@ export function Vertex({ cv }: { cv: CVData }) {
         ) : null;
       case "certifications":
         return cv.certifications.length ? (
-          <motion.section key="certifications" variants={item} layout className="vx-block">
+          <motion.section key="certifications" data-cv-section="certifications" variants={item} layout className="vx-block">
             <h2 className="vx-h2">Certifications</h2>
             {cv.certifications.map((crt) => (
-              <motion.div key={crt.id} variants={item} layout className="vx-role">
+              <motion.div key={crt.id} data-cv-entry={crt.id} variants={item} layout className="vx-role">
                 <span className="vx-node" />
                 <div className="vx-role-head">
                   <p className="vx-role-title">
                     {crt.url ? (
-                      <a href={normalizedHref(crt.url)} className="vx-link">{crt.name || "Certification"}</a>
+                      <CvField section="certifications" entry={crt.id} field="name" href={normalizedHref(crt.url)} className="vx-link">{crt.name || "Certification"}</CvField>
                     ) : (
                       <EditableText
                         as="span"
@@ -204,7 +205,7 @@ export function Vertex({ cv }: { cv: CVData }) {
                       />
                     )}
                   </p>
-                  {crt.date && <span className="vx-dates">{crt.date}</span>}
+                  {crt.date && <CvField section="certifications" entry={crt.id} field="date" className="vx-dates">{crt.date}</CvField>}
                 </div>
                 {(crt.issuer || previewEdit) && (
                   <EditableText
@@ -234,7 +235,7 @@ export function Vertex({ cv }: { cv: CVData }) {
   // so the visual full-height gradient rail is unchanged.
   return (
     <motion.article variants={container} initial="hidden" animate="show" className="vertex" aria-label="CV preview">
-      <aside className={`vx-side vx-side-top${hasSkills ? "" : " vx-side-full"}`}>
+      <aside data-cv-section="contact" className={`vx-side vx-side-top${hasSkills ? "" : " vx-side-full"}`}>
         <motion.div variants={item} className="vx-avatar">{initials}</motion.div>
         <EditableText
           as="h1"
@@ -256,13 +257,13 @@ export function Vertex({ cv }: { cv: CVData }) {
         <motion.div variants={item} className="vx-side-block">
           <h3 className="vx-side-h">Contact</h3>
           <div className="vx-contact">
-            {[basics.location, basics.email, basics.phone].filter(Boolean).map((c, i) => (
-              <span key={i}>{c}</span>
+            {(["location", "email", "phone"] as const).filter((f) => basics[f]).map((f) => (
+              <CvField key={f} section="contact" field={f}>{basics[f]}</CvField>
             ))}
             {basics.links.filter((l) => l.url).map((l) => (
-              <a key={l.id} href={normalizedHref(l.url)} className="vx-link">
+              <CvField key={l.id} section="contact" entry={l.id} field="url" href={normalizedHref(l.url)} className="vx-link">
                 {l.label || l.url}
-              </a>
+              </CvField>
             ))}
           </div>
         </motion.div>
@@ -271,11 +272,11 @@ export function Vertex({ cv }: { cv: CVData }) {
       <div className="vx-main">{cv.order.filter((k) => k !== "skills").map(section)}</div>
 
       {hasSkills && (
-        <aside className="vx-side vx-side-bottom">
+        <aside data-cv-section="skills" className="vx-side vx-side-bottom">
           <motion.div variants={item} className="vx-side-block">
             <h3 className="vx-side-h">Skills</h3>
             {cv.skills.map((g) => (
-              <div key={g.id} className="vx-skillgroup">
+              <div key={g.id} data-cv-entry={g.id} className="vx-skillgroup">
                 <EditableText
                   as="p"
                   className="vx-skillcat"
@@ -285,7 +286,7 @@ export function Vertex({ cv }: { cv: CVData }) {
                 />
                 <div className="vx-chips">
                   {g.items.map((s, i) => (
-                    <span key={i} className="vx-chip">{s}</span>
+                    <CvField key={i} section="skills" entry={g.id} field="newSkill" className="vx-chip">{s}</CvField>
                   ))}
                 </div>
               </div>

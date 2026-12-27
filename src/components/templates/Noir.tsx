@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import type { CVData, SectionKey } from "@/lib/cv/schema";
 import { container, item, dateRange, normalizedHref } from "./shared";
+import { CvField } from "./CvField";
 import { EditableText } from "./EditableText";
 import { ExperienceLocation } from "./ExperienceLocation";
 import { AddBulletRow } from "./AddBulletRow";
@@ -32,7 +33,7 @@ export function Noir({ cv }: { cv: CVData }) {
     switch (key) {
       case "summary":
         return basics.summary || previewEdit ? (
-          <motion.section key="summary" variants={item} layout className="nr-block">
+          <motion.section key="summary" data-cv-section="summary" variants={item} layout className="nr-block">
             <h2 className="nr-h2">Profile</h2>
             <EditableText
               as="p"
@@ -46,10 +47,10 @@ export function Noir({ cv }: { cv: CVData }) {
         ) : null;
       case "experience":
         return cv.experience.length ? (
-          <motion.section key="experience" variants={item} layout className="nr-block">
+          <motion.section key="experience" data-cv-section="experience" variants={item} layout className="nr-block">
             <h2 className="nr-h2">Experience</h2>
             {cv.experience.map((exp) => (
-              <motion.div key={exp.id} variants={item} layout className="nr-role">
+              <motion.div key={exp.id} data-cv-entry={exp.id} variants={item} layout className="nr-role">
                 <div className="nr-role-head">
                   <EditableText
                     as="p"
@@ -58,7 +59,7 @@ export function Noir({ cv }: { cv: CVData }) {
                     placeholder="Role"
                     onCommit={(v) => updateExperience(exp.id, { role: v })}
                   />
-                  <span className="nr-dates">{dateRange(exp.startDate, exp.endDate, exp.current)}</span>
+                  <CvField section="experience" entry={exp.id} field="startDate" className="nr-dates">{dateRange(exp.startDate, exp.endDate, exp.current)}</CvField>
                 </div>
                 <p className="nr-co">
                   <EditableText
@@ -96,10 +97,10 @@ export function Noir({ cv }: { cv: CVData }) {
         ) : null;
       case "education":
         return cv.education.length ? (
-          <motion.section key="education" variants={item} layout className="nr-block">
+          <motion.section key="education" data-cv-section="education" variants={item} layout className="nr-block">
             <h2 className="nr-h2">Education</h2>
             {cv.education.map((ed) => (
-              <motion.div key={ed.id} variants={item} layout className="nr-role">
+              <motion.div key={ed.id} data-cv-entry={ed.id} variants={item} layout className="nr-role">
                 <div className="nr-role-head">
                   <p className="nr-role-title">
                     <EditableText
@@ -108,9 +109,9 @@ export function Noir({ cv }: { cv: CVData }) {
                       placeholder="Degree"
                       onCommit={(v) => updateEducation(ed.id, { degree: v })}
                     />
-                    {ed.field ? ` · ${ed.field}` : ""}
+                    {ed.field && <>{" · "}<CvField section="education" entry={ed.id} field="field">{ed.field}</CvField></>}
                   </p>
-                  <span className="nr-dates">{dateRange(ed.startDate, ed.endDate)}</span>
+                  <CvField section="education" entry={ed.id} field="startDate" className="nr-dates">{dateRange(ed.startDate, ed.endDate)}</CvField>
                 </div>
                 <EditableText
                   as="p"
@@ -119,17 +120,17 @@ export function Noir({ cv }: { cv: CVData }) {
                   placeholder="Institution"
                   onCommit={(v) => updateEducation(ed.id, { institution: v })}
                 />
-                {ed.details && <p className="nr-details">{ed.details}</p>}
+                {ed.details && <CvField section="education" entry={ed.id} field="details" as="p" className="nr-details">{ed.details}</CvField>}
               </motion.div>
             ))}
           </motion.section>
         ) : null;
       case "projects":
         return cv.projects.length ? (
-          <motion.section key="projects" variants={item} layout className="nr-block">
+          <motion.section key="projects" data-cv-section="projects" variants={item} layout className="nr-block">
             <h2 className="nr-h2">Projects</h2>
             {cv.projects.map((prj) => (
-              <motion.div key={prj.id} variants={item} layout className="nr-role">
+              <motion.div key={prj.id} data-cv-entry={prj.id} variants={item} layout className="nr-role">
                 <div className="nr-role-head">
                   <EditableText
                     as="p"
@@ -138,14 +139,14 @@ export function Noir({ cv }: { cv: CVData }) {
                     placeholder="Project"
                     onCommit={(v) => updateProject(prj.id, { name: v })}
                   />
-                  <span className="nr-dates">{dateRange(prj.startDate, prj.endDate)}</span>
+                  <CvField section="projects" entry={prj.id} field="startDate" className="nr-dates">{dateRange(prj.startDate, prj.endDate)}</CvField>
                 </div>
                 {(prj.role || prj.url) && (
                   <p className="nr-co">
-                    {prj.role}
+                    {prj.role && <CvField section="projects" entry={prj.id} field="role">{prj.role}</CvField>}
                     {prj.role && prj.url ? " · " : ""}
                     {prj.url && (
-                      <a href={normalizedHref(prj.url)} className="nr-link">{prj.url}</a>
+                      <CvField section="projects" entry={prj.id} field="url" href={normalizedHref(prj.url)} className="nr-link">{prj.url}</CvField>
                     )}
                   </p>
                 )}
@@ -176,14 +177,14 @@ export function Noir({ cv }: { cv: CVData }) {
         ) : null;
       case "certifications":
         return cv.certifications.length ? (
-          <motion.section key="certifications" variants={item} layout className="nr-block">
+          <motion.section key="certifications" data-cv-section="certifications" variants={item} layout className="nr-block">
             <h2 className="nr-h2">Certifications</h2>
             {cv.certifications.map((crt) => (
-              <motion.div key={crt.id} variants={item} layout className="nr-role">
+              <motion.div key={crt.id} data-cv-entry={crt.id} variants={item} layout className="nr-role">
                 <div className="nr-role-head">
                   <p className="nr-role-title">
                     {crt.url ? (
-                      <a href={normalizedHref(crt.url)} className="nr-link">{crt.name || "Certification"}</a>
+                      <CvField section="certifications" entry={crt.id} field="name" href={normalizedHref(crt.url)} className="nr-link">{crt.name || "Certification"}</CvField>
                     ) : (
                       <EditableText
                         as="span"
@@ -193,7 +194,7 @@ export function Noir({ cv }: { cv: CVData }) {
                       />
                     )}
                   </p>
-                  {crt.date && <span className="nr-dates">{crt.date}</span>}
+                  {crt.date && <CvField section="certifications" entry={crt.id} field="date" className="nr-dates">{crt.date}</CvField>}
                 </div>
                 {(crt.issuer || previewEdit) && (
                   <EditableText
@@ -210,11 +211,11 @@ export function Noir({ cv }: { cv: CVData }) {
         ) : null;
       case "skills":
         return cv.skills.length ? (
-          <motion.section key="skills" variants={item} layout className="nr-block">
+          <motion.section key="skills" data-cv-section="skills" variants={item} layout className="nr-block">
             <h2 className="nr-h2">Skills</h2>
             <div className="nr-skills">
               {cv.skills.map((g) => (
-                <div key={g.id} className="nr-skillrow">
+                <div key={g.id} data-cv-entry={g.id} className="nr-skillrow">
                   <EditableText
                     as="span"
                     className="nr-skillcat"
@@ -222,7 +223,7 @@ export function Noir({ cv }: { cv: CVData }) {
                     placeholder="Category"
                     onCommit={(v) => updateSkillGroup(g.id, { category: v })}
                   />
-                  <span className="nr-skillitems">{g.items.join(" · ")}</span>
+                  <CvField section="skills" entry={g.id} field="newSkill" className="nr-skillitems">{g.items.join(" · ")}</CvField>
                 </div>
               ))}
             </div>
@@ -235,7 +236,7 @@ export function Noir({ cv }: { cv: CVData }) {
 
   return (
     <motion.article variants={container} initial="hidden" animate="show" className="noir" aria-label="CV preview">
-      <motion.header variants={item} layout className="nr-header">
+      <motion.header data-cv-section="contact" variants={item} layout className="nr-header">
         <span className="nr-kicker">Curriculum Vitae</span>
         <EditableText
           as="h1"
@@ -254,13 +255,13 @@ export function Noir({ cv }: { cv: CVData }) {
           />
         )}
         <div className="nr-contact">
-          {[basics.location, basics.email, basics.phone].filter(Boolean).map((c, i) => (
-            <span key={i}>{c}</span>
+          {(["location", "email", "phone"] as const).filter((f) => basics[f]).map((f) => (
+            <CvField key={f} section="contact" field={f}>{basics[f]}</CvField>
           ))}
           {basics.links.filter((l) => l.url).map((l) => (
-            <a key={l.id} href={normalizedHref(l.url)} className="nr-link">
+            <CvField key={l.id} section="contact" entry={l.id} field="url" href={normalizedHref(l.url)} className="nr-link">
               {l.label || l.url}
-            </a>
+            </CvField>
           ))}
         </div>
       </motion.header>

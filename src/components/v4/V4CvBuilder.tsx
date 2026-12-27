@@ -16,7 +16,7 @@ import {
 } from "@/lib/v4/cvBuilder";
 import { V4_EXPORT_HREF, V4_LIBRARY_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
 import { useHydrated } from "@/lib/v4/useHydrated";
-import { saveWorkingNow, startNewCv, type StartCvResult } from "@/lib/v4/workingCv";
+import { saveWorkingNow, startNewCv, tidyWorkingCv, type StartCvResult } from "@/lib/v4/workingCv";
 import { BuilderSection } from "./V4CvBuilderSections";
 import { V4Paper } from "./V4Paper";
 import "./cvBuilder.css";
@@ -34,13 +34,6 @@ function showStep(step: BuilderStep | null) {
   if (step) url.searchParams.set("section", step);
   else url.searchParams.delete("section");
   window.history.pushState(null, "", url);
-}
-
-/** Drop rows that were added but never filled in. */
-function tidyWorkingCv() {
-  const { cv } = useCVStore.getState();
-  const tidy = dropEmptyEntries(cv);
-  if (tidy !== cv) useCVStore.setState({ cv: tidy });
 }
 
 /** Create CV: build a CV section by section, see it take shape, and save it to the library. */

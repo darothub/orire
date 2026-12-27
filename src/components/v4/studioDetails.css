@@ -1,0 +1,33 @@
+/* The Create forms, fitted to the Studio's narrow Details panel and the phone sheet. */
+.v4-dt-pick { display: flex; flex-direction: column; gap: 5px; margin-bottom: 16px; font-size: 13px; color: var(--or-ink-soft); }
+.v4-dt-pick select { width: 100%; height: 48px; padding: 0 12px; border: 1px solid var(--or-violet); border-radius: var(--or-radius-lg); background: var(--or-violet-ghost); color: var(--or-ink); font: inherit; font-size: 15px; font-weight: 600; }
+.v4-dt-pick option { background: var(--or-surface); color: var(--or-ink); }
+.v4-dt .v4-cvb-form { padding: 0; border: 0; border-radius: 0; background: transparent; }
+/* Only the two dates share a row. */
+.v4-dt .v4-cvb-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.v4-dt .v4-cvb-fields label:not([data-field$="Date"]) { grid-column: 1 / -1; }
+.v4-dt .v4-cvb-linkrow { flex-wrap: wrap; }
+.v4-dt .v4-cvb-linkrow label + label { order: 1; flex: 1 0 100%; }
+.v4-dt [aria-label="Links"] .v4-cvb-linkrow { padding: 12px; border: 1px solid var(--or-line-strong); border-radius: var(--or-radius-lg); }
+.v4-dt .v4-cvb-entryhead { padding: 4px 4px 4px 12px; }
+.v4-dt .v4-cvb-entryhead .v4-iconbtn { width: 34px; }
+.v4-dt .v4-cvb-body { padding: 12px; }
+.v4-dt .v4-bullets { gap: 10px; }
+.v4-dt .v4-bullet { background: var(--or-surface-2); }
+.v4-dt .v4-bullet .v4-bullet-text { min-height: 0; padding: 0 2px; border: 0; background: transparent; }
+
+.v4-paper-tap { cursor: pointer; }
+.v4-dt-title { margin: 0; font-size: 17px; font-weight: 700; }
+.v4-dt-lead { margin: 4px 0 12px; }
+.v4-dt-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--or-line-strong); border-radius: var(--or-radius-lg); overflow: hidden; }
+.v4-dt-list li + li { border-top: 1px solid var(--or-line); }
+.v4-dt-list button { width: 100%; min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border: 0; background: var(--or-surface); color: var(--or-ink); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.v4-dt-list button:focus-visible { outline-offset: -3px; }
+.v4-dt-list b { font-weight: 600; }
+.v4-dt-list small { flex: 1; min-width: 0; overflow: hidden; color: var(--or-muted); font-size: 13px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.v4-dt-list i { color: var(--or-muted); font-size: 20px; font-style: normal; }
+
+.v4-dialog.v4-dt-sheet { width: 100%; max-width: none; height: calc(100dvh - 64px); max-height: none; margin: auto 0 0; padding: 0; border-width: 1px 0 0; border-radius: 20px 20px 0 0; background: var(--or-canvas); overflow: hidden; }
+.v4-dt-sheet[open] { display: flex; flex-direction: column; }
+.v4-dt-sheethead { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--or-line); }
+.v4-dt-sheetbody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); }
