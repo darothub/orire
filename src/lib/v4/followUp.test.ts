@@ -53,6 +53,23 @@ describe("follow-ups act on the latest subject", () => {
   });
 });
 
+describe("choices when the subject is unclear", () => {
+  const choices = (turns: SavedOccTurn[]) => {
+    const r = resolveFollowUp(cv, "Do that", turns, last);
+    return r.kind === "ask" ? r.subjects.map(s => s.label) : r.kind;
+  };
+  it("offers the parts that were discussed", () => {
+    expect(choices([you("What do you think about my summary and skills?"), bot("Fine. I can tighten them if you want.")])).toEqual(["your summary", "your skills"]);
+  });
+  it("offers the likely parts when none was named", () => {
+    expect(choices([you("What is weakest?"), bot("Several areas. I can improve it if you want.")])).toContain("your Engineer role at Fabrikam");
+  });
+  it("offers each bullet, and a chosen bullet resolves on its own", () => {
+    expect(choices([you("Is the bullet at Northwind strong?"), bot("It is vague. I can rewrite it.")])).toEqual(["bullet 1 at Northwind", "bullet 2 at Northwind"]);
+    expect(scopeOf("Make it shorter", [you("Bullet 2 at Northwind"), bot("Done.")], last)).toEqual(["exp:0"]);
+  });
+});
+
 describe("follow-up guards", () => {
   it("passes advice as direction, limited to the subject and existing facts", () => {
     const r = resolveFollowUp(cv, "Do that", reported, last);

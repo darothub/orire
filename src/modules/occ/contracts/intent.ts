@@ -9,7 +9,7 @@ const only = (obj: Record<string, unknown>, keys: string[]) => Object.keys(obj).
 const oneOf = <T extends string>(value: unknown, choices: readonly T[]): value is T =>
   typeof value === "string" && choices.some(choice => choice === value);
 const text = (value: unknown): value is string => typeof value === "string" && !!value.trim();
-const index = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const index = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 function validOperation(op: unknown, sources: readonly string[]): op is IntentOperation {
   if (!record(op) || !oneOf(op.action, INTENT_ACTIONS) || !oneOf(op.section, INTENT_SECTIONS)) return false;
@@ -46,9 +46,20 @@ function validOperation(op: unknown, sources: readonly string[]): op is IntentOp
   return only(op, keys);
 }
 
+/** Tappable answers. A tap is sent as the user's own words, so a figure nobody supplied must not get in this way. */
+function safeOptions(value: unknown, known: string): string[] | undefined {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 5) return undefined;
+  if (!value.every((o): o is string => text(o) && o.length <= 100)) return undefined;
+  const options = value.map(o => o.trim());
+  if (new Set(options.map(o => o.toLowerCase())).size !== options.length) return undefined;
+  const figures = (s: string): string[] => s.match(/\d+(?:[.,]\d+)*/g) ?? [];
+  const seen = new Set(figures(known));
+  return options.every(o => figures(o).every(n => seen.has(n))) ? options : undefined;
+}
+
 /** Fail closed: no prose fallback, stripping unknown fields, or partial batches. */
 export function parseIntentResult(
-  content: string, message: string, priorUserTurns: readonly string[] = [], proposed: readonly string[] = [],
+  content: string, message: string, priorUserTurns: readonly string[] = [], proposed: readonly string[] = [], known = "",
 ): IntentResult | null {
   let data: unknown;
   try { data = JSON.parse(content); } catch { return null; }
@@ -56,6 +67,17 @@ export function parseIntentResult(
   const { transition, kind } = data;
   if (transition === "cancel" && kind !== "answer") return null;
   const keys = ["kind", "transition"];
+  if (kind === "clarify" && data.options !== undefined) {
+    if (!only(data, [...keys, "text", "options"]) || !text(data.text) || data.text.length > CHAT_REPLY_MAX) return null;
+    // The question still stands without its choices, so unusable choices are dropped.
+    const options = safeOptions(data.options, [message, ...priorUserTurns, known].join("\n"));
+    return { kind, transition, text: data.text, ...(options ? { options } : {}) };
+  }
+  if (kind === "select") {
+    const { picks } = data;
+    return only(data, [...keys, "picks"]) && Array.isArray(picks) && picks.length > 0 && picks.length <= 20 &&
+      picks.every((n): n is number => index(n)) && new Set(picks).size === picks.length ? { kind, transition, picks } : null;
+  }
   if (kind === "answer" || kind === "clarify") {
     return only(data, [...keys, "text"]) && text(data.text) && data.text.length <= CHAT_REPLY_MAX
       ? { kind, transition, text: data.text } : null;

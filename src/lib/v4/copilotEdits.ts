@@ -25,7 +25,7 @@ export function editRequest(value: string): EditRequest | null {
   const list = text.replace(/^\w+\s+/, "").replace(/ to (?:my |the )?(?:cv|draft)$/, "");
   if (!/^(?:(?:the |only )?(?:all|recommendations?|suggestions?|edits?|changes?|numbers?|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b|(?:the |only )?#?\d)/.test(list)) return null;
   if (/^all(?: (?:the |suggested )?(?:recommendations|suggestions|edits|changes))?$/.test(list)) return "all";
-  const cleaned = list.replace(/\b(?:the|only|recommendations?|suggestions?|edits?|changes?|numbers?)\b/g, " ").trim();
+  const cleaned = list.replace(/\b(?:the|only|recommendations?|suggestions?|edits?|changes?|numbers?|ones?)\b/g, " ").trim();
   const picks = cleaned.split(/\s*(?:,\s*(?:and\s+)?|\band\b|&)\s*/).map(part => {
     const n = /^#?(\d+)(?:st|nd|rd|th)?$/.exec(part.trim());
     return n ? Number(n[1]) : ordinals.indexOf(part.trim()) + 1;

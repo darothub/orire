@@ -11,6 +11,9 @@ import { requestWithBullets } from "./copilotTask";
 type Mode = "choose" | "replace" | "add";
 type Block = { heading: string; bullets: string[] };
 type Group = { index: number; offered: string[] };
+/** Answers to "which employer?" and "which role does this heading belong to?". */
+export type SectionPick = { employer?: string; roles?: Record<string, number> };
+export type SectionQuestion = { question: string; choices?: { label: string; pick: SectionPick }[] };
 export type SectionPlan = { before: CVData; mode: Mode; ask: string; groups: Group[]; note: string };
 
 const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
@@ -47,20 +50,21 @@ export function pastedBlocks(text: string, roles: readonly string[]): Block[] {
 
 const label = (cv: CVData, i: number) => [cv.experience[i].role, cv.experience[i].company].filter(Boolean).join(", ");
 
-export function planSectionRewrite(cv: CVData, text: string): { plan: SectionPlan } | { question: string } | null {
+export function planSectionRewrite(cv: CVData, text: string, pick: SectionPick = {}): { plan: SectionPlan } | SectionQuestion | null {
   const found = sectionMode(text);
   if (!found) return null;
   const { mode, ask } = found;
   const words = new Set(key(ask).split(" "));
   const all = cv.experience.map((e, index) => ({ index, name: key(e.company), role: key(e.role) }));
   const exact = all.filter(e => e.name && ` ${key(ask)} `.includes(` ${e.name} `));
-  const entries = exact.length ? exact
+  const entries = pick.employer ? all.filter(e => e.name === pick.employer) : exact.length ? exact
     : all.filter(e => e.name.split(" ").some(w => w.length >= 4 && !generic.has(w) && words.has(w)));
   if (!entries.length) {
     const names = [...new Set(cv.experience.map(e => e.company).filter(Boolean))];
     return { question: names.length
-      ? `Which employer are these bullets for? Your CV has ${names.join(", ")}. Name one in the first line and send it again.`
-      : "Your CV has no work experience yet, so there is nothing to compare these bullets with. Add the role in CV Studio first." };
+      ? `Which employer are these bullets for? Your CV has ${names.join(", ")}.`
+      : "Your CV has no work experience yet, so there is nothing to compare these bullets with. Add the role in CV Studio first.",
+      ...(names.length ? { choices: names.slice(0, 8).map(name => ({ label: name, pick: { ...pick, employer: key(name) } })) } : {}) };
   }
   const blocks = pastedBlocks(text, entries.map(e => cv.experience[e.index].role));
   const groups = new Map<number, string[]>();
@@ -75,12 +79,15 @@ export function planSectionRewrite(cv: CVData, text: string): { plan: SectionPla
   } else {
     for (const block of blocks) {
       const heading = key(block.heading);
+      const chosen = entries.find(e => e.index === pick.roles?.[heading]);
+      if (chosen) { put(chosen.index, block.bullets); continue; }
       const same = entries.filter(e => heading && e.role === heading);
       const near = same.length ? same : entries.filter(e => heading && e.role && (` ${e.role} `.includes(` ${heading} `) || ` ${heading} `.includes(` ${e.role} `)));
       if (near.length !== 1) {
         return { question: block.heading
-          ? `I couldn't match “${block.heading}” to one role. Your CV has: ${list()}. Use one of those as the heading and send it again.`
-          : `Which role are these bullets for? Your CV has: ${list()}. Put the role on its own line above its bullets and send it again.` };
+          ? `I couldn't match “${block.heading}” to one role. Your CV has: ${list()}. Which one is it?`
+          : `Which role are these bullets for? Your CV has: ${list()}.`,
+          choices: entries.slice(0, 8).map(e => ({ label: label(cv, e.index), pick: { ...pick, roles: { ...pick.roles, [heading]: e.index } } })) };
       }
       put(near[0].index, block.bullets);
     }

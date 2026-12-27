@@ -4,6 +4,7 @@ import { test, expect, signIn } from "./fixtures";
 import { addSessionCookie } from "./session";
 import { sampleCV } from "../src/lib/cv/sample";
 import type { PrismaClient } from "@prisma/client";
+import { CHAT_HISTORY_TURNS } from "../src/lib/occ/chat";
 import { BULLET_COMPARISON } from "./bulletComparison";
 
 function nextSave(page: Page) {
@@ -2819,8 +2820,8 @@ test.describe("v4 Copilot", () => {
     const payload = response.request().postDataJSON();
     expect(payload.appendFrom).toBe(100);
     expect(payload.turns.map((t: { text: string }) => t.text)).toEqual(["What should I prioritise this week?", "Follow-up reply 1"]);
-    expect(requestHistory[0]).toHaveLength(6);
-    expect(requestHistory[0][0]).toMatch(/^Turn 94 /);
+    expect(requestHistory[0]).toHaveLength(CHAT_HISTORY_TURNS);
+    expect(requestHistory[0][0]).toMatch(new RegExp(`^Turn ${100 - CHAT_HISTORY_TURNS} `));
     await expect(input).toHaveValue("Unsent follow-up");
     await expect(input).toBeFocused();
     for (const [device, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]] as const) {
@@ -3443,5 +3444,108 @@ test.describe("v4 Copilot CV choice", () => {
     await go();
     await expect(thread(page)).toContainText("added a figure that isn't in your CV (4500)");
     await expect.poll(read).toEqual({ ...cv, basics: { ...cv.basics, summary } });
+  });
+
+  test("an unclear follow-up opens a pop-up, and one tap continues the request", async ({ page, db, e2eUser }, testInfo) => {
+    const cv = cvFor("Northwind");
+    cv.basics.summary = "Backend engineer working with Kotlin and Java.";
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const advice = "Both are clear. If you want, I can tighten them.";
+    let chats = 0;
+    await page.route("**/api/occ/chat", route => { chats++; return route.fulfill({ json: interpret ? { kind: "answer", transition: "start", text: advice } : { reply: advice } }); });
+    const instructions: string[] = [];
+    await page.route("**/api/ai/refine", route => {
+      instructions.push(route.request().postDataJSON().guidance.instruction);
+      return route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: "Backend engineer in Kotlin and Java." }) } });
+    });
+    await openAt(page);
+    await suggested(page).click();
+    await composer(page).fill("What do you think about my summary and skills?");
+    await composer(page).press("Enter");
+    await expect(thread(page)).toContainText(advice);
+    await composer(page).fill("Do that");
+    await composer(page).press("Enter");
+    const popup = page.getByRole("dialog", { name: /Which part of your CV should I rewrite/ });
+    await expect(popup.getByRole("button", { name: "Your summary" })).toBeVisible();
+    await expect(popup.getByRole("button", { name: "Your skills" })).toBeVisible();
+    await expect(popup).toContainText("Uses 1 monthly refine.");
+    expect(instructions).toHaveLength(0);
+    await testInfo.attach("clarify-desktop", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(popup.getByRole("button", { name: "Something else…" })).toBeInViewport();
+    await expect(composer(page)).toBeInViewport();
+    await testInfo.attach("clarify-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await popup.getByRole("button", { name: "Your summary" }).click();
+    await expect(popup).toHaveCount(0);
+    await expect(page.locator(".or-diff__new").last()).toHaveText("Backend engineer in Kotlin and Java.");
+    expect(instructions).toHaveLength(1);
+    expect(instructions[0]).toContain("Rewrite only your summary.");
+    expect(chats).toBe(1);
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+  });
+
+  test("a pasted heading that matches no role is placed with one tap", async ({ page, db, e2eUser }) => {
+    const cv = structuredClone(sampleCV);
+    cv.experience = [
+      { id: "s1", company: "Northwind", role: "Staff Software Engineer", highlights: ["Led API design reviews."] },
+      { id: "s2", company: "Northwind", role: "Senior Software Engineer", highlights: ["Built booking services."] },
+    ];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const requests = await stubChoice(page);
+    await openAt(page);
+    await suggested(page).click();
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    const popup = page.getByRole("dialog", { name: /Senior Java Software Engineer/ });
+    await popup.getByRole("button", { name: "Senior Software Engineer, Northwind" }).click();
+    await expect(thread(page)).toContainText("Section rewrite");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].groups.map(g => g.offered.length)).toEqual([5, 8]);
+    // Closing a pop-up changes nothing and leaves the message box usable.
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    await popup.getByRole("button", { name: "Close choices" }).click();
+    await expect(popup).toHaveCount(0);
+    await expect(composer(page)).toBeFocused();
+    expect(requests).toHaveLength(1);
+  });
+
+  test("interpreted choices continue the task, and suggestions on screen can be picked in plain words", async ({ page, db, e2eUser }) => {
+    test.skip(!interpret, "Requires the interpreter build");
+    const cv = cvFor("Northwind");
+    cv.basics.summary = "Backend engineer working with Kotlin and Java.";
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const calls: { message: string; task?: string; state?: string }[] = [];
+    await page.route("**/api/occ/chat", route => {
+      calls.push(route.request().postDataJSON());
+      return route.fulfill({ json: calls.length === 1
+        ? { kind: "clarify", transition: "start", text: "Do you want a shorter summary or a new headline?", options: ["A shorter summary", "A new headline"] }
+        : calls.length === 2 ? { kind: "edit", transition: "continue", operations: [{ section: "basics", action: "rewrite", field: "summary" }] }
+        : calls.length === 3 ? { kind: "tool", transition: "start", tool: "refine" }
+        : { kind: "select", transition: "continue", picks: [1] } });
+    });
+    await page.route("**/api/ai/refine", route => route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: "Backend engineer in Kotlin and Java." }) } }));
+    await openAt(page);
+    await suggested(page).click();
+    await composer(page).fill("Tidy the top of it");
+    await composer(page).press("Enter");
+    await page.getByRole("dialog", { name: /shorter summary or a new headline/ }).getByRole("button", { name: "A shorter summary" }).click();
+    await expect(page.getByRole("button", { name: "Prepare edits · 1 refine" })).toBeVisible();
+    expect(calls[1].message).toBe("A shorter summary");
+    expect(JSON.parse(calls[1].task!)).toMatchObject({ turns: ["Tidy the top of it"], question: "Do you want a shorter summary or a new headline?" });
+    await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await composer(page).fill("Refine my whole CV");
+    await composer(page).press("Enter");
+    await page.getByRole("button", { name: "Refine my CV · 1 refine" }).click();
+    await expect(thread(page)).toContainText("Refine — suggested edits");
+    await composer(page).fill("The summary one is good");
+    await composer(page).press("Enter");
+    const approval = page.getByRole("region", { name: "Confirm CV changes" });
+    await expect(approval).toContainText("Backend engineer in Kotlin and Java.");
+    expect(JSON.parse(calls[3].state!).suggestions.items[0]).toMatchObject({ n: 1, wording: "Backend engineer in Kotlin and Java." });
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
   });
 });

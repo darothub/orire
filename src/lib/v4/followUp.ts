@@ -9,11 +9,11 @@ import { resolveBulletScope } from "./scopedRefine";
  * What "do that" or "make it shorter" refers to. It is always the subject of the latest
  * exchange, never an older refine. When that isn't one clear part of the CV, ask.
  */
-export type Subject = { scope: ReadonlySet<string>; label: string; source: string; advice: string };
-export type FollowUp = { kind: "none" } | { kind: "ask"; message: string } | { kind: "rewrite"; subject: Subject };
+export type Subject = { scope: ReadonlySet<string>; label: string; source: string; advice: string; hint?: string };
+export type FollowUp = { kind: "none" } | { kind: "ask"; message: string; subjects: Subject[] } | { kind: "rewrite"; subject: Subject };
 
 const NONE: FollowUp = { kind: "none" };
-const ASK = "Which part of your CV should I rewrite? For example: “Rewrite my summary”. Nothing has been changed.";
+const ASK = "Which part of your CV should I rewrite? Nothing has been changed.";
 const polite = String.raw`^(?:(?:yes|yeah|yep|ok|okay|sure|please|great|perfect|good|thanks|can you|could you)[\s,.!]+)*`;
 const goAhead = new RegExp(polite + String.raw`(?:(?:do|apply|make|implement|use) (?:that|it|this|so|those|these)(?: (?:changes?|edits?|rewrite|suggestions?|improvements?))?(?=$|[\s,.!]*$|,? (?:but|and|for me|please|now|then)\b)|go ahead|go for it|proceed|(?:yes|yeah|yep|sure|ok|okay)(?: please)?[\s.!]*$)`, "i");
 const reference = new RegExp(polite + String.raw`(?:make|rewrite|improve|refine|shorten|expand|tighten|rephrase|polish|revise|strengthen|update|change|edit|try)\b.*\b(?:it|that|this|those|these|again)\b`, "i");
@@ -36,6 +36,23 @@ function describe(cv: CVData, scope: ReadonlySet<string>) {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
 }
 
+/** The parts a user is likely to mean, as choices. */
+function likelyParts(cv: CVData): string[] {
+  return [...(cv.basics.summary ? ["summary"] : []), ...cv.experience.slice(0, 3).map((_, i) => `exp:${i}`), ...(cv.skills.length ? ["skills"] : [])];
+}
+function bulletSubjects(cv: CVData, scope: ReadonlySet<string>, advice: string): Subject[] {
+  return [...scope].flatMap(id => {
+    const [kind, ref] = id.split(":");
+    if (kind !== "exp" && kind !== "prj") return [];
+    const entry = kind === "exp" ? cv.experience[Number(ref)] : cv.projects[Number(ref)];
+    const name = "company" in entry ? entry.company : entry.name;
+    return entry.highlights.flatMap((text, i) => {
+      const label = `bullet ${i + 1} at ${name}`;
+      return text.trim() && resolveBulletScope(cv, label).kind === "bullet" ? [{ scope: new Set([id]), label, source: label, advice, hint: text }] : [];
+    });
+  }).slice(0, 8);
+}
+
 /** `turns` is the conversation before `text`. `previous` is the last completed refine, if any. */
 export function resolveFollowUp(cv: CVData, text: string, turns: readonly SavedOccTurn[], previous?: LastResult): FollowUp {
   const message = plain(text);
@@ -53,7 +70,13 @@ export function resolveFollowUp(cv: CVData, text: string, turns: readonly SavedO
     if (!offers.some(s => rewriteVerb.test(s)) || offers.some(s => otherTask.test(s))) return NONE;
   }
   const at = users.findLast(i => !refers(plain(turns[i].text)));
-  if (at === undefined) return { kind: "ask", message: ASK };
+  const advice = answer.slice(0, 900);
+  const ask = (ids: readonly string[]): FollowUp => ({ kind: "ask", message: ASK, subjects: ids.slice(0, 5).map(id => {
+    const scope = new Set([id]);
+    const label = describe(cv, scope);
+    return { scope, label, source: label, advice };
+  }) });
+  if (at === undefined) return ask(likelyParts(cv));
   const source = turns[at].text;
   const intent = classify(source);
   if (!["refine", "review", "default"].includes(intent)) return NONE;
@@ -65,14 +88,15 @@ export function resolveFollowUp(cv: CVData, text: string, turns: readonly SavedO
   if (!scope.size) {
     if (/\b(?:cv|resume)\b/i.test(source) && !goAhead.test(message)) return NONE;
     scope = cvTargets(cv, offers.join(" ").toLowerCase());
-    if (scope.size !== 1) return { kind: "ask", message: ASK };
+    if (scope.size !== 1) return ask(scope.size ? [...scope] : likelyParts(cv));
   }
   // A question that touches several parts is not a request to rewrite all of them.
-  if (intent !== "refine" && new Set([...scope].map(kindOf)).size > 1) return { kind: "ask", message: ASK };
+  if (intent !== "refine" && new Set([...scope].map(kindOf)).size > 1) return ask([...scope]);
   if (/\b(?:bullet(?: point)?|bulletin)\b(?!s)/i.test(source) && resolveBulletScope(cv, source).kind !== "bullet") {
-    return { kind: "ask", message: "Which bullet should I rewrite? Name the employer and bullet number. Nothing has been changed." };
+    const subjects = bulletSubjects(cv, scope, advice);
+    return { kind: "ask", subjects, message: `Which bullet should I rewrite? ${subjects.length ? "" : "Name the employer and bullet number. "}Nothing has been changed.` };
   }
-  return { kind: "rewrite", subject: { scope, label: describe(cv, scope), source, advice: answer.slice(0, 900) } };
+  return { kind: "rewrite", subject: { scope, label: describe(cv, scope), source, advice } };
 }
 
 /** Copilot's own advice gives direction only. It is never evidence about the candidate. */

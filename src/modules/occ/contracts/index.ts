@@ -2,7 +2,7 @@
 export const OCC_ENGINE_MANIFEST = Object.freeze({
   engineVersion: "0.1.0",
   contractMajor: 1,
-  chatPromptRevision: "chat-3-intent",
+  chatPromptRevision: "chat-4-intent",
   chatPolicyRevision: "chat-grounding-1",
   evaluationRevision: "intent-1-pending",
 });
@@ -40,7 +40,8 @@ export type IntentOperation = {
 
 export type IntentResult = { transition: typeof INTENT_TRANSITIONS[number] } & (
   | { kind: "answer"; text: string }
-  | { kind: "clarify"; text: string }
+  | { kind: "clarify"; text: string; options?: string[] }
+  | { kind: "select"; picks: number[] }
   | { kind: "tool"; tool: typeof INTENT_TOOLS[number] }
   | { kind: "edit"; operations: IntentOperation[]; then?: typeof INTENT_FOLLOW_UPS[number] }
 );
@@ -67,7 +68,9 @@ export function userSupplied(value: string, sources: readonly string[]): boolean
 export const CHAT_MESSAGE_MAX = 4000;
 /** Earlier turns are context only, so each is cut shorter than the message being answered. */
 export const CHAT_HISTORY_TEXT_MAX = 1000;
-export const CHAT_HISTORY_TURNS = 6;
+export const CHAT_HISTORY_TURNS = 12;
+/** A short JSON description of the suggestions and results on screen. */
+export const CHAT_STATE_MAX = 3000;
 export const CHAT_REPLY_MAX = 900;
 export const CHAT_CV_MAX = 30000;
 export const CHAT_JD_MAX = 15000;
@@ -112,29 +115,31 @@ export interface ChatInput {
   history: ChatTurn[];
   interpreter?: true;
   task?: string;
+  state?: string;
   interview?: boolean;
 }
 
 /** Validate the request body; null means invalid. */
 export function parseChatInput(raw: unknown): ChatInput | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const { message, cv, description, history, interpreter, task, interview } = raw as Record<string, unknown>;
+  const { message, cv, description, history, interpreter, task, state, interview } = raw as Record<string, unknown>;
   if (typeof message !== "string" || !message.trim() || message.length > CHAT_MESSAGE_MAX) return null;
   if (cv !== undefined && (typeof cv !== "string" || cv.length > CHAT_CV_MAX)) return null;
   if (description !== undefined && (typeof description !== "string" || description.length > CHAT_JD_MAX)) return null;
   if (interpreter !== undefined && typeof interpreter !== "boolean") return null;
-  const options: Pick<ChatInput, "interpreter" | "task" | "interview"> = {};
+  const options: Pick<ChatInput, "interpreter" | "task" | "state" | "interview"> = {};
   if (interpreter) {
     options.interpreter = true;
     if (interview !== undefined && typeof interview !== "boolean") return null;
     if (interview !== undefined) options.interview = interview;
-    if (task !== undefined) {
-      if (typeof task !== "string" || task.length > 6000) return null;
+    for (const [key, value, max] of [["task", task, 6000], ["state", state, CHAT_STATE_MAX]] as const) {
+      if (value === undefined) continue;
+      if (typeof value !== "string" || value.length > max) return null;
       try {
-        const context = JSON.parse(task);
+        const context = JSON.parse(value);
         if (!context || typeof context !== "object" || Array.isArray(context)) return null;
       } catch { return null; }
-      options.task = task;
+      options[key] = value;
     }
   }
   return {

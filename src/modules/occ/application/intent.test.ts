@@ -44,13 +44,15 @@ it("keeps proposal context and full indexed CV separate from user evidence", asy
     return JSON.stringify(correction);
   });
   expect(await executeChat(input, { generate })).toEqual({ ok: true, reply: correction });
-  generate.mockResolvedValueOnce(JSON.stringify({ ...correction, operations: [{ ...op, from: "old benchmark" }] }));
+  // Refused when the one repair attempt is just as wrong.
+  const twice = (value: unknown) => generate.mockResolvedValueOnce(JSON.stringify(value)).mockResolvedValueOnce(JSON.stringify(value));
+  twice({ ...correction, operations: [{ ...op, from: "old benchmark" }] });
   expect(await executeChat(input, { generate })).toEqual({ ok: false, reason: "invalid-reply" });
   for (const value of ["90%", "10%", "45%", "65%"]) {
-    generate.mockResolvedValueOnce(JSON.stringify({ ...correction, operations: [{ ...op, value }] }));
+    twice({ ...correction, operations: [{ ...op, value }] });
     expect(await executeChat(input, { generate })).toEqual({ ok: false, reason: "invalid-reply" });
   }
-  generate.mockResolvedValueOnce(JSON.stringify(edit));
+  twice(edit);
   expect(await executeChat(input, { generate })).toEqual({ ok: false, reason: "invalid-reply" });
 });
 
@@ -67,4 +69,26 @@ it("takes the wording for a short answer from the earlier turn", () => {
   const turns = ["Improve bullet 1 at Fabrikam to capture it as supporting millions of user"];
   expect(parseIntentResult(JSON.stringify(result), "Replace it", turns)).toEqual(result);
   expect(parseIntentResult(JSON.stringify(result), "Replace it")).toBeNull();
+});
+
+it("repairs one broken answer, with the same input and no extra prose accepted", async () => {
+  const input = { message: "Tidy it", interpreter: true as const, history: [], cv: "", description: "" };
+  const good = { kind: "clarify", transition: "start", text: "Which part?", options: ["My summary", "My skills"] };
+  const generate = vi.fn(async (system: string) => system.includes("broke the contract") ? JSON.stringify(good) : "Sure, I can do that!");
+  expect(await executeChat(input, { generate })).toEqual({ ok: true, reply: good });
+  expect(generate).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the question but drops choices that are unusable or contain a figure nobody supplied", () => {
+  const ask = (options: unknown) => parseIntentResult(JSON.stringify({ kind: "clarify", transition: "start", text: "Which?", options }), "Improve bullet 2", [], [], "310 ms");
+  expect(ask(["Use 310 ms", "Rewrite bullet 2"])).toHaveProperty("options");
+  for (const bad of [["Say latency fell 40%", "Leave it"], ["Only one"], ["Same", "same"], ["", "x"], "no", Array(6).fill("x")]) {
+    expect(ask(bad)).toEqual({ kind: "clarify", transition: "start", text: "Which?" });
+  }
+});
+
+it("accepts a selection of suggestions only as distinct positive numbers", () => {
+  const pick = (picks: unknown) => parseIntentResult(JSON.stringify({ kind: "select", transition: "continue", picks }), "The second one");
+  expect(pick([2])).toEqual({ kind: "select", transition: "continue", picks: [2] });
+  for (const bad of [[], [0], [2, 2], ["2"], 2]) expect(pick(bad)).toBeNull();
 });

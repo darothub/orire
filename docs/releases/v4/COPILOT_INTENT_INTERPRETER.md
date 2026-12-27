@@ -104,7 +104,8 @@ One interpretation call returns exactly one of the following. For a generated re
 | --- | --- | --- |
 | `edit` | Up to 5 operations (`MAX_CV_EDIT_BATCH`) | Mapped to `CvEdit`, previewed, approved |
 | `tool` | review, match, refine, cover, interview, simulate, template, save, export, library, applications, undo, redo, compare | Existing handlers, with their plan locks and meters |
-| `clarify` | One question and the candidate targets | No change |
+| `clarify` | One question and up to 5 tappable answers, shown as a pop-up. A tap is sent as the user's message, so an answer with a figure nobody supplied is dropped. | No change |
+| `select` | Numbers of suggestions already on screen | Opened for review, then approved |
 | `answer` | Text | No change |
 
 Each result also identifies how it relates to the current task (start, continue, correct, pause, resume or cancel). Distinguish replacement, augmentation and polishing even when all three compile to a list-item replacement. Only independent operations can form a batch. Invalid or unknown model output is a failed run, not a user ambiguity.
@@ -121,7 +122,10 @@ Each result also identifies how it relates to the current task (start, continue,
 ## Context
 
 - The current prompt clips the CV to 6,000 characters. Resolve candidates against the full selected document locally and send only relevant excerpts and references. Never infer uniqueness from a truncated prompt. Request more context or clarify if needed.
-- The current six-turn window is not task memory. Loading older transcript pages must not change the active task. For messages over the current 1,000-character limit, preserve the input and offer a way to separate attachments from instructions; never silently truncate.
+- `state` describes the numbered suggestions and last result on screen, because cards are not part of the text history. It is untrusted reference data.
+- "Do that" and similar resolve in code to the latest exchange (`followUp.ts`). An employer named earlier in the chat is accepted only when it was the last one mentioned, on its own.
+- Output that breaks the contract gets one repair attempt within the same reply.
+- The current twelve-turn window is not task memory. Loading older transcript pages must not change the active task. For messages over the current 1,000-character limit, preserve the input and offer a way to separate attachments from instructions; never silently truncate.
 - The output limit of 500 tokens must rise to fit a batch of edits.
 
 ## Allowances

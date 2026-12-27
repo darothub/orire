@@ -16,10 +16,10 @@ describe("parseChatInput", () => {
 
 describe("sanitizeHistory", () => {
   it("keeps only the last turns and drops malformed ones", () => {
-    const turns = Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? "OCC" : "you", text: `t${i}` }));
+    const turns = Array.from({ length: CHAT_HISTORY_TURNS + 4 }, (_, i) => ({ role: i % 2 ? "OCC" : "you", text: `t${i}` }));
     const out = sanitizeHistory([...turns, { role: "system", text: "x" }, { role: "you", text: " " }, 4]);
     expect(out).toHaveLength(CHAT_HISTORY_TURNS);
-    expect(out.at(-1)?.text).toBe("t9");
+    expect(out.at(-1)?.text).toBe(`t${CHAT_HISTORY_TURNS + 3}`);
   });
   it("returns nothing for a non-array", () => {
     expect(sanitizeHistory("nope")).toEqual([]);

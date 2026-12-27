@@ -81,7 +81,7 @@ it("uses a single configured provider rather than a stand-in, and does not treat
 });
 
 it("refunds malformed replies, upstream input errors and unexpected exceptions without authorizing fallback", async () => {
-  provider.mockResolvedValueOnce({ ok: true, content: "plain text" })
+  provider.mockResolvedValueOnce({ ok: true, content: "plain text" }).mockResolvedValueOnce({ ok: true, content: "still plain text" })
     .mockResolvedValueOnce({ ...outage, status: 400 }).mockRejectedValueOnce(new Error("unexpected"));
   for (const status of [502, 502, 503]) {
     const res = await send();
