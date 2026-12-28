@@ -3625,6 +3625,44 @@ test.describe("v4 Copilot CV choice", () => {
     await shot("compare-after-reload");
   });
 
+  test("used suggestions never answer a question, and Refine always offers Refine", async ({ page, db, e2eUser }, testInfo) => {
+    test.skip(!interpret, "Requires the interpreter build");
+    const cv = cvFor("Northwind");
+    cv.basics.summary = "Backend engineer working with Kotlin and Java.";
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const calls: { message: string; state?: string }[] = [];
+    // The model keeps misreading every message as a choice, as it did for the reported question.
+    let reply: object = { kind: "select", transition: "continue", picks: [1] };
+    await page.route("**/api/occ/chat", route => { calls.push(route.request().postDataJSON()); return route.fulfill({ json: reply }); });
+    await page.route("**/api/ai/refine", route => route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: "Backend engineer in Kotlin and Java." }) } }));
+    const send = async (text: string) => { await composer(page).fill(text); await composer(page).press("Enter"); };
+    const refine = page.getByRole("button", { name: "Refine my CV · 1 refine" });
+    await openAt(page);
+    await suggested(page).click();
+    await send("Refine");
+    await refine.click();
+    expect(calls).toHaveLength(0);
+    await page.getByRole("button", { name: /^Apply 1 change/ }).click();
+    await page.getByRole("button", { name: "Approve and update Studio" }).click();
+    await expect(thread(page)).toContainText("Approved changes applied to your Studio CV.");
+
+    await send("What do you think about the summary for a Staff Backend Engineer?");
+    await expect(thread(page)).toContainText("haven’t applied them. Would you like new ones?");
+    await expect(refine).toBeVisible();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].state ?? "").not.toContain("suggestions");
+    await testInfo.attach("compare-stale-suggestions", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+
+    reply = { kind: "answer", transition: "start", text: "It reads senior rather than staff." };
+    await send("What do you think about the summary for a Staff Backend Engineer?");
+    await expect(thread(page)).toContainText("It reads senior rather than staff.");
+    await send("Refine");
+    await expect(refine.or(page.getByRole("button", { name: /^Rewrite your summary/ }))).toBeVisible();
+    expect(calls).toHaveLength(2);
+    await expect(thread(page)).not.toContainText("Run CV Review or Refine again");
+  });
+
   test("saving a new version keeps the chat on the active CV", async ({ page, db, e2eUser }) => {
     const doc = await save(db, e2eUser.id, "Northwind CV", "Northwind");
     await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });

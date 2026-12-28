@@ -1,5 +1,5 @@
 import { chatUserPrompt, parseChatReply, CHAT_SYSTEM, type ChatInput, type ChatReply, type IntentResult } from "../contracts";
-import { parseIntentResult } from "../contracts/intent";
+import { openSuggestions, parseIntentResult } from "../contracts/intent";
 import { intentContext, INTENT_REPAIR, INTENT_SYSTEM } from "./intent";
 
 export interface ChatProvider {
@@ -16,7 +16,8 @@ export async function executeChat(input: ChatInput, provider: ChatProvider): Pro
     return reply ? { ok: true, reply } : { ok: false, reason: "invalid-reply" };
   }
   const known = [input.cv, input.task, input.state, ...input.history.filter(t => t.role === "you").map(t => t.text)].join("\n");
-  const read = (content: string) => parseIntentResult(content, input.message, context.priorUserTurns, context.proposed, known);
+  const open = openSuggestions(input.state);
+  const read = (content: string) => parseIntentResult(content, input.message, context.priorUserTurns, context.proposed, known, open);
   const first = await provider.generate(INTENT_SYSTEM, context.user, input);
   if (first === null) return { ok: false, reason: "unavailable" };
   // One repair attempt for output that breaks the contract. The user pays for one reply either way.

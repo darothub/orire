@@ -78,7 +78,7 @@ import { classify, guidanceFor, jobReadContext, missingDocument, quotedReplaceme
 import { INSTRUCTION_MAX, RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGuidance";
 import { answerReady, ANSWER_MIN, ANSWER_MAX, isInterviewContinuation, type InterviewContext } from "@/lib/v4/interview";
 import { ComposerMenu } from "./ComposerMenu";
-import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
+import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, namedAction, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
 import { CHAT_WINDOW_HEADER, type SavedMessage } from "@/lib/v4/copilotHistory";
 import { chatRetryDelay, encodeChatSave } from "@/lib/v4/copilotSave";
 import { CHAT_HISTORY_TURNS, CHAT_MESSAGE_MAX, type ChatIntent, type ChatReply } from "@/lib/occ/chat";
@@ -1281,10 +1281,19 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     setComparison({ ...found, draft, confirmation, linked: linkedCv, dirty: resourceDirty });
   }
 
+  /** Suggestions can only be chosen while the CV they were written for is unchanged. */
+  function suggestionsOpen() {
+    return !!proposals && !!draft && (proposals.before === draft || reviewSources.current.get(draft) === proposals);
+  }
+
   function requestChanges(picks: Selection) {
     if (!proposals) return sayBot("Run CV Review or Refine first so I can identify the numbered edits.");
-    if (!draft || (proposals.before !== draft && reviewSources.current.get(draft) !== proposals)) {
-      return sayBot("Your draft has changed. Run CV Review or Refine again before selecting edits.");
+    if (!draft || !suggestionsOpen()) {
+      // Say what happened and offer the next step, instead of telling the user to go and find it.
+      const tool = proposals.kind;
+      setTask(null);
+      setOffer({ tool, text: CHAT_ACTION_LABEL[tool] });
+      return sayBot("Those suggestions were written before your CV last changed, so I haven’t applied them. Would you like new ones?");
     }
     const after = prepareEdit(proposals, picks);
     if (!after) return sayBot("I couldn’t apply that selection safely. Choose numbers with distinct, supported rewrites. No changes were made.");
@@ -2347,7 +2356,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     }
     if (result.tool === "show-proposal") {
       if (confirmation || offer) return sayBot("Review the pending action below. Nothing has been applied.");
-      if (proposals) return sayBot("Your suggestions are in the card above. Apply them there, or tell me which ones to use. Nothing has been applied.");
+      if (suggestionsOpen()) return sayBot("Your suggestions are in the card above. Apply them there, or tell me which ones to use. Nothing has been applied.");
       return sayBot("There is no current proposal. Please specify the change you want.");
     }
     if (result.tool === "interview-answer") return sayBot("Start interview practice before submitting an answer.");
@@ -2376,7 +2385,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
         body: JSON.stringify({
           interpreter: true, message: text, interview: answering, task: taskContext(task),
-          state: copilotState({ proposals, last: previous, screen: screen?.label }),
+          state: copilotState({ proposals, open: suggestionsOpen(), last: previous, screen: screen?.label }),
           cv: intentIndex(draft, text, [...(task?.turns ?? []), ...transcript.filter(t => t.role === "you").slice(-4).map(t => t.text)]), description: roleReady ? description : "",
           history: transcript.slice(Math.max(0, historyStart - sequenceOffset, transcript.length - CHAT_HISTORY_TURNS)).map(({ role, text }) => ({ role, text })),
         }),
@@ -2436,6 +2445,11 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       if (!answering && !task && !offer && sectionMode(value)) {
         clearIntent();
         if (rewriteSection(value)) return;
+      }
+      const action = answering || confirmation ? null : namedAction(value);
+      if (action) {
+        setPending(null);
+        return routeIntent({ kind: "tool", transition: "start", tool: action }, value);
       }
       if (access === "ok") setPending(null);
       // Edits to a CV need the CV. Ask before spending a reply on a request that can't be placed.

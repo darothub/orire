@@ -46,6 +46,8 @@ const cases: [string, Partial<ChatInput> & { message: string }, object][] = [
     { kind: "select", picks: [2] }],
   ["a question about a suggestion is not acceptance", { message: "Why did you change the summary?",
     state: JSON.stringify({ suggestions: { from: "refine", items: [{ n: 1, target: "Summary", wording: "Backend engineer." }] } }) }, { kind: "answer" }],
+  ["an opinion on a section with a suggestion open", { message: "What do you think about the summary for a Staff Backend Engineer?",
+    state: JSON.stringify({ suggestions: { from: "refine", items: [{ n: 1, target: "Summary", wording: "Backend engineer." }] } }) }, { kind: "answer" }],
   ["an unclear request offers choices", { message: "Can you fix it?" }, { kind: "clarify", options: expect.any(Array) }],
   ["dependent action", { message: "Shorten the third Northwind bullet, then write a cover letter." }, { kind: "edit", operations: [{ ...target, action: "rewrite" }], then: "cover" }],
 ];

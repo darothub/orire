@@ -18,3 +18,7 @@ it("always fits the request limit, and says nothing when nothing is open", () =>
   expect(copilotState({ proposals: null })).toBeUndefined();
   expect(parseChatInput({ message: "hi", interpreter: true, state: "no" })).toBeNull();
 });
+it("does not offer suggestions the CV has moved on from", () => {
+  const state = JSON.parse(copilotState({ proposals: refine(2), open: false, screen: "Edit", last: { intent: "refine", result: "Summary", instruction: "", cv: "", description: "" } })!);
+  expect(state).toEqual({ screen: "Edit", lastResult: { action: "refine", result: "Summary" } });
+});

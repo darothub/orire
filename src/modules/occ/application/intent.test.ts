@@ -92,3 +92,24 @@ it("accepts a selection of suggestions only as distinct positive numbers", () =>
   expect(pick([2])).toEqual({ kind: "select", transition: "continue", picks: [2] });
   for (const bad of [[], [0], [2, 2], ["2"], 2]) expect(pick(bad)).toBeNull();
 });
+
+it("never takes a question or a bare command as choosing a suggestion", async () => {
+  const { acceptsSuggestion } = await import("../contracts/intent");
+  for (const said of ["What do you think about the summary for a Staff Backend Engineer?", "Refine", "Review my CV", "Why did you change the summary?",
+    "Is the second one better?", "Do you think the summary is good", "Can you explain the second one?"]) expect(acceptsSuggestion(said), said).toBe(false);
+  for (const said of ["The summary one is good", "Do the second one", "Can you use the second one?", "Yes, take 1 and 3", "I like the first"]) expect(acceptsSuggestion(said), said).toBe(true);
+});
+it("asks the model again when it reads a question as a choice, within one reply", async () => {
+  const input = { message: "What do you think about the summary?", history: [], cv: "", description: "", interpreter: true as const,
+    state: JSON.stringify({ suggestions: { from: "refine", items: [{ n: 1, target: "Summary", wording: "Backend engineer." }] } }) };
+  const generate = vi.fn().mockResolvedValueOnce(JSON.stringify({ kind: "select", transition: "continue", picks: [1] }))
+    .mockResolvedValueOnce(JSON.stringify({ kind: "answer", transition: "start", text: "It reads senior rather than staff." }));
+  expect(await executeChat(input, { generate })).toEqual({ ok: true, reply: { kind: "answer", transition: "start", text: "It reads senior rather than staff." } });
+  expect(generate).toHaveBeenCalledTimes(2);
+});
+it("rejects a suggestion that is not on screen", () => {
+  const pick = (open: number[]) => parseIntentResult(JSON.stringify({ kind: "select", transition: "continue", picks: [2] }), "The second one", [], [], "", open);
+  expect(pick([1, 2])).not.toBeNull();
+  expect(pick([1])).toBeNull();
+  expect(pick([])).toBeNull();
+});
