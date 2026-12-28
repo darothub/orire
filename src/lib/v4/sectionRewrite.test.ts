@@ -59,6 +59,25 @@ describe("section rewrite planning", () => {
   ])("leaves other requests to the existing routes: %s", text => expect(sectionMode(text)).toBeNull());
 });
 
+describe("section rewrite choices", () => {
+  const ask = (cv: CVData, pick?: Parameters<typeof planSectionRewrite>[2]) => {
+    const r = planSectionRewrite(cv, BULLET_COMPARISON, pick);
+    if (!r) throw new Error("not a section rewrite");
+    return r;
+  };
+  it("continues the same request after the user picks a role or an employer", () => {
+    const two = cvWith(three.experience[0], three.experience[1]);
+    const role = ask(two);
+    if (!("question" in role)) throw new Error("expected a question");
+    expect(role.choices?.map(c => c.label)).toEqual(["Staff Software Engineer, Northwind", "Senior Software Engineer, Northwind"]);
+    expect(ask(two, role.choices![1].pick)).toMatchObject({ plan: { groups: [{ index: 0 }, { index: 1 }] } });
+    const elsewhere = cvWith(three.experience[3]);
+    const employer = ask(elsewhere);
+    if (!("question" in employer)) throw new Error("expected a question");
+    expect(ask(elsewhere, employer.choices![0].pick)).toHaveProperty("plan");
+  });
+});
+
 describe("section choice", () => {
   const plan = planOf(three, BULLET_COMPARISON);
   const request = sectionChoiceRequest(plan);

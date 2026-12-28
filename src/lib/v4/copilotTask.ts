@@ -119,7 +119,8 @@ export function classify(text: string, previous?: ChatIntent): Intent {
   return "default";
 }
 
-function targets(cv: CVData, clause: string) {
+/** The CV parts a lowercase clause names: summary, title, skills, exp:n, prj:n. */
+export function cvTargets(cv: CVData, clause: string) {
   const ids = new Set<string>();
   if (/\b(summary|profile|professional statement)\b/.test(clause)) ids.add("summary");
   if (/\b(headline|title)\b/.test(clause)) ids.add("title");
@@ -153,7 +154,7 @@ export function refineScope(cv: CVData, guidance?: TaskGuidance): Set<string> | 
     const excluded = /\b(do not|don't|without|except|avoid|exclude|unchanged|untouched|as is|leave alone)\b/.test(clause);
     // A named employer or skill in a focus phrase is context, not another edit target.
     const [scope] = clause.split(/\s+(?:focusing on|emphasizing|highlighting|to highlight|to emphasize|to include|with a focus on)\b/);
-    const ids = targets(cv, scope);
+    const ids = cvTargets(cv, scope);
     if (/\b(education|certifications?|references|contact details|contact link)\b/.test(scope) && !excluded) return new Set();
     for (const id of ids) (excluded ? deny : allow).add(id);
   }

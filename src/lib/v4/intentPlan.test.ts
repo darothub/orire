@@ -111,6 +111,27 @@ describe("answers to a clarification about a figure", () => {
     expect(error({ from: "5000 users" })).toEqual({ error: expect.stringContaining("Built a mobile application serving 1000 users.") });
     expect(error({ position: 7 })).toEqual({ error: expect.stringContaining("Fabrikam has 2 bullets") });
     cv.experience.push({ ...cv.experience[1], id: "n", role: "Lead" });
-    expect(error({})).toEqual({ error: expect.stringContaining("Engineer, Lead") });
+    expect(error({})).toEqual({ error: expect.stringContaining("Engineer, Lead"), choose: { op: 0, roles: ["Engineer", "Lead"] } });
+  });
+});
+
+describe("conversation topic", () => {
+  const bullet = (extra: object = {}): EditRequest => ({ transition: "start", kind: "edit", operations: [{ section: "experience", name: "Northwind", position: 2, action: "rewrite", ...extra }] });
+  it("accepts the employer the user was just talking about, and only that one", () => {
+    const cv = fixture();
+    cv.experience.push({ id: "b", company: "Fabrikam", role: "Lead", highlights: ["Ran reviews.", "Built reports."] });
+    const plan = (...earlier: string[]) => planIntent(cv, bullet(), ["Make the second bullet stronger"], undefined, earlier);
+    expect(plan("What about my Northwind role?")).toHaveProperty("plan");
+    expect(plan("What about my Northwind role?", "Is it senior enough?")).toHaveProperty("plan");
+    expect(plan()).toHaveProperty("error");
+    expect(plan("What about my Northwind role?", "And Fabrikam?")).toHaveProperty("error");
+    expect(plan("Compare Northwind and Fabrikam")).toHaveProperty("error");
+  });
+  it("offers the roles when only the role is missing, and continues with the chosen one", () => {
+    const cv = fixture();
+    cv.experience.push({ ...cv.experience[0], id: "c", role: "Lead" });
+    const asked = planIntent(cv, bullet(), ["Shorten Northwind bullet 2"]);
+    expect(asked).toMatchObject({ choose: { op: 0, roles: ["Engineer", "Lead"] } });
+    expect(planIntent(cv, bullet({ role: "Lead" }), ["Shorten Northwind bullet 2", "Lead"])).toHaveProperty("plan");
   });
 });

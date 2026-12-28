@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import { sampleCV } from "@/lib/cv/sample";
+import type { SavedOccTurn } from "@/lib/occ/conversationSave";
+import type { LastResult } from "./copilotTask";
+import { followUpGuidance, isGoAhead, newFigures, resolveFollowUp } from "./followUp";
+
+const cv = structuredClone(sampleCV);
+cv.basics.summary = "Backend engineer with 8 years in Kotlin, Java and Spring Boot.";
+cv.experience = [
+  { id: "a", company: "Northwind", role: "Senior Software Engineer", highlights: ["Built booking services.", "Led design reviews."] },
+  { id: "b", company: "Fabrikam", role: "Engineer", highlights: ["Built reports."] },
+];
+const you = (text: string): SavedOccTurn => ({ role: "you", text });
+const bot = (text: string): SavedOccTurn => ({ role: "OCC", text });
+const bullets = "I want to review the bulletins under Northwind with the new entries below. Choose the strongest";
+const last: LastResult = { intent: "refine", instruction: bullets, result: "", cv: "", description: "" };
+const advice = "It’s solid for a senior backend profile. For Staff, I’d emphasize architecture influence and mentoring. If you want, I can help rewrite it to sound more Staff-level while keeping your Kotlin/Java/Spring Boot positioning.";
+const reported = [you(bullets), bot("Comparing 13 new bullets with your CV."), you("What do you think about the summary for a Staff Backend Engineer?"), bot(advice)];
+const scopeOf = (text: string, turns: SavedOccTurn[], previous?: LastResult) => {
+  const r = resolveFollowUp(cv, text, turns, previous);
+  return r.kind === "rewrite" ? [...r.subject.scope] : r.kind;
+};
+
+describe("follow-ups act on the latest subject", () => {
+  it.each(["Do that", "do that please", "Yes, do it", "Go ahead", "yes", "Do that but keep it to three lines", "Make it shorter", "Rewrite it"])(
+    "resolves the reported conversation to the summary only: %s", text => expect(scopeOf(text, reported, last)).toEqual(["summary"]));
+  it("keeps the subject through a chain of follow-ups", () => {
+    const turns = [...reported, you("Do that"), bot("Rewriting only your summary. This uses one monthly refine.")];
+    expect(scopeOf("Make it shorter", turns, last)).toEqual(["summary"]);
+  });
+  it("takes the section from Copilot's offer when the question named none", () => {
+    expect(scopeOf("Do that", [you("What is weakest for a Staff role?"), bot("The opening is generic. I can rewrite your summary to lead with scope.")], last)).toEqual(["summary"]);
+  });
+  it("leaves a follow-up to the last refine on that refine's exact scope", () => {
+    expect(scopeOf("Make it shorter", [you(bullets), bot("Done.")], last)).toBe("none");
+  });
+  it.each([
+    ["no clear part", [you("What is weakest for a Staff role?"), bot("Several areas. I can improve it if you want.")]],
+    ["two parts", [you("What do you think about my summary and skills?"), bot("Both are fine. I can tighten them if you want, or make it sharper.")]],
+    ["an unnamed bullet", [you("Is the bullet at Northwind strong?"), bot("It is vague. I can rewrite it.")]],
+  ])("asks when the exchange has %s", (_, turns) => expect(scopeOf("Do that", turns, last)).toBe("ask"));
+  it.each([
+    ["Do that", [you("Tell me about my summary"), bot("It is clear and specific.")]],
+    ["Do that", [you("What next for my summary?"), bot("I can draft a cover letter or rewrite it.")]],
+    ["Make it shorter", [you("Draft a cover letter about my Northwind experience"), bot("Here it is.")]],
+    ["Rewrite my skills", reported], ["Rewrite my CV", reported], ["Don't do that", reported], ["Do that thing with keywords", reported],
+    ["Do you think that works?", reported], ["Do that", []],
+  ] as [string, SavedOccTurn[]][])("does not take over: %s", (text, turns) => expect(scopeOf(text, turns, last)).toBe("none"));
+  it("never treats a longer request as a bare go-ahead", () => {
+    expect(isGoAhead("Yes")).toBe(true);
+    expect(isGoAhead("Yes I led that team")).toBe(false);
+    expect(isGoAhead("Make it shorter")).toBe(false);
+  });
+});
+
+describe("choices when the subject is unclear", () => {
+  const choices = (turns: SavedOccTurn[]) => {
+    const r = resolveFollowUp(cv, "Do that", turns, last);
+    return r.kind === "ask" ? r.subjects.map(s => s.label) : r.kind;
+  };
+  it("offers the parts that were discussed", () => {
+    expect(choices([you("What do you think about my summary and skills?"), bot("Fine. I can tighten them if you want.")])).toEqual(["your summary", "your skills"]);
+  });
+  it("offers the likely parts when none was named", () => {
+    expect(choices([you("What is weakest?"), bot("Several areas. I can improve it if you want.")])).toContain("your Engineer role at Fabrikam");
+  });
+  it("offers each bullet, and a chosen bullet resolves on its own", () => {
+    expect(choices([you("Is the bullet at Northwind strong?"), bot("It is vague. I can rewrite it.")])).toEqual(["bullet 1 at Northwind", "bullet 2 at Northwind"]);
+    expect(scopeOf("Make it shorter", [you("Bullet 2 at Northwind"), bot("Done.")], last)).toEqual(["exp:0"]);
+  });
+});
+
+describe("follow-up guards", () => {
+  it("passes advice as direction, limited to the subject and existing facts", () => {
+    const r = resolveFollowUp(cv, "Do that", reported, last);
+    if (r.kind !== "rewrite") throw new Error(r.kind);
+    const guidance = followUpGuidance(r.subject, "Do that", last);
+    expect(guidance.instruction).toMatch(/^Rewrite only your summary\. Change nothing else\./);
+    expect(guidance.instruction).toContain("Staff-level");
+    expect(guidance.instruction).toContain("Do not add figures");
+    expect(guidance).not.toHaveProperty("previousInstruction");
+    expect(JSON.stringify(guidance)).not.toContain("bulletins");
+  });
+  it("finds figures the CV does not contain", () => {
+    expect(newFigures(cv, "Engineer with 8 years")).toEqual([]);
+    expect(newFigures(cv, "Led 4500 engineers")).toEqual(["4500"]);
+  });
+});

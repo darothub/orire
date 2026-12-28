@@ -61,18 +61,29 @@ export function taskContext(task: IntentTask | null) {
   return context.length <= 6000 ? context : JSON.stringify({ goal: task.turns[0], question: task.question, incomplete: true });
 }
 
-type Resolution = { plan: MultiEditPlan } | { error: string };
+/** `choose` lists the roles when only the role is missing, so the user can tap one. */
+export type RoleChoice = { op: number; roles: string[] };
+type Resolution = { plan: MultiEditPlan } | { error: string; choose?: RoleChoice };
+
+/** The one entry the user was last talking about, when a new message names none. */
+function talkedAbout(all: ReturnType<typeof rows>, earlier: readonly string[]): string | null {
+  for (const message of [...earlier].reverse()) {
+    const names = new Set(all.filter(r => r.name && mentions(r.name, message)).map(r => key(r.name)));
+    if (names.size) return names.size === 1 ? [...names][0] : null;
+  }
+  return null;
+}
 const unclear = { error: "I couldn't verify a single target. Specify the exact employer, role and bullet number or paste the current wording. Nothing changed." };
 
 /** Say what is missing rather than asking the user to repeat the whole request. */
-function noSingleMatch(candidates: ReturnType<typeof rows>, op: EditRequest["operations"][number]): { error: string } {
+function noSingleMatch(candidates: ReturnType<typeof rows>, op: EditRequest["operations"][number], at: number): { error: string; choose?: RoleChoice } {
   const [row] = candidates;
   if (!row || !op.name) return unclear;
   const item = row.section === "skills" ? "item" : "bullet";
   if (candidates.length > 1) {
-    const roles = [...new Set(candidates.map(r => r.role).filter(Boolean))];
+    const roles = [...new Set(candidates.flatMap(r => r.role ? [r.role] : []))];
     return roles.length === candidates.length
-      ? { error: `You have ${candidates.length} entries for ${row.name}: ${roles.join(", ")}. Which one should I edit? Nothing changed.` } : unclear;
+      ? { error: `You have ${candidates.length} entries for ${row.name}: ${roles.join(", ")}. Which one should I edit? Nothing changed.`, choose: { op: at, roles } } : unclear;
   }
   if (!op.position) return unclear;
   const current = row.items[op.position - 1];
@@ -83,7 +94,7 @@ function noSingleMatch(candidates: ReturnType<typeof rows>, op: EditRequest["ope
 }
 
 /** Model output supplies selectors, never document IDs, expected values or executable patches. */
-export function planIntent(cv: CVData, request: EditRequest, turns: string[], proposal?: CVData): Resolution {
+export function planIntent(cv: CVData, request: EditRequest, turns: string[], proposal?: CVData, earlier: readonly string[] = []): Resolution {
   const steps: MultiStep[] = [];
   const all = rows(cv);
   const proposedRows = proposal && rows(proposal);
@@ -102,7 +113,8 @@ export function planIntent(cv: CVData, request: EditRequest, turns: string[], pr
   }
   const text = turns.join("\n");
   const supplied = (s: string) => userSupplied(s, turns);
-  for (const op of request.operations) {
+  const topic = rows(cv).some(r => r.name && mentions(r.name, text)) ? null : talkedAbout(all, earlier);
+  for (const [at, op] of request.operations.entries()) {
     const { value, action, field, section } = op;
     let original: string;
     let base: string;
@@ -118,12 +130,13 @@ export function planIntent(cv: CVData, request: EditRequest, turns: string[], pr
       const list = section === "skills" ? { section, list: "items" } as const : { section, list: "highlights" } as const;
       const candidates = all.filter(r => r.section === section && (!op.name || key(r.name) === key(op.name)) &&
         (!op.role || key(r.role ?? "") === key(op.role)));
-      if (op.name && !key(text).includes(key(op.name)) && !proposal && !(op.from && supplied(op.from))) return unclear;
+      if (op.name && !key(text).includes(key(op.name)) && key(op.name) !== topic && !proposal && !(op.from && supplied(op.from))) return unclear;
       if (!op.name && !proposal && (!op.from || !supplied(op.from))) return unclear;
       if (op.role && !proposal && !key(text).includes(key(op.role)) &&
-        all.filter(r => r.section === section && key(r.name) === key(op.name ?? "")).length > 1) return unclear;
+        all.filter(r => r.section === section && key(r.name) === key(op.name ?? "")).length > 1) return noSingleMatch(all.filter(r => r.section === section && key(r.name) === key(op.name ?? "")), op, at);
       if (action === "append") {
         const [row] = candidates;
+        if (candidates.length > 1) return noSingleMatch(candidates, op, at);
         if (candidates.length !== 1 || !op.name || !value || !supplied(value)) return unclear;
         steps.push({ edit: { kind: "list-item", action, ...list, entryId: row.id, value } });
         continue;
@@ -138,7 +151,7 @@ export function planIntent(cv: CVData, request: EditRequest, turns: string[], pr
           return [{ row, index, item, current }];
         });
       });
-      if (matches.length !== 1) return proposal ? unclear : noSingleMatch(candidates, op);
+      if (matches.length !== 1) return proposal ? unclear : noSingleMatch(candidates, op, at);
       const [{ row, index, item, current }] = matches;
       if (proposal && !changed.delete(`${section}:${row.id}:${index}`)) return unclear;
       if (!proposal && request.operations.length === 1) {

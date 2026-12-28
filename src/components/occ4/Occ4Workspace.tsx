@@ -30,7 +30,9 @@ import { explicitCvEdit, previewScopedEdit } from "@/lib/v4/scopedRefine";
 import { continuedTask, intentIndex, planIntent, taskContext, type IntentTask } from "@/lib/v4/intentPlan";
 import type { IntentResult } from "@/lib/occ/chat";
 import { resolveEvidenceEdit, type EvidencePlan } from "@/lib/v4/evidenceScopedEdit";
-import { planSectionRewrite, sectionMode, type SectionPlan } from "@/lib/v4/sectionRewrite";
+import { followUpGuidance, isGoAhead, resolveFollowUp, type Subject } from "@/lib/v4/followUp";
+import { copilotState } from "@/lib/v4/copilotState";
+import { planSectionRewrite, sectionMode, type SectionPick, type SectionPlan } from "@/lib/v4/sectionRewrite";
 import { startGuidedEdit, guidedReply, resolveGuidedChoice, planMultiEdit, type GuidedChoice, type GuidedEdit, type MultiEditPlan } from "@/lib/v4/guidedCvEdit";
 import type { CvEdit } from "@/lib/v4/structuredCvEdit";
 import { Occ4GuidedEdit } from "./Occ4GuidedEdit";
@@ -61,6 +63,7 @@ import { Occ4Review } from "./Occ4Review";
 import { Occ4Templates } from "./Occ4Templates";
 import { Occ4Library } from "./Occ4Library";
 import { Occ4CvPicker } from "./Occ4CvPicker";
+import { Occ4Clarify, type ClarifyChoice } from "./Occ4Clarify";
 import { Occ4Refine } from "./Occ4Refine";
 import { Occ4Export } from "./Occ4Export";
 import { Occ4Editor } from "./Occ4Editor";
@@ -108,7 +111,15 @@ import { clockTime, dayLabel, fullTime, messageTime, sameDay } from "@/lib/v4/ch
 type Msg = { id: number; node: ReactNode; at: number; from: "you" | "OCC" };
 const interpret = process.env.NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER === "true";
 type PendingTask = { intent: Intent; text: string; dispatch?: boolean; chooseCv?: boolean; replaceCv?: boolean; interpreted?: IntentTask; section?: boolean };
-type Offer = { tool: Exclude<Intent, "default"> | "compare"; text: string } | { plan: MultiEditPlan };
+type Offer = { tool: Exclude<Intent, "default"> | "compare"; text: string; subject?: Subject } | { plan: MultiEditPlan };
+/** What a tapped answer does. Only "say" goes back to the model, as the user's own message. */
+type Choice = ClarifyChoice & (
+  | { do: "say" }
+  | { do: "rewrite"; subject: Subject; text: string }
+  | { do: "section"; pick: SectionPick; text: string }
+  | { do: "role"; context: IntentTask; op: number; role: string }
+);
+type Clarify = { choices: Choice[]; question: string; before: CVData | null; text: string };
 type JobSource = Pick<ReturnType<typeof useTargetStore.getState>, "jd" | "workspaceJobRef" | "jobApplicationId">;
 function sameJob(a: JobSource, b: JobSource) {
   return a.jd === b.jd && a.jobApplicationId === b.jobApplicationId && sameWorkspaceJobRef(a.workspaceJobRef, b.workspaceJobRef);
@@ -200,6 +211,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   const [proposals, setProposals] = useState<Proposals | null>(null);
   const [task, setTask] = useState<IntentTask | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
+  const [clarify, setClarify] = useState<Clarify | null>(null);
   const pathname = usePathname();
   // Cards and running requests outlive the render that made them, so they read the current screen here.
   const surface = useRef({ pathname, visible, modal });
@@ -354,7 +366,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   // conversations is locked so a resolving run can't write into another thread.
   const busy = running || !!uploading || historyBusy;
   const startDraft = useCallback((source: CVData | null) => {
-    setTask(null); setOffer(null);
+    setTask(null); setOffer(null); setClarify(null);
     setStudioId(undefined);
     setMissingDraft(false);
     setOriginal(source);
@@ -364,7 +376,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     setProposals(null);
     setConfirmation(null);
     setGuided(null); setMultiPlan(null);
-  }, [setGuided, setMultiPlan]);
+  }, [setGuided, setMultiPlan, setConfirmation]);
   const resetActiveState = useCallback(() => {
     startDraft(null);
     setLinkedJob(false);
@@ -908,7 +920,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     }
     push(<div className="occ4-chiprow"><button type="button" className="occ4-chip" onClick={() => onOpenStudio(href)}>View in {screenLabel(href)}</button></div>);
   }
-  async function runRefine(guidance?: TaskGuidance, chosen?: EvidencePlan, multi?: MultiEditPlan, section?: SectionPlan) {
+  async function runRefine(guidance?: TaskGuidance, chosen?: EvidencePlan, multi?: MultiEditPlan, section?: SectionPlan, subject?: Subject) {
     if (!draft) return sayBot("One moment — re-open or re-upload your CV so I can structure it first.");
     if (multi && !guidedCurrent(multi.before)) {
       setMultiPlan(null);
@@ -920,12 +932,12 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     setRunning(true);
     sayBot(section ? section.mode === "choose"
       ? `Comparing ${section.groups.reduce((n, g) => n + g.offered.length, 0)} new bullets with your CV. This uses one monthly refine, whatever the number of bullets.`
-      : "Preparing your bullets for review." : multi ? "Preparing your grouped edits for review." : "Preparing suggested edits for your review. This uses one monthly refine.");
+      : "Preparing your bullets for review." : subject ? `Rewriting only ${subject.label}. This uses one monthly refine.` : multi ? "Preparing your grouped edits for review." : "Preparing suggested edits for your review. This uses one monthly refine.");
     try {
       const outcome = multi
         ? await prepareGroupedCvEdits(multi, () => currentScope(scope) && liveDraftRef.current === multi.before && liveRevision.current === revision, actorId)
         : section ? await runSectionRewrite(section, description, actorId)
-        : await refineCv(draft, description, guidance, "Copilot", actorId, chosen);
+        : await refineCv(draft, description, guidance, "Copilot", actorId, chosen, subject);
       if (outcome.kind !== "changes") return sayBot(outcome.message);
       const { before, after, changes, edit } = outcome;
       if (section?.note) sayBot(section.note);
@@ -976,20 +988,60 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     return void runRefine(undefined, resolved.plan);
   }
   /** Whole entries rewritten from pasted bullets. Returns false when the message is something else. */
-  function rewriteSection(text: string): boolean {
+  function rewriteSection(text: string, pick?: SectionPick): boolean {
     if (!sectionMode(text)) return false;
     if (!draft) {
       setPending({ intent: "refine", text, chooseCv: true, section: true });
       sayBot("Which CV should I use for this request?");
       return true;
     }
-    const planned = planSectionRewrite(draft, text);
+    const planned = planSectionRewrite(draft, text, pick);
     if (!planned) return false;
     if ("question" in planned) {
-      setInput(text);
-      sayBot(planned.question);
+      if (!planned.choices) setInput(text);
+      ask(planned.question, text, (planned.choices ?? []).map(c => ({ ...c, do: "section", text })));
     } else void runRefine({ instruction: planned.plan.ask }, undefined, undefined, planned.plan);
     return true;
+  }
+  /** Ask one question. With choices, a pop-up lets the user answer in one tap. */
+  function ask(question: string, text: string, choices: Choice[]) {
+    sayBot(question);
+    setClarify(choices.length ? { question, text, choices, before: draft } : null);
+  }
+  function choose(index: number) {
+    if (!clarify || busy || loadFailed || requestLock.current || historyLock.current) return;
+    const choice = clarify.choices[index];
+    if (choice.do === "say") return send(choice.label);
+    setClarify(null);
+    recordRequest(choice.label);
+    if (clarify.before !== draft) return sayBot("Your CV changed since I asked. Please send the request again.");
+    if (choice.do === "rewrite") return rewriteSubject(choice.subject, choice.text);
+    if (choice.do === "section") { rewriteSection(choice.text, choice.pick); return; }
+    const { context, op, role } = choice;
+    if (!context.request) return;
+    prepareIntent({ ...context, turns: [...context.turns, role],
+      request: { ...context.request, operations: context.request.operations.map((o, i) => i === op ? { ...o, role } : o) } });
+  }
+  /** "Do that" and "make it shorter" act on the latest subject only. Returns false when the message is something else. */
+  function followUp(text: string): boolean {
+    if (!draft) return false;
+    const follow = resolveFollowUp(draft, text, transcript, previous);
+    if (follow.kind === "none") return false;
+    clearIntent();
+    if (follow.kind === "ask") {
+      ask(follow.message, text, follow.subjects.map(subject => ({ do: "rewrite", subject, text,
+        label: subject.label[0].toUpperCase() + subject.label.slice(1), hint: subject.hint })));
+      return true;
+    }
+    if (!interpret) { rewriteSubject(follow.subject, text); return true; }
+    // The cost is shown before a paid rewrite, and a typed "yes" is never approval.
+    sayBot(`I’ll rewrite only ${follow.subject.label}. Nothing else will change, and you review it before it’s applied.`);
+    setTask({ turns: [text], question: `Pending action: rewrite ${follow.subject.label}` });
+    setOffer({ tool: "refine", text, subject: follow.subject });
+    return true;
+  }
+  function rewriteSubject(subject: Subject, text: string) {
+    void runRefine(followUpGuidance(subject, text, previous), undefined, undefined, undefined, subject);
   }
   function runMultiEdits(plan: MultiEditPlan) { return runRefine(undefined, undefined, plan); }
 
@@ -2119,7 +2171,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   }
 
   function clearIntent() {
-    setTask(null); setOffer(null); setConfirmation(null); setPending(null);
+    setTask(null); setOffer(null); setConfirmation(null); setPending(null); setClarify(null);
   }
 
   function exitPractice() {
@@ -2163,11 +2215,13 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       setPending({ intent: "refine", text: context.turns[0], chooseCv: true, interpreted: context });
       return sayBot("Which CV should I use? I’ll keep your instructions.");
     }
-    const result = planIntent(draft, context.request, context.turns, context.proposal);
+    const result = planIntent(draft, context.request, context.turns, context.proposal,
+      transcript.filter(t => t.role === "you").slice(-CHAT_HISTORY_TURNS).map(t => t.text));
     if ("error" in result) {
       if (!context.proposal) clearIntent();
       setTask({ ...(context.proposal ? task : null), turns: context.turns, question: result.error });
-      return sayBot(result.error);
+      const choose = result.choose;
+      return ask(result.error, context.turns.at(-1) ?? "", (choose?.roles ?? []).map(role => ({ do: "role", label: role, role, op: choose!.op, context })));
     }
     setConfirmation(null); setOffer(null); setProposals(null);
     setTask(context);
@@ -2184,6 +2238,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     if ("plan" in current) return task && void previewIntent(current.plan, task);
     clearIntent();
     if (current.tool === "compare") return compareDraft();
+    if (current.subject) return rewriteSubject(current.subject, current.text);
     handleRef.current(current.tool, current.text);
   }
 
@@ -2212,8 +2267,14 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     const turns = prior ? [prior.turns[0], ...prior.turns.slice(1).slice(-3), text] : [text];
     if (result.kind === "answer" || result.kind === "clarify") {
       if (result.transition === "start") clearIntent();
-      if (result.kind === "clarify") setTask({ ...prior, turns, question: result.text });
-      return sayBot(result.text);
+      if (result.kind === "answer") return sayBot(result.text);
+      setTask({ ...prior, turns, question: result.text });
+      return ask(result.text, text, (result.options ?? []).map(label => ({ do: "say", label })));
+    }
+    if (result.kind === "select") {
+      if (!proposals) return sayBot("There are no open suggestions to choose from. Tell me what you'd like to change.");
+      clearIntent();
+      return requestChanges(result.picks);
     }
     if (result.kind === "edit") {
       if (result.transition === "correct" && !prior) return sayBot("I don’t have a current proposal. Please identify what to change.");
@@ -2228,9 +2289,11 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     }
     if (result.tool === "show-proposal") {
       if (confirmation || offer) return sayBot("Review the pending action below. Nothing has been applied.");
+      if (proposals) return sayBot("Your suggestions are in the card above. Apply them there, or tell me which ones to use. Nothing has been applied.");
       return sayBot("There is no current proposal. Please specify the change you want.");
     }
     if (result.tool === "interview-answer") return sayBot("Start interview practice before submitting an answer.");
+    if (result.tool === "refine" && followUp(text)) return;
     clearIntent();
     const tool = result.tool;
     if (tool in CHAT_ACTION_LABEL) {
@@ -2255,7 +2318,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
         body: JSON.stringify({
           interpreter: true, message: text, interview: answering, task: taskContext(task),
-          cv: intentIndex(draft, text, task?.turns), description: roleReady ? description : "",
+          state: copilotState({ proposals, last: previous, screen: screen?.label }),
+          cv: intentIndex(draft, text, [...(task?.turns ?? []), ...transcript.filter(t => t.role === "you").slice(-4).map(t => t.text)]), description: roleReady ? description : "",
           history: transcript.slice(Math.max(0, historyStart - sequenceOffset, transcript.length - CHAT_HISTORY_TURNS)).map(({ role, text }) => ({ role, text })),
         }),
       });
@@ -2297,6 +2361,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   function send(text: string, intent?: Intent) {
     const value = text.trim();
     if (!value || requestLock.current || busy || loadFailed || historyLock.current || interviewLock.current) return;
+    setClarify(null);
     if (interpret && !intent) {
       const restore = revisionCommand(value);
       recordRequest(value);
@@ -2304,6 +2369,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         clearIntent();
         return void requestRestore(restore);
       }
+      // "Apply 1 and 3" is exact, so it needs no interpretation and costs no reply.
+      const picks = proposals && !answering && !task && !confirmation ? editRequest(value) : null;
+      if (picks === "all" || Array.isArray(picks)) return requestChanges(picks);
+      if (!answering && !task && !offer && !confirmation && isGoAhead(value) && followUp(value)) return;
       if (!answering && !task && !offer && sectionMode(value)) {
         clearIntent();
         if (rewriteSection(value)) return;
@@ -2353,7 +2422,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     if (command === "save") return handle("save", value);
     if (command === "invalid") return sayBot("Which edits do you mean? Try “Apply 1 and 3”.");
     if (command) return requestChanges(command);
-    if ((agent === "auto" || agent === "refine") && rewriteSection(value)) return;
+    if (agent === "auto" || agent === "refine") {
+      if (rewriteSection(value)) return;
+      if ((isGoAhead(value) || agent === "refine" || classify(value, previous?.intent) === "refine") && followUp(value)) return;
+    }
     handle(agent === "auto" ? classify(value, previous?.intent) : agent, value);
   }
 
@@ -2713,6 +2785,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
               <button type="button" className="occ4-chip" disabled={busy || loadFailed} onClick={() => acceptOffer(offer)}>
                 {"plan" in offer ? `Prepare edits · ${offer.plan.paid} refine${offer.plan.paid === 1 ? "" : "s"}`
                   : offer.tool === "compare" ? "Compare drafts"
+                  : offer.subject ? `Rewrite ${offer.subject.label} · 1 refine`
                   : offer.tool in CHAT_ACTION_LABEL ? CHAT_ACTION_LABEL[offer.tool as ChatIntent] +
                     (offer.tool === "refine" ? " · 1 refine" : offer.tool === "interview" ? " · 1 question" : "")
                   : TOOLS.find(t => t.id === offer.tool)?.label}
@@ -2737,6 +2810,16 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
           )}
           {!editor && !confirmation && <Occ4GuidedEdit guided={guided} multiPlan={multiPlan} disabled={busy || loadFailed}
             onChoose={chooseGuided} onGenerate={runMultiEdits} onCancel={stopGuided} />}
+          {clarify && !editor && !confirmation && !pending && !task?.paused && (
+            <Occ4Clarify question={clarify.question} choices={clarify.choices} disabled={busy || loadFailed} onChoose={choose}
+              note={clarify.choices[0].do === "rewrite" ? "Uses 1 monthly refine. You review the change before it is saved." : undefined}
+              onOther={() => {
+                if (!task) setInput(clarify.text);
+                setClarify(null);
+                requestAnimationFrame(() => inputRef.current?.focus());
+              }}
+              onClose={() => { clearIntent(); inputRef.current?.focus(); }} />
+          )}
           {pending && missing === "cv" && !editor && (studioReady || savedCvs > 0) && (
             <Occ4CvPicker disabled={busy || loadFailed} replacing={!!pending.replaceCv}
               active={studioReady ? { title: studioTitle, cv: studioCv, template: studioTemplate } : null}
