@@ -36,7 +36,7 @@ import { planSectionRewrite, sectionMode, type SectionPick, type SectionPlan } f
 import { startGuidedEdit, guidedReply, resolveGuidedChoice, planMultiEdit, type GuidedChoice, type GuidedEdit, type MultiEditPlan } from "@/lib/v4/guidedCvEdit";
 import type { CvEdit } from "@/lib/v4/structuredCvEdit";
 import { Occ4GuidedEdit } from "./Occ4GuidedEdit";
-import { editRequest, sections, selectedDraft, selectedCvEdit, type Proposals, type Selection } from "@/lib/v4/copilotEdits";
+import { editRequest, sections, selectedDraft, selectedCvEdit, versionChanges, type Proposals, type Selection } from "@/lib/v4/copilotEdits";
 import { LiveDraft, VersionDiff, type SavedDoc } from "./Occ4Versions";
 import { exportCVtoPDF } from "@/lib/export/pdf";
 import { exportCVtoDocx } from "@/lib/export/docx";
@@ -1191,7 +1191,6 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       }
       const unchanged = active ? settle(studio, result.resource) : studioUnchanged(studio);
       setPast([]); setFuture([]);
-      setOriginal(result.resource.data);
       setTemplateId(result.resource.template);
       setEditMode(false);
       replaceDraft(result.resource.data, cvDataToText(result.resource.data), result.resource.id);
@@ -1217,11 +1216,49 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     } finally { setRunning(false); }
   }
 
-  function compareDraft() {
+  /** Show what changed, and say plainly whether it is saved. */
+  async function compareDraft() {
+    if (busy || requestLock.current) return;
+    if (confirmation && confirmation.before !== confirmation.after) {
+      return showComparison("Proposed changes", confirmation.before, confirmation.after,
+        "Not applied yet. Approve the changes below to save them.", confirmation.edit);
+    }
     if (!original || !draft) return void runLibrary();
+    const studio = useCVStore.getState();
+    const syncing = useSyncStore.getState().status;
+    const saved = linkedCv ? studio.cv === draft && syncing !== "saving" && syncing !== "error" : !!cvDocId && !resourceDirty;
+    if (versionChanges(original, draft).length) {
+      return showComparison("Original and working draft", original, draft, saved
+        ? linkedCv ? "These changes are saved in your Studio CV." : "These changes are saved in your library."
+        : linkedCv ? "Studio hasn’t finished saving these changes yet."
+        : "These changes are only in this chat’s draft. They aren’t saved or in Studio yet.");
+    }
+    // A reload or a save starts a new baseline, so the edit the user means is in the saved history.
+    const expected = linkedCv ? studio.cloudBinding : resource;
+    const none = "This CV hasn’t changed since you added it to this chat.";
+    if (!saved || !expected) return sayBot(none);
+    const scope = getStorageScopeState();
+    if (!currentScope(scope) || scope.userId !== actorId) return;
+    setRunning(true);
+    try {
+      const result = await fetchRevisionPreview(expected, "undo", studio.cloudBinding?.id === expected.id);
+      if (!currentScope(scope) || liveDraftRef.current !== draft) return;
+      if (!result.ok) return sayBot(result.reason === "no-history" ? none
+        : "This CV changed somewhere else, so I can’t compare it. Reopen the latest CV and try again.");
+      // An undo goes from the current CV back to the earlier one.
+      const { before: now, after: earlier } = result.preview;
+      if (!versionChanges(earlier.data, now.data).length) return sayBot("The last saved change was only to the template. The text is the same.");
+      showComparison("Last saved change", earlier.data, now.data, "This change is saved in your CV.");
+    } catch {
+      if (currentScope(scope)) sayBot("Couldn’t read this CV’s saved changes. Your CV is not affected. Please try again.");
+    } finally { setRunning(false); }
+  }
+  function showComparison(title: string, before: CVData, after: CVData, status: string, edit?: CvEdit) {
     setPreviewOpen(false);
-    push(<CardRow><CopilotCard title="Original and working draft" icon={<Spark />}>
-      <VersionDiff before={original} after={draft} />
+    push(<CardRow><CopilotCard title={title} icon={<Spark />}>
+      <VersionDiff before={before} after={after} edit={edit} />
+      {/* Last, because the chat scrolls to the end of a long comparison. */}
+      <p className="occ4-advice-summary">{status}</p>
     </CopilotCard></CardRow>);
   }
 
@@ -1289,7 +1326,6 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         if (task?.proposal === after && task.request?.then) setOffer({ tool: task.request.then, text: task.turns[0] });
       } else {
         setPast([]); setFuture([]);
-        setOriginal(result.resource.data);
         setStudioId(undefined);
         setResource(result.resource);
         void useLibraryStore.getState().refreshFromCloud();
@@ -2237,7 +2273,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     setOffer(null);
     if ("plan" in current) return task && void previewIntent(current.plan, task);
     clearIntent();
-    if (current.tool === "compare") return compareDraft();
+    if (current.tool === "compare") return void compareDraft();
     if (current.subject) return rewriteSubject(current.subject, current.text);
     handleRef.current(current.tool, current.text);
   }
@@ -2369,6 +2405,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         clearIntent();
         return void requestRestore(restore);
       }
+      // An exact compare only reads the CV, so it also leaves a pending task alone.
+      if (draft && !answering && editRequest(value) === "compare") return void compareDraft();
       // "Apply 1 and 3" is exact, so it needs no interpretation and costs no reply.
       const picks = proposals && !answering && !task && !confirmation ? editRequest(value) : null;
       if (picks === "all" || Array.isArray(picks)) return requestChanges(picks);
@@ -2418,7 +2456,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     if (restoration) return void requestRestore(restoration);
     const command = editRequest(value);
     if (command === "undo") return void requestRestore({ direction: "undo" });
-    if (command === "compare") return compareDraft();
+    if (command === "compare") return void compareDraft();
     if (command === "save") return handle("save", value);
     if (command === "invalid") return sayBot("Which edits do you mean? Try “Apply 1 and 3”.");
     if (command) return requestChanges(command);
@@ -2525,7 +2563,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       resetDocumentResults();
       setResource(null);
       setPast([]); setFuture([]);
-      setOriginal(studioCv);
+      // Still the same CV, so Compare keeps showing everything that changed since it was added.
       replaceDraft(studioCv, cvDataToText(studioCv), studioId ?? null);
       setTemplateId(studioTemplate);
       setCvFileName(studioTitle);
@@ -3055,7 +3093,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
             <div className="occ4-version-actions">
               <button type="button" className="occ4-chip" disabled={(!past.length && !linkedCv && (!resource || resourceDirty)) || busy || loadFailed || !!editor} onClick={() => void requestRestore({ direction: "undo" })}>Undo</button>
               <button type="button" className="occ4-chip" disabled={(!future.length && !linkedCv && (!resource || resourceDirty)) || busy || loadFailed || !!editor} onClick={() => void requestRestore({ direction: "redo" })}>Redo</button>
-              <button type="button" className="occ4-chip" disabled={busy || loadFailed || !!editor} onClick={compareDraft}>Compare</button>
+              <button type="button" className="occ4-chip" disabled={busy || loadFailed || !!editor} onClick={() => void compareDraft()}>Compare</button>
               <button type="button" className="occ4-chip" disabled={busy || loadFailed || !!editor} onClick={() => void runSave()}>Save as new version</button>
             </div>
           )}

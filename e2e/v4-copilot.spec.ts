@@ -1864,10 +1864,14 @@ test.describe("v4 Copilot", () => {
     await button("Apply to draft").click();
     await expect(page.locator("#copilot-cv-paper")).toContainText(replacement);
     await expect(page.locator(".occ4-applied")).toHaveCount(2);
+    await button("Compare").click();
+    await expect(page.getByText(/only in this chat’s draft/)).toBeVisible();
+    await button("▦ CV").click();
     await button("Save as new version").click();
     await expect(saved).toHaveCount(2);
     await send("Compare versions");
-    await expect(page.getByText("Original and working draft")).toBeVisible();
+    await expect(page.getByText("Original and working draft")).toHaveCount(2);
+    await expect(page.getByText("These changes are saved in your library.")).toBeVisible();
     await send("Undo");
     await expect(page.locator("#copilot-cv-paper")).toContainText(original);
     await expect(page.locator(".occ4-applied")).toHaveCount(0);
@@ -3547,5 +3551,78 @@ test.describe("v4 Copilot CV choice", () => {
     await expect(approval).toContainText("Backend engineer in Kotlin and Java.");
     expect(JSON.parse(calls[3].state!).suggestions.items[0]).toMatchObject({ n: 1, wording: "Backend engineer in Kotlin and Java." });
     expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+  });
+
+  test("Compare keeps showing an approved change, and says whether it is saved", async ({ page, db, e2eUser }, testInfo) => {
+    const doc = await save(db, e2eUser.id, "Northwind CV", "Northwind");
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await stubChoice(page);
+    const stored = async () => JSON.stringify((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data);
+    const compare = async () => { await composer(page).fill("Compare changes"); await composer(page).press("Enter"); };
+    const chip = async () => {
+      await page.getByRole("button", { name: "▦ CV" }).click();
+      await page.getByRole("button", { name: "Compare", exact: true }).click();
+    };
+    const card = page.locator(".or-rcard").filter({ has: page.locator(".occ4-version-diff") }).last();
+    const shot = async (name: string) => testInfo.attach(name, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await openAt(page, "/app/studio");
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await page.getByRole("button", { name: "Expand Copilot" }).click();
+    await suggested(page).click();
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    await page.getByRole("button", { name: /^Apply 1 change/ }).click();
+    const approval = page.getByRole("region", { name: "Confirm CV changes" });
+    await expect(approval).toBeVisible();
+    const before = await stored();
+
+    // Waiting for approval: the proposed change, and that it is not applied.
+    await chip();
+    await expect(card).toContainText("Proposed changes");
+    await expect(card).toContainText("Not applied yet");
+    await expect(card.locator(".or-diff__new")).toContainText("latency by 41%");
+    await expect(approval).toBeVisible();
+    expect(await stored()).toBe(before);
+    await shot("compare-pending");
+
+    await approval.getByRole("button", { name: "Approve and update Studio" }).click();
+    await expect(thread(page)).toContainText("Approved changes applied to your Studio CV.");
+    expect(await stored()).toContain("latency by 41%");
+    await chip();
+    await expect(card.getByText("These changes are saved in your Studio CV.")).toBeInViewport();
+    await expect(card.locator(".or-diff__new")).toContainText("latency by 41%");
+    await shot("compare-approved");
+
+    // Another edit in Studio must not hide the first one.
+    await page.getByRole("button", { name: "Close Copilot" }).click();
+    await page.getByLabel("Live edit").click();
+    const name = page.locator(".v4-paper-crop [contenteditable=true]").first();
+    await name.fill("Ada Example");
+    await name.blur();
+    await expect.poll(stored).toContain("Ada Example");
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await compare();
+    await expect(card).toContainText("Ada Example");
+    await expect(card).toContainText("latency by 41%");
+
+    // A reload starts a new chat, so the last saved change comes from the CV's history.
+    await page.reload();
+    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await suggested(page).click();
+    await compare();
+    await expect(card).toContainText("Last saved change");
+    await expect(card.locator(".or-diff__new")).toContainText("Ada Example");
+    await expect(thread(page)).not.toContainText("same content");
+    await shot("compare-after-reload");
+  });
+
+  test("Compare says when nothing has changed", async ({ page, db, e2eUser }) => {
+    const doc = await save(db, e2eUser.id, "Northwind CV", "Northwind");
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await openAt(page);
+    await suggested(page).click();
+    await composer(page).fill("Compare changes");
+    await composer(page).press("Enter");
+    await expect(thread(page)).toContainText("hasn’t changed since you added it");
   });
 });
