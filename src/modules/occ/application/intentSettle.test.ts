@@ -121,3 +121,24 @@ it("treats a reply that is only a question as a clarification", async () => {
   expect((await run("yes do that", { kind: "answer", transition: "start", text })).result).toEqual({ ok: true, reply: { kind: "clarify", transition: "start", text } });
   expect((await run("yes do that", { kind: "answer", transition: "start", text: `Nothing is waiting. ${text}` })).result).toMatchObject({ reply: { kind: "answer" } });
 });
+
+it("replays the third live run", async () => {
+  const op = { ...target, action: "replace", from: "measuring 310 ms across 40 executions", value: "Reduced latency by 27%" };
+  const waiting = JSON.stringify({ ...JSON.parse(task), request: { kind: "edit", transition: "start", operations: [op] } });
+  const shown = { ok: true, reply: { kind: "tool", transition: "continue", tool: "show-proposal" } };
+  expect((await run("yes do that", { kind: "edit", transition: "start", operations: [op] }, { task: waiting })).result).toEqual(shown);
+  // A different edit, or a next step, is not the one waiting.
+  expect((await run("yes do that", edit({ ...op, value: "Reduced latency by 72%" }), { task: waiting })).result).toEqual({ ok: false, reason: "invalid-reply" });
+
+  const history = [{ role: "you", text: "What do you think about my summary?" }, { role: "OCC", text: "It reads mid-level." }];
+  const advice = { kind: "answer", transition: "start", text: "The summary is the best place to make it sound more senior. The Northwind experience has room too." };
+  const offer = { do: "refine", targets: ["summary"] };
+  expect((await run("Make it sound more senior", advice, { history })).result).toEqual({ ok: true, reply: { ...advice, offer } });
+  // Not a request for a rewrite, or nothing clear to rewrite: no offer is added.
+  expect((await run("I like it", advice, { history })).result).toEqual({ ok: true, reply: advice });
+  expect((await run("Make it sound more senior", advice)).result).toEqual({ ok: true, reply: advice });
+
+  const state = JSON.stringify({ offer: { action: "rewrite your summary and your skills", parts: ["your summary", "your skills"] } });
+  expect((await run("start with the summary", { kind: "accept", transition: "continue", targets: ["your summary"] }, { state })).result)
+    .toEqual({ ok: true, reply: { kind: "accept", transition: "continue", targets: ["summary"] } });
+});

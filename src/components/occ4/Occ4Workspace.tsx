@@ -30,7 +30,7 @@ import { explicitCvEdit, previewScopedEdit } from "@/lib/v4/scopedRefine";
 import { continuedTask, intentIndex, planIntent, taskContext, type IntentTask } from "@/lib/v4/intentPlan";
 import type { IntentResult } from "@/lib/occ/chat";
 import { resolveEvidenceEdit, type EvidencePlan } from "@/lib/v4/evidenceScopedEdit";
-import { followUpGuidance, isGoAhead, offeredSubject, promisesEdits, remaining, resolveFollowUp, subjectParts, type NextStep, type Subject } from "@/lib/v4/followUp";
+import { followUpGuidance, isGoAhead, offeredSubject, promisesEdits, recommendedSubject, remaining, resolveFollowUp, subjectParts, type NextStep, type Subject } from "@/lib/v4/followUp";
 import { copilotState, historyTurn } from "@/lib/v4/copilotState";
 import { planSectionRewrite, sectionMode, type SectionPick, type SectionPlan } from "@/lib/v4/sectionRewrite";
 import { startGuidedEdit, guidedReply, resolveGuidedChoice, planMultiEdit, type GuidedChoice, type GuidedEdit, type MultiEditPlan } from "@/lib/v4/guidedCvEdit";
@@ -2454,9 +2454,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
           return setOffer({ tool: next, text });
         }
         if (next !== "refine" && (next || !promisesEdits(result.text)) || !draft || confirmation) return sayBot(result.text);
-        // Without named targets, "it" is what the user asked about, then what the answer talks about.
-        const subject = result.offer?.targets ? offeredSubject(draft, result.offer.targets, text, result.text)
-          : next ? null : offeredSubject(draft, [text], text, result.text) ?? offeredSubject(draft, [result.text], text, result.text);
+        const subject = recommendedSubject(draft, result, text);
         if (subject) return recommend(result.text, subject, text);
         sayBot(`${result.text} I can refine your whole CV next. You review every change before it’s applied.`);
         return setOffer({ tool: "refine", text: CHAT_ACTION_LABEL.refine });

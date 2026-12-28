@@ -22,7 +22,7 @@ export async function executeChat(input: ChatInput, provider: ChatProvider): Pro
   const open = openSuggestions(input.state);
   const pending = hasPending(input.state);
   const read = (content: string, attempt: 1 | 2) => parseIntentResult(content, input.message, context.priorUserTurns, context.proposed, known, open, pending,
-    data => settleIntent(data, { message: input.message, earlier: context.priorUserTurns, proposed: context.proposed, question: context.question, interview: !!input.interview, state: input.state, cv: input.cv, history: input.history, attempt }));
+    data => settleIntent(data, { message: input.message, earlier: context.priorUserTurns, proposed: context.proposed, question: context.question, requested: context.requested, interview: !!input.interview, state: input.state, cv: input.cv, history: input.history, attempt }));
   const first = await provider.generate(INTENT_SYSTEM, context.user, input);
   if (first === null) return { ok: false, reason: "unavailable" };
   // One repair attempt for output that breaks the contract. The user pays for one reply either way.

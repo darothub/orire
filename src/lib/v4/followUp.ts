@@ -82,6 +82,13 @@ export function remaining(cv: CVData, offered: Subject, taken: Subject): Subject
 export const promisesEdits = (text: string) => plain(text).split(/(?<=[.!?])\s+/).some(s => offerLead.test(s) && !otherTask.test(s) &&
   /\b(?:propos|rewrit|rephras|reword|refin|improv|tighten|shorten|polish|revis|strengthen|sharpen|edit|updat|adjust|tailor|draft|turn)\w*/i.test(s));
 
+/** The parts a refine recommendation covers. Without named targets, "it" is what the user asked about, then what the answer talks about. */
+export function recommendedSubject(cv: CVData, reply: { text: string; offer?: { do: string; targets?: string[] } }, said: string): Subject | null {
+  if (reply.offer?.targets) return offeredSubject(cv, reply.offer.targets, said, reply.text);
+  if (reply.offer || !promisesEdits(reply.text)) return null;
+  return offeredSubject(cv, [said], said, reply.text) ?? offeredSubject(cv, [reply.text], said, reply.text);
+}
+
 /** `turns` is the conversation before `text`. `previous` is the last completed refine, if any. */
 export function resolveFollowUp(cv: CVData, text: string, turns: readonly SavedOccTurn[], previous?: LastResult): FollowUp {
   const message = plain(text);

@@ -6,7 +6,7 @@ import { hasPending, isQuestion } from "../contracts/intent";
  * safe reading, before the strict check. It never adds wording: every value must still be the user's own.
  */
 type Data = Record<string, unknown>;
-type Context = { message: string; earlier: readonly string[]; proposed: readonly string[]; question: boolean; interview: boolean; state?: string; cv: string; history: readonly ChatTurn[]; attempt: 1 | 2 };
+type Context = { message: string; earlier: readonly string[]; proposed: readonly string[]; question: boolean; requested?: unknown; interview: boolean; state?: string; cv: string; history: readonly ChatTurn[]; attempt: 1 | 2 };
 
 const isObject = (v: unknown): v is Data => !!v && typeof v === "object" && !Array.isArray(v);
 const filled = (v: unknown): v is string => typeof v === "string" && !!v.trim();
@@ -104,6 +104,17 @@ function settleOperation(op: Data, { message, earlier, proposed, cv }: Context):
   return op;
 }
 
+/** Targets as the prompt names them. The screen says "your summary", so a model may too. */
+const named = (list: unknown) => Array.isArray(list) ? list.map(t => typeof t === "string" ? t.replace(/^your\s+/i, "") : t) : list;
+
+/** The edits already waiting for approval, sent again. */
+function sameEdits(operations: unknown[], requested: unknown): boolean {
+  const shape = (op: unknown) => isObject(op) ? JSON.stringify(Object.entries(op).sort(([a], [b]) => a < b ? -1 : 1)) : "";
+  return Array.isArray(requested) && requested.length === operations.length && operations.every((op, i) => !!shape(op) && shape(op) === shape(requested[i]));
+}
+
+const REWRITE = /^(?:please\s+|can you\s+|could you\s+)?(?:make|rewrite|rephrase|reword|refine|improve|tighten|shorten|polish|revise|strengthen|sharpen)\b/i;
+
 /** The offer already on screen, made again. A new offer that adds a part is not the same one. */
 function repeats(offer: Data, state?: string): boolean {
   const open = state ? JSON.parse(state)?.offer : null;
@@ -115,15 +126,21 @@ function repeats(offer: Data, state?: string): boolean {
 export function settleIntent(raw: unknown, context: Context): unknown {
   if (!isObject(raw)) return raw;
   const data = wrapped(raw, context);
+  if (data.kind === "accept" && data.targets !== undefined) data.targets = named(data.targets);
+  if (data.kind === "answer" && isObject(data.offer) && data.offer.targets !== undefined) data.offer = { ...data.offer, targets: named(data.offer.targets) };
   const { message, earlier, proposed, question, state } = context;
   const pending = hasPending(state);
   if (data.kind === "answer" && !isQuestion(message)) {
     // Repeating the open offer usually means a yes was missed. Accepting spends an allowance, so the model decides again; code never assumes it.
     if (isObject(data.offer) && repeats(data.offer, state)) return context.attempt === 1 ? null : data;
     // "Make it more senior" is about the part just discussed, so the offer stays on it.
-    if (isObject(data.offer) && Array.isArray(data.offer.targets) && /\b(?:it|that|this)\b/i.test(message) && !partsIn(message).length) {
+    if (/\b(?:it|that|this)\b/i.test(message) && !partsIn(message).length) {
       const about = partsIn(context.history.findLast(turn => turn.role === "you")?.text ?? "");
-      if (about.length === 1 && data.offer.targets.includes(about[0])) return { ...data, offer: { ...data.offer, targets: about } };
+      if (about.length === 1 && isObject(data.offer) && Array.isArray(data.offer.targets) && data.offer.targets.includes(about[0])) {
+        return { ...data, offer: { ...data.offer, targets: about } };
+      }
+      // They asked for the rewrite, so advice alone is a dead end. The offer is a button: nothing runs until they take it.
+      if (about.length === 1 && data.offer === undefined && data.transition !== "cancel" && REWRITE.test(message.trim())) return { ...data, offer: { do: "refine", targets: about } };
     }
     // Only a question back to the user: that is a clarification.
     if (data.offer === undefined && filled(data.text) && /^[^.!?]+\?$/.test(data.text.trim())) return { ...data, kind: "clarify" };
@@ -137,6 +154,10 @@ export function settleIntent(raw: unknown, context: Context): unknown {
   if (data.kind === "tool" && data.transition === "cancel" && context.interview &&
     !["interview", "interview-answer", "show-proposal"].includes(String(data.tool))) return { ...data, transition: "start" };
   if (data.kind !== "edit" || !Array.isArray(data.operations)) return data;
+  // Sending the waiting edits again changes nothing, so show them. This never approves them.
+  if (proposed.length && data.transition !== "cancel" && data.then === undefined && sameEdits(data.operations, context.requested)) {
+    return { kind: "tool", transition: "continue", tool: "show-proposal" };
+  }
   const operations = data.operations.map(op => isObject(op) ? settleOperation(op, context) : op);
   // Putting the current bullet back would lose what the user asked for. Refuse it, so the repair can read it again.
   if (operations.some(op => isObject(op) && op.action === "replace" && filled(op.value) &&

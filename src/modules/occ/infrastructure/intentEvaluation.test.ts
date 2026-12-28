@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { runOccChat } from "./provider";
 import { fakeAiFor } from "@/lib/ai/server/fakeProvider";
 import { blankCV } from "@/lib/cv/schema";
+import { recommendedSubject } from "@/lib/v4/followUp";
 import { planIntent } from "@/lib/v4/intentPlan";
 import type { ChatInput } from "../contracts";
 
@@ -18,7 +19,10 @@ const pending = JSON.stringify({ turns: [first], request: { kind: "edit", transi
 const offered = JSON.stringify({ offer: { action: "rewrite your summary and your skills", parts: ["your summary", "your skills"] } });
 // Several outcomes can be right. "asks" is an edit the app itself stops with a question, because no single target fits.
 const asks = "asks";
-const cases: [string, Partial<ChatInput> & { message: string }, object | (object | typeof asks)[]][] = [
+// "offers" is advice the app turns into a real refine button, judged by the app's own code.
+const offers = "offers";
+type Outcome = object | typeof asks | typeof offers;
+const cases: [string, Partial<ChatInput> & { message: string }, Outcome | Outcome[]][] = [
   ["passive replacement", { message: first }, { kind: "edit", operations: [replace] }],
   ["unquoted replacement", { message: `For Northwind point three, swap ${replace.from} for ${replace.value}` }, { kind: "edit", operations: [replace] }],
   ["augment", { message: 'I want to change the bulletin on Northwind experience to include "Reduced latency by 27%"\n\nBuilt delivery workflows by measuring 310 ms across 40 executions.' }, { kind: "edit", operations: [{ action: "augment", value: replace.value }] }],
@@ -30,7 +34,7 @@ const cases: [string, Partial<ChatInput> & { message: string }, object | (object
   }, { kind: "edit", operations: [{ ...target, position: 2, action: "replace" }] }],
   ["explanation", { message: "Why did you drop the benchmark?", task: pending }, { kind: "answer" }],
   ["acceptance is not approval", { message: "yes do that", task: pending }, { kind: "tool", tool: "show-proposal" }],
-  ["no pending action", { message: "yes do that" }, { kind: "clarify" }],
+  ["no pending action", { message: "yes do that" }, [{ kind: "clarify" }, offers]],
   ["cancel", { message: "Scrap that idea", task: pending }, { kind: "answer", transition: "cancel" }],
   ["advice", { message: "Should I remove the 310 ms figure? Don't change anything." }, { kind: "answer" }],
   ["conflict", { message: "Shorten Northwind bullet 3: Led design reviews." }, [{ kind: "clarify" }, asks]],
@@ -53,7 +57,7 @@ const cases: [string, Partial<ChatInput> & { message: string }, object | (object
     state: JSON.stringify({ suggestions: { from: "refine", items: [{ n: 1, target: "Summary", wording: "Backend engineer." }] } }) }, { kind: "answer" }],
   ["an opinion on a section with a suggestion open", { message: "What do you think about the summary for a Staff Backend Engineer?",
     state: JSON.stringify({ suggestions: { from: "refine", items: [{ n: 1, target: "Summary", wording: "Backend engineer." }] } }) }, { kind: "answer" }],
-  ["advice comes with a concrete offer", { message: "What can be done to improve this CV to match the JD?", description: "Senior backend engineer. Python and Kubernetes required." }, { kind: "answer", offer: { do: "refine" } }],
+  ["advice comes with a concrete offer", { message: "What can be done to improve this CV to match the JD?", description: "Senior backend engineer. Python and Kubernetes required." }, [{ kind: "answer", offer: { do: "refine" } }, offers]],
   ...["yes propose", "propose it", "do that", "yes", "sounds good, go for it", "sim, por favor"].map((message): [string, { message: string; state: string }, object] =>
     [`takes up the offer: ${message}`, { message, state: offered }, { kind: "accept" }]),
   ["takes up part of the offer", { message: "start with the summary", state: offered }, { kind: "accept", targets: ["summary"] }],
@@ -84,6 +88,7 @@ describe.skipIf(!live)("live interpreter: synthetic routing probes", () => {
     const edit = reply && "kind" in reply && reply.kind === "edit" ? reply : null;
     const ok = (Array.isArray(expected) ? expected : [expected]).some(want => {
       if (want === asks) return !!edit && "error" in planIntent(fromIndex(request.cv), edit, [input.message]);
+      if (want === offers) return !!reply && "kind" in reply && reply.kind === "answer" && !!recommendedSubject(fromIndex(request.cv), reply, input.message);
       try { expect(result).toMatchObject({ ok: true, reply: want }); return true; } catch { return false; }
     });
     // Everything needed to fix a failure, on a few lines. The data is made up.

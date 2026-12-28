@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { sampleCV } from "@/lib/cv/sample";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
 import type { LastResult } from "./copilotTask";
-import { followUpGuidance, isGoAhead, newFigures, offeredSubject, promisesEdits, remaining, resolveFollowUp, subjectParts } from "./followUp";
+import { blankCV } from "@/lib/cv/schema";
+import { followUpGuidance, isGoAhead, newFigures, offeredSubject, promisesEdits, recommendedSubject, remaining, resolveFollowUp, subjectParts } from "./followUp";
 
 const cv = structuredClone(sampleCV);
 cv.basics.summary = "Backend engineer with 8 years in Kotlin, Java and Spring Boot.";
@@ -110,4 +111,15 @@ it("knows what is left of a recommendation", () => {
   expect([...rest.scope]).toEqual(["skills", "exp:0"]);
   expect(rest).toMatchObject({ label: "your skills and your Senior Software Engineer role at Northwind", advice: "Lead with ownership." });
   expect(remaining(cv, all, all)).toBeNull();
+});
+
+it("turns advice from the live run into a real recommendation, and plain advice into none", () => {
+  const cv = blankCV();
+  cv.experience = [{ id: "a", company: "Northwind", role: "Engineer", highlights: ["Built reports."] }];
+  const promised = { text: "There isn’t an active proposal here to accept. If you want, I can start by refining Northwind, especially the delivery workflows bullet." };
+  expect(recommendedSubject(cv, promised, "yes do that")?.scope).toEqual(new Set(["exp:0"]));
+  const gap = { text: "The CV does not show Python or Kubernetes. Make the Northwind bullets more specific. If you want, I can suggest the highest-value sections to rewrite first." };
+  expect(recommendedSubject(cv, gap, "What can be done to improve this CV to match the JD?")?.scope).toEqual(new Set(["exp:0"]));
+  expect(recommendedSubject(cv, { text: "The Northwind bullets are clear." }, "Are they clear?")).toBeNull();
+  expect(recommendedSubject(cv, { text: "If you want, I can refine Northwind.", offer: { do: "cover" } }, "x")).toBeNull();
 });

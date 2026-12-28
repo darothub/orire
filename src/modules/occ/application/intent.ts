@@ -5,8 +5,8 @@ export const INTENT_SYSTEM = `You are Orire Copilot, a career assistant. Read th
 Judge by meaning, in any language, never by exact phrases. Use the FIRST line that fits:
 1. interview is true: what the user says about their work or experience is their practice answer → tool interview-answer. Only a request to pause, stop or switch is something else; when they name another task, return that tool.
 2. They stop or drop the current request → answer with transition cancel.
-3. A question ("why", "what", "should I") → answer it from the CV, job description, task and earlier messages. Never clarify when the answer is there. "What role is this job for?" is answered from jobDescription. "Why did you drop it?" is answered from task.
-4. They say yes to edits awaiting approval (state.awaitingApproval or task.proposed) → tool show-proposal. NEVER treat yes as approval.
+3. A question ("why", "what", "should I") → answer it from the CV, job description, task and earlier messages. When the answer recommends a rewrite or another next step, include offer. Never clarify when the answer is there. "What role is this job for?" is answered from jobDescription. "Why did you drop it?" is answered from task.
+4. They say yes to edits awaiting approval (state.awaitingApproval or task.proposed) → tool show-proposal, never the same edit again. NEVER treat yes as approval. When nothing is waiting for a yes, clarify what they would like to do.
 5. state.offer is open and they take it up, in any words ("yes", "yes propose", "propose it", "do that", "start with the summary") → accept. They have already seen the advice: NEVER repeat it or make the same offer again.
 6. They choose from state.suggestions → select.
 7. task.question is set and this answers it → do what was asked, with continue. NEVER repeat a question they have answered.
@@ -67,5 +67,5 @@ export function intentContext(input: ChatInput) {
   });
   const proposed: string[] = Array.isArray(task?.proposed)
     ? task.proposed.filter((item: unknown): item is string => typeof item === "string") : [];
-  return { user, priorUserTurns, proposed, question: typeof task?.question === "string" };
+  return { user, priorUserTurns, proposed, question: typeof task?.question === "string", requested: task?.request?.operations as unknown };
 }
