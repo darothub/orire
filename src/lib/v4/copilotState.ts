@@ -1,8 +1,18 @@
-import { CHAT_STATE_MAX } from "@/lib/occ/chat";
+import { CHAT_HISTORY_TEXT_MAX, CHAT_STATE_MAX, type ChatTurn } from "@/lib/occ/chat";
+import type { SavedOccTurn } from "@/lib/occ/conversationSave";
 import type { LastResult } from "./copilotTask";
 import type { Proposals } from "./copilotEdits";
 
 const clip = (s: string, max: number) => s.length > max ? `${s.slice(0, max)}…` : s;
+
+/** A past message for the interpreter. Cards never enter the text, so a decision adds a short note of what it was about. */
+export function historyTurn({ role, text, record }: SavedOccTurn): ChatTurn {
+  if (!record || record.kind === "cv" || record.kind === "compared") return { role, text };
+  const wording = record.kind === "approved" || record.kind === "declined";
+  const items = record.changes.slice(0, 6).map(c => clip(c.label, 80) + (wording && c.after ? `: "${clip(c.after, 90)}"` : ""));
+  const note = clip(` [${record.kind}: ${items.join("; ") || record.title}${record.skipped?.length ? `. Skipped: ${record.skipped.slice(0, 6).map(s => clip(s, 60)).join("; ")}` : ""}]`, 700);
+  return { role, text: text.slice(0, CHAT_HISTORY_TEXT_MAX - note.length) + note };
+}
 
 /**
  * What is on screen, for the interpreter. Cards never enter the text history, so without this

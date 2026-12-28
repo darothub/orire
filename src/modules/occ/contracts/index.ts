@@ -78,9 +78,9 @@ export const CHAT_STATE_MAX = 3000;
 export const CHAT_REPLY_MAX = 900;
 export const CHAT_CV_MAX = 30000;
 export const CHAT_JD_MAX = 15000;
-/** What the model actually reads per message: a chat answer does not need the whole document. */
+/** What the model reads per message. The job is sent whole: requirements are often at the end. */
 export const CHAT_CV_PROMPT_MAX = 6000;
-export const CHAT_JD_PROMPT_MAX = 3000;
+export const CHAT_JD_PROMPT_MAX = CHAT_JD_MAX;
 
 export interface ChatTurn { role: "you" | "OCC"; text: string }
 export interface ChatReply { intent: ChatIntent | null; reply: string }

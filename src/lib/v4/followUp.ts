@@ -72,6 +72,12 @@ export function subjectParts(cv: CVData, subject: Subject): Subject[] {
     return { ...subject, scope, label: describe(cv, scope), source: describe(cv, scope) };
   });
 }
+/** What a recommendation still covers once part of it is done. `rest` is null when nothing is left. */
+export type NextStep = { rest: Subject | null; text: string };
+export function remaining(cv: CVData, offered: Subject, taken: Subject): Subject | null {
+  const scope = new Set([...offered.scope].filter(id => !taken.scope.has(id)));
+  return scope.size ? { ...offered, scope, label: describe(cv, scope), source: describe(cv, scope) } : null;
+}
 /** Copilot said it would edit something. That has to become a real offer, whatever words it used. */
 export const promisesEdits = (text: string) => plain(text).split(/(?<=[.!?])\s+/).some(s => offerLead.test(s) && !otherTask.test(s) &&
   /\b(?:propos|rewrit|rephras|reword|refin|improv|tighten|shorten|polish|revis|strengthen|sharpen|edit|updat|adjust|tailor|draft|turn)\w*/i.test(s));

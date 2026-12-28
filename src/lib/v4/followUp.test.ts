@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sampleCV } from "@/lib/cv/sample";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
 import type { LastResult } from "./copilotTask";
-import { followUpGuidance, isGoAhead, newFigures, offeredSubject, promisesEdits, resolveFollowUp, subjectParts } from "./followUp";
+import { followUpGuidance, isGoAhead, newFigures, offeredSubject, promisesEdits, remaining, resolveFollowUp, subjectParts } from "./followUp";
 
 const cv = structuredClone(sampleCV);
 cv.basics.summary = "Backend engineer with 8 years in Kotlin, Java and Spring Boot.";
@@ -101,4 +101,13 @@ describe("recommended next steps", () => {
     for (const text of ["If you want, I can propose the highest-impact edits by CV section.", "If you want, I can turn this into exact CV edits section by section.", "Shall I tailor it?"]) expect(promisesEdits(text), text).toBe(true);
     for (const text of ["Your summary is clear.", "I can write a cover letter.", "The edits are saved."]) expect(promisesEdits(text), text).toBe(false);
   });
+});
+
+it("knows what is left of a recommendation", () => {
+  const all = offeredSubject(cv, ["summary", "skills", "Northwind"], "", "Lead with ownership.")!;
+  const summary = offeredSubject(cv, ["summary"], "", "")!;
+  const rest = remaining(cv, all, summary)!;
+  expect([...rest.scope]).toEqual(["skills", "exp:0"]);
+  expect(rest).toMatchObject({ label: "your skills and your Senior Software Engineer role at Northwind", advice: "Lead with ownership." });
+  expect(remaining(cv, all, all)).toBeNull();
 });

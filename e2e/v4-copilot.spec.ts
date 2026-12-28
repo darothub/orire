@@ -3768,6 +3768,68 @@ test.describe("v4 Copilot CV choice", () => {
     expect(refines).toBe(1);
   });
 
+  test("the conversation survives an edit: Copilot goes on to what is left and knows what was decided", async ({ page, db, e2eUser }, testInfo) => {
+    test.skip(!interpret, "Requires the interpreter build");
+    const cv = cvFor("Northwind");
+    cv.basics.summary = "Backend engineer working with Kotlin and Java.";
+    cv.skills = [{ id: "sk", category: "Languages", items: ["Java", "Kotlin"] }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const calls: { history: { role: string; text: string }[]; description?: string }[] = [];
+    let reply: object = { kind: "answer", transition: "start", text: "Lead with ownership.", offer: { do: "refine", targets: ["summary", "skills"] } };
+    await page.route("**/api/occ/chat", route => { calls.push(route.request().postDataJSON()); return route.fulfill({ json: reply }); });
+    const refines: string[] = [];
+    await page.route("**/api/ai/refine", route => { refines.push(route.request().postDataJSON().guidance.instruction);
+      return route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: "Backend engineer delivering services in Kotlin and Java.", skills: [{ ref: 0, items: ["Kotlin", "Java"] }] }) } }); });
+    const send = async (text: string) => { await composer(page).fill(text); await composer(page).press("Enter"); };
+    await openAt(page);
+    await suggested(page).click();
+    const job = "Senior backend engineer. Responsibilities include designing services. Requirements: " + "Build reliable services. ".repeat(200) + "Must know Kotlin.";
+    await page.getByRole("button", { name: "Tools and attachments" }).click();
+    await page.getByRole("menuitem", { name: "Add job description" }).click();
+    await page.getByRole("textbox", { name: "Job description" }).fill(job);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.getByRole("group", { name: "Job attachment" })).toHaveCount(0);
+    await send("How can I match this job?");
+    await expect(page.getByRole("button", { name: "Rewrite your summary and your skills · 1 refine" })).toBeVisible();
+    expect(calls[0].description).toContain("Must know Kotlin.");
+    await page.getByRole("button", { name: "Only your summary · 1 refine" }).click();
+    await page.getByRole("button", { name: /^Apply 1 change/ }).click();
+    await page.getByRole("button", { name: "Approve and update Studio" }).click();
+
+    // It goes on by itself, but nothing runs until the user says so.
+    const skills = page.getByRole("button", { name: "Rewrite your skills · 1 refine" });
+    await expect(skills).toBeVisible();
+    await expect(thread(page)).toContainText("I can rewrite your skills next.");
+    expect(refines).toHaveLength(1);
+    await testInfo.attach("copy-next", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+
+    reply = { kind: "accept", transition: "continue" };
+    await send("go on then");
+    const history = calls[1].history.map(t => t.text).join("\n");
+    expect(history).toContain("How can I match this job?");
+    expect(history).toContain("[approved: Summary: \"Backend engineer delivering services");
+    await expect.poll(() => refines.length).toBe(2);
+    expect(refines[1]).toContain("Rewrite only your skills.");
+    const apply = page.getByRole("button", { name: /^Apply 1 change/ }).last();
+    await expect(apply).toBeEnabled();
+    await apply.click();
+    const approval = page.getByRole("region", { name: "Confirm CV changes" });
+    await approval.getByRole("button", { name: "Cancel" }).click();
+    await expect(thread(page)).toContainText("You declined these changes");
+    reply = { kind: "answer", transition: "start", text: "Understood." };
+    await send("Leave the skills as they are");
+    await expect.poll(() => calls.length).toBe(3);
+    expect(calls[2].history.map(t => t.text).join("\n")).toContain("[declined: ");
+
+    // Approving the last part finishes the recommendation with a check against the job.
+    await apply.click();
+    await approval.getByRole("button", { name: "Approve and update Studio" }).click();
+    await expect(thread(page)).toContainText("That covers everything I suggested.");
+    await expect(page.getByRole("group", { name: "Suggested action" })).toContainText("Check keyword coverage");
+    await testInfo.attach("copy-finish", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
   test("used suggestions never answer a question, and Refine always offers Refine", async ({ page, db, e2eUser }, testInfo) => {
     test.skip(!interpret, "Requires the interpreter build");
     const cv = cvFor("Northwind");

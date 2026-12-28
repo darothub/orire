@@ -140,3 +140,8 @@ it("keeps advice when its offer is unusable", () => {
     expect(parseOffer(bad)).toEqual({ kind: "answer", transition: "start", text: "Tighten it." });
   }
 });
+it("reads the whole job description, including requirements at the end", async () => {
+  const generate = vi.fn(async (...args: [string, string]) => { void args; return JSON.stringify({ kind: "answer", transition: "start", text: "Yes." }); });
+  await executeChat({ ...ask("Am I a fit?"), description: `${"Duty.\n".repeat(1500)}Must know Kafka.` }, { generate });
+  expect(JSON.parse(generate.mock.calls[0][1]).jobDescription).toContain("Must know Kafka.");
+});
