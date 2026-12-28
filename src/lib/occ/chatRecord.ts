@@ -1,10 +1,3 @@
-import { diffCv } from "@/lib/ai/cvDiff";
-import type { CVData } from "@/lib/cv/schema";
-import type { OccAdvice } from "@/lib/occ/recommendations";
-import { versionChanges } from "@/lib/v4/copilotEdits";
-import { scopedEditPreviews } from "@/lib/v4/scopedEditPreview";
-import type { CvEdit } from "@/lib/v4/structuredCvEdit";
-
 /**
  * What a saved chat keeps beside a message, so a reload still shows what was suggested
  * and what the user decided. It is history to read: it can never apply a change, and it
@@ -32,26 +25,8 @@ const LABEL_MAX = 300;
 const CHANGES_MAX = 40;
 const KINDS = ["suggested", "compared", "approved", "declined", "undone", "redone", "cv"] as const;
 
-const SECTION_OF: Record<string, string | undefined> = { title: "Headline", summary: "Summary", experience: "Experience", project: "Projects", skills: "Skills" };
-
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 const clip = (value: string, max: number) => value.length > max ? value.slice(0, max - 1) + "…" : value;
-
-export function recordChanges(before: CVData, after: CVData, edit?: CvEdit): RecordChange[] {
-  const scoped = edit && scopedEditPreviews(before, after, edit);
-  if (scoped) return scoped.map(c => ({ label: c.label, before: c.oldText, after: c.newText }));
-  const sections = versionChanges(before, after);
-  const items = diffCv(before, after);
-  // Item-level wording reads better, but only when it covers every changed section.
-  const covered = new Set(items.map(c => SECTION_OF[c.kind]));
-  return sections.every(s => covered.has(s.label))
-    ? items.map(c => ({ label: c.label, before: c.before.join("\n"), after: c.after.join("\n") }))
-    : sections.map(c => ({ label: c.label, before: c.oldText, after: c.newText }));
-}
-
-export const adviceChanges = (advice: OccAdvice): RecordChange[] => advice.recommendations.map(r => ({
-  label: r.requirement, before: r.sampleWording ? r.cvEvidence ?? "" : "", after: r.sampleWording ?? "", note: r.suggestion,
-}));
 
 /** Always returns a record that fits: whole changes are left out and counted, never silently. */
 export function chatRecord(input: Omit<ChatRecord, "v" | "more">): ChatRecord {

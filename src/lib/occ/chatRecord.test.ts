@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { sampleCV } from "@/lib/cv/sample";
 import { validateOccConversationSave } from "./conversationSave";
 import { encodeChatSave } from "@/lib/v4/copilotSave";
-import { chatRecord, parseChatRecord, recordChanges, RECORD_MAX_BYTES } from "./chatRecord";
+import { recordChanges } from "@/lib/v4/chatRecordChanges";
+import { chatRecord, parseChatRecord, RECORD_MAX_BYTES } from "./chatRecord";
 
 const size = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).byteLength;
 const change = { label: "Summary", before: "Old", after: "New" };
