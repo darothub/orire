@@ -19,10 +19,12 @@ export interface ProviderMeta {
 export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   openai: {
     id: "openai",
-    // Default to the JSON-capable managed budget model verified on production.
+    // Managed budget model. A new default must be a budget tier in plan.ts, or Free
+    // accounts lose AI, and its API parameters belong in providerCall.ts.
     label: "OpenAI (ChatGPT)",
-    defaultModel: "gpt-5.4-mini",
+    defaultModel: "gpt-6-luna",
     models: [
+      "gpt-6-luna",
       "gpt-5.4-mini",
       "gpt-4o-mini",
       "o4-mini",

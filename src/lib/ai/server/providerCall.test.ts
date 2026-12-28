@@ -199,7 +199,7 @@ describe("runProvider", () => {
     }
   });
 
-  it("omits temperature/seed for GPT-5 / reasoning models (fixed sampling)", async () => {
+  it("omits temperature/seed for GPT-5, GPT-6 and reasoning models (fixed sampling)", async () => {
     __resetResponseCache();
     let body: Record<string, unknown> = {};
     const { deps } = makeDeps(async (_url, init) => {
@@ -209,11 +209,12 @@ describe("runProvider", () => {
     await runProvider({
       provider: "openai",
       ...base,
-      model: "gpt-5.4-mini",
+      model: "gpt-6-luna",
       opts: { temperature: 0, seed: 1217 },
       deps,
     });
-    expect(body.model).toBe("gpt-5.4-mini");
+    expect(body.model).toBe("gpt-6-luna");
+    expect(body.reasoning_effort).toBe("none");
     expect("temperature" in body).toBe(false);
     expect("seed" in body).toBe(false);
   });
@@ -232,6 +233,7 @@ describe("runProvider", () => {
       opts: { temperature: 0, seed: 1217 },
       deps,
     });
+    expect("reasoning_effort" in body).toBe(false);
     expect(body.temperature).toBe(0);
     expect(body.seed).toBe(1217);
   });

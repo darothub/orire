@@ -193,14 +193,20 @@ export async function resilientJsonFetch(
 // ── Providers ──────────────────────────────────────────────────────────────
 
 /**
- * GPT-5 and the o-series reasoning models only run at their default sampling
+ * GPT-5, GPT-6 and the o-series reasoning models only run at their default sampling
  * settings — they reject a custom `temperature` (and `seed`/`top_p`) with
  * "Only the default (1) value is supported." For those models we omit the
  * sampling params entirely; older chat models (gpt-4o, gpt-4.1…) keep them.
  */
 function openAIFixedSampling(model: string): boolean {
-  return /^(gpt-5|o[1-9])/i.test(model);
+  return /^(gpt-[56]|o[1-9])/i.test(model);
 }
+
+/**
+ * GPT-6 Luna reasons at "medium" unless told otherwise, and bills those tokens as
+ * output. The GPT-5.4 mini it replaced did not reason by default, so keep it off.
+ */
+const REASONING_EFFORT: Record<string, "none"> = { "gpt-6-luna": "none" };
 
 async function callOpenAI(
   key: string,
@@ -226,6 +232,7 @@ async function callOpenAI(
               temperature: opts.temperature ?? 0.2,
               ...(opts.seed != null ? { seed: opts.seed } : {}),
             }),
+        ...(REASONING_EFFORT[model] ? { reasoning_effort: REASONING_EFFORT[model] } : {}),
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: system },

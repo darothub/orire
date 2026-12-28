@@ -113,7 +113,7 @@ export function planQualityLabel(planId: PlanId): string {
 /** Model-name fragments that indicate a premium (large/expensive) model. */
 const PREMIUM_PATTERNS = [/opus/i, /gpt-4(?:\.\d+)?$/i, /gpt-4-turbo/i, /\bo3\b/i, /o1(?:-preview)?/i];
 /** Fragments that indicate a budget (small/cheap) model. */
-const BUDGET_PATTERNS = [/mini/i, /nano/i, /haiku/i, /flash/i, /small/i, /-lite/i];
+const BUDGET_PATTERNS = [/mini/i, /nano/i, /haiku/i, /flash/i, /small/i, /-lite/i, /luna/i];
 
 /**
  * Classify a model into a cost tier. An empty model string defaults to "mid"

@@ -4,7 +4,7 @@ import { refineFallbackFor } from "./refineFallback";
 describe("refineFallbackFor", () => {
   it("authorizes the other managed provider for a single-provider Pro run", () => {
     expect(refineFallbackFor("pro", ["openai"])).toEqual({ provider: "anthropic", model: "claude-haiku-4-5" });
-    expect(refineFallbackFor("pro", ["anthropic"])).toEqual({ provider: "openai", model: "gpt-5.4-mini" });
+    expect(refineFallbackFor("pro", ["anthropic"])).toEqual({ provider: "openai", model: "gpt-6-luna" });
   });
 
   it("authorizes a fallback for a single-provider Career run", () => {
@@ -32,6 +32,6 @@ describe("refineFallbackFor", () => {
     // producing a plan-disallowed fallback.
     const fb = refineFallbackFor("pro", ["openai"]);
     expect(fb).not.toBeNull();
-    expect(fb!.model).toMatch(/mini|nano|haiku|flash|small|-lite/i);
+    expect(fb!.model).toMatch(/mini|nano|haiku|flash|small|-lite|luna/i);
   });
 });
