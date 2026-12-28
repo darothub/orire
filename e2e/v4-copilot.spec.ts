@@ -3625,6 +3625,74 @@ test.describe("v4 Copilot CV choice", () => {
     await shot("compare-after-reload");
   });
 
+  test("a reload keeps the suggestions, the CV images and what was approved or declined", async ({ page, db, e2eUser }, testInfo) => {
+    const doc = await save(db, e2eUser.id, "Northwind CV", "Northwind");
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await stubChoice(page);
+    const stored = async () => JSON.stringify((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data);
+    const records = async () => (await db.occMessage.findMany({ where: { conversation: { userId: e2eUser.id } }, orderBy: { sequence: "asc" } }))
+      .flatMap(m => m.record ? [(m.record as { kind: string }).kind] : []);
+    const card = (kind: string) => thread(page).locator(`[data-record="${kind}"]`);
+    const shot = async (name: string) => testInfo.attach(name, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await openAt(page);
+    await suggested(page).click();
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    const apply = page.getByRole("button", { name: /^Apply 1 change/ });
+    const approval = page.getByRole("region", { name: "Confirm CV changes" });
+    await apply.click();
+    const before = await stored();
+    await approval.getByRole("button", { name: "Cancel" }).click();
+    await expect(card("declined")).toContainText("Nothing was applied");
+    expect(await stored()).toBe(before);
+    await apply.click();
+    await approval.getByRole("button", { name: "Approve and update Studio" }).click();
+    await expect(card("approved").getByRole("button", { name: "Enlarge cv after" })).toBeVisible();
+    await expect.poll(records).toEqual(["suggested", "declined", "approved"]);
+    const after = await stored();
+    expect(after).toContain("latency by 41%");
+
+    await page.reload();
+    await thread(page).waitFor();
+    await page.getByRole("button", { name: /^I want|bullets/i }).first().click();
+    await expect(card("suggested").locator(".or-diff__new")).toContainText("latency by 41%");
+    await expect(card("declined")).toContainText("Nothing was applied");
+    await expect(card("declined").locator(".or-diff__new")).toContainText("latency by 41%");
+    await expect(card("approved")).toContainText("Saved in “Northwind CV”");
+    await expect(thread(page)).toContainText("shown as a record");
+    // Images are the CV as it was, not as it is now, and the record cannot change anything.
+    await card("approved").getByRole("button", { name: "Enlarge cv before" }).click();
+    await expect(card("approved").locator(".occ4-record-cv").first()).not.toContainText("latency by 41%");
+    await expect(card("approved").locator(".occ4-record-cv").last()).toContainText("latency by 41%");
+    await card("approved").getByRole("button", { name: "Shrink cv before" }).click();
+    await expect(apply).toHaveCount(0);
+    expect(await stored()).toBe(after);
+    await card("declined").scrollIntoViewIfNeeded();
+    await shot("saved-chat-declined");
+    await card("approved").scrollIntoViewIfNeeded();
+    await shot("saved-chat-approved");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await card("approved").scrollIntoViewIfNeeded();
+    await shot("saved-chat-mobile");
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Another account cannot read the images, and they go when the CV goes.
+    const revision = await db.documentRevision.findFirstOrThrow({ where: { documentId: doc.id }, orderBy: { toUpdatedAt: "desc" } });
+    const url = `/api/v4/cv-resources?id=${doc.id}&history=true&savedAt=${revision.toUpdatedAt.toISOString()}`;
+    const read = () => page.request.get(url, { headers: { "X-Orire-Actor": e2eUser.id } });
+    expect((await read()).status()).toBe(200);
+    const other = await db.user.create({ data: { email: `record-${Date.now()}@example.test` } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: null } });
+    await db.document.update({ where: { id: doc.id }, data: { userId: other.id } });
+    expect((await read()).status()).toBe(404);
+    await db.user.delete({ where: { id: other.id } });
+    await page.reload();
+    await page.getByRole("button", { name: /^I want|bullets/i }).first().click();
+    await expect(card("approved")).toContainText("that CV was deleted");
+    await card("approved").getByText("See the change").click();
+    await expect(card("approved").locator(".or-diff__new")).toContainText("latency by 41%");
+  });
+
   test("used suggestions never answer a question, and Refine always offers Refine", async ({ page, db, e2eUser }, testInfo) => {
     test.skip(!interpret, "Requires the interpreter build");
     const cv = cvFor("Northwind");

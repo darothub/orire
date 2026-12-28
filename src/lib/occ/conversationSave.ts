@@ -1,9 +1,10 @@
 import { parseResume, type CopilotResume } from "@/lib/v4/copilotResume";
 import { isWorkspaceJobRef, type WorkspaceJobRef } from "@/modules/applications/contracts";
+import { parseChatRecord, type ChatRecord } from "./chatRecord";
 import { DEFAULT_OCC_AGENT, OCC_AGENTS, type OccAgentId } from "./agents";
 
 /** `at` is when the turn was said. Turns are saved in batches, so the save time is not the same thing. */
-export type SavedOccTurn = { role: "you" | "OCC"; text: string; at?: string };
+export type SavedOccTurn = { role: "you" | "OCC"; text: string; at?: string; record?: ChatRecord };
 const isIsoTime = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v) && Number.isFinite(Date.parse(v));
 /** The stored time of a turn. A device clock that runs ahead cannot date a message in the future. */
 export const turnTime = (turn: SavedOccTurn, now = Date.now()) => new Date(turn.at ? Math.min(Date.parse(turn.at), now) : now);
@@ -32,6 +33,9 @@ export type SaveOccConversation = {
 /** One saved message. It must hold the longest request the composer accepts. */
 export const SAVED_TURN_MAX = 4000;
 export const SAVED_BATCH_MAX = 60000;
+
+const turnRecordLength = (record?: ChatRecord) => record ? JSON.stringify(record).length : 0;
+export const turnLength = (turn: SavedOccTurn) => turn.text.length + turnRecordLength(turn.record);
 
 /** Explicit transcript-only saving; document contents are intentionally excluded. */
 export function validateOccConversationSave(input: unknown): SaveOccConversation | null {
@@ -75,8 +79,10 @@ export function validateOccConversationSave(input: unknown): SaveOccConversation
     const t = turn as Record<string, unknown>;
     if ((t.role !== "you" && t.role !== "OCC") || typeof t.text !== "string" ||
       t.text.trim().length < 1 || t.text.length > SAVED_TURN_MAX || t.at !== undefined && !isIsoTime(t.at)) return null;
-    total += t.text.length;
-    turns.push({ role: t.role, text: t.text, ...(isIsoTime(t.at) ? { at: t.at } : {}) });
+    const record = t.record === undefined ? undefined : parseChatRecord(t.record);
+    if (record === null || record && t.role !== "OCC") return null;
+    total += t.text.length + turnRecordLength(record);
+    turns.push({ role: t.role, text: t.text, ...(isIsoTime(t.at) ? { at: t.at } : {}), ...(record ? { record } : {}) });
   }
   if (total > SAVED_BATCH_MAX) return null;
   return { ...(x.id ? { id: x.id as string } : {}),

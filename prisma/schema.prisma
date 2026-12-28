@@ -329,7 +329,7 @@ model OccCvVersion {
 }
 
 // User-controlled, private OCC transcript history. Full CV/JD text is NOT
-// persisted in conversation messages; attachments remain ephemeral for now.
+// persisted in conversation messages, only the wording that was suggested or decided.
 model OccApplication {
   id         String   @id @default(cuid())
   userId     String
@@ -402,6 +402,8 @@ model OccMessage {
   text           String   @db.Text
   agentId        String?
   sequence       Int
+  /// What was suggested or decided at this turn (src/lib/occ/chatRecord.ts). Changed wording only, never a whole CV.
+  record         Json?
   createdAt      DateTime @default(now())
 
   conversation OccConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)

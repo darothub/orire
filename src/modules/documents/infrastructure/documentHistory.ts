@@ -35,6 +35,11 @@ export async function listDocumentRevisions(userId: string, documentId: string, 
   return { revisions, nextCursor: rows.length > 25 ? revisions[24].toUpdatedAt.toISOString() : null };
 }
 
+/** The change that produced one saved version. Names it by time, because the client knows the version it saved. */
+export function readDocumentRevisionAt(userId: string, documentId: string, savedAt: Date) {
+  return prisma.documentRevision.findFirst({ where: { toUpdatedAt: savedAt, documentId, document: { userId } }, select: { before: true, after: true } });
+}
+
 export function readDocumentRevision(userId: string, documentId: string, revisionId: string) {
   return prisma.documentRevision.findFirst({ where: { id: revisionId, documentId, document: { userId } } });
 }
