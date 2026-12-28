@@ -3,12 +3,18 @@ import { NextResponse } from "next/server";
 import { CHAT_WINDOW_HEADER, MESSAGE_PAGE_SIZE, messageBoundary, messagePage } from "@/lib/v4/copilotHistory";
 import { prisma } from "@/lib/db/prisma";
 import { requireV4Career } from "@/lib/v4/access";
+import { parseChatRecord } from "@/lib/occ/chatRecord";
 import { validateOccCoachingSnapshot } from "@/lib/occ/coachingSnapshot";
 
 export const runtime = "nodejs";
 const send = (body: unknown, status = 200) => NextResponse.json(body, {
   status, headers: { "Cache-Control": "private, no-store" },
 });
+/** An unreadable or outdated record is dropped. The message text always stays. */
+function readable<T extends { record: unknown }>({ record, ...message }: T) {
+  const parsed = record ? parseChatRecord(record) : null;
+  return parsed ? { ...message, record: parsed } : message;
+}
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, { params }: Params) {
@@ -26,19 +32,19 @@ export async function GET(request: Request, { params }: Params) {
       select: { updatedAt: true, messages: {
         where: { sequence: { lt: boundary.before } },
         orderBy: { sequence: "desc" }, take: MESSAGE_PAGE_SIZE + 1,
-        select: { id: true, sender: true, text: true, sequence: true, createdAt: true },
+        select: { id: true, sender: true, text: true, sequence: true, createdAt: true, record: true },
       } },
     }), { isolationLevel: "RepeatableRead" });
     if (!earlier) return send({ error: "Not found" }, 404);
     if (earlier.updatedAt.getTime() !== boundary.updatedAt.getTime()) return send({ error: "Conversation changed in another session" }, 409);
     const page = messagePage(earlier.messages);
-    return send({ messages: page.messages, nextBefore: page.nextBefore });
+    return send({ messages: page.messages.map(readable), nextBefore: page.nextBefore });
   }
   const conversation = await prisma.$transaction(tx => tx.occConversation.findFirst({
     where: { id, userId: access.userId },
     select: { id: true, updatedAt: true, title: true, primaryAgent: true, usedAgents: true, cvDocumentId: true, jobDescription: true, workspaceJobId: true, workspaceJobRevision: true,
       composerMode: true, historyStart: true, draftMissing: true, temporaryJob: true,
-      messages: { orderBy: { sequence: latest ? "desc" : "asc" }, ...(latest ? { take: MESSAGE_PAGE_SIZE + 1 } : {}), select: { id: true, sender: true, text: true, sequence: true, createdAt: true } },
+      messages: { orderBy: { sequence: latest ? "desc" : "asc" }, ...(latest ? { take: MESSAGE_PAGE_SIZE + 1 } : {}), select: { id: true, sender: true, text: true, sequence: true, createdAt: true, record: true } },
       coachingSnapshots: { orderBy: { messageSequence: "asc" }, take: 40, select: { messageSequence: true, schemaVersion: true, kind: true, payload: true, consentedAt: true } },
     },
   }), { isolationLevel: "RepeatableRead" });
@@ -66,7 +72,7 @@ export async function GET(request: Request, { params }: Params) {
   const cvContext = cv ? (({ shareToken, ...fields }) => ({ ...fields, shared: !!shareToken, updatedAt: fields.updatedAt.toISOString() }))(cv) : null;
   const page = latest ? messagePage(rest.messages) : null;
   return send({
-    conversation: { ...rest, messages: page?.messages ?? rest.messages, coachingSnapshots: snapshots },
+    conversation: { ...rest, messages: (page?.messages ?? rest.messages).map(readable), coachingSnapshots: snapshots },
     ...(page ? { window: { start: page.start, total: page.total, nextBefore: page.nextBefore } } : {}),
     context: { jobDescription, cvDocumentId, cv: cvContext, ...(workspaceJobRef ? { workspaceJobRef, workspaceApplicationId } : {}) },
   });

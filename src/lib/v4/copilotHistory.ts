@@ -1,3 +1,5 @@
+import type { ChatRecord } from "@/lib/occ/chatRecord";
+
 export const HISTORY_PAGE_SIZE = 50;
 
 type ChatKey = { updatedAt: Date; id: string };
@@ -17,7 +19,7 @@ export function historyBoundary(cursor: string) {
 export const MESSAGE_PAGE_SIZE = 40;
 export const CHAT_WINDOW_HEADER = "X-Orire-Chat-Window";
 
-export type SavedMessage = { sequence: number; sender: string; text: string; createdAt?: string };
+export type SavedMessage = { sequence: number; sender: string; text: string; createdAt?: string; record?: ChatRecord };
 
 // The query requests one extra row to establish whether older messages exist.
 export function messagePage<T extends { sequence: number }>(descending: T[]) {

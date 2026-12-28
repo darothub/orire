@@ -1,4 +1,4 @@
-import { SAVED_BATCH_MAX, SAVED_TURN_MAX, type SavedOccTurn, type OccChatContext } from "@/lib/occ/conversationSave";
+import { SAVED_BATCH_MAX, SAVED_TURN_MAX, turnLength, type SavedOccTurn, type OccChatContext } from "@/lib/occ/conversationSave";
 import type { CopilotResume } from "./copilotResume";
 
 type Snapshot = {
@@ -29,7 +29,8 @@ export function encodeChatSave(snapshot: Snapshot, turns: SavedOccTurn[], start:
       turns: turns.slice(offset, offset + count),
       resume: { ...snapshot.resume, historyStart: Math.min(snapshot.resume.historyStart, end) },
     });
-    if (encoder.encode(body).byteLength <= 80000) return { body, end };
+    const length = turns.slice(offset, offset + count).reduce((n, t) => n + turnLength(t), 0);
+    if (length <= SAVED_BATCH_MAX && encoder.encode(body).byteLength <= 80000) return { body, end };
     if (count < 2) throw new Error("Chat context exceeds save limit");
     count = Math.floor(count / 2);
   }

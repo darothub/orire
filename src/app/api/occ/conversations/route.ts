@@ -30,7 +30,7 @@ export async function GET(request: Request) {
   return send({ conversations, nextCursor });
 }
 
-/** The transcript, plus (v4) a reference to the CV version and the job description the chat used. CV text is never stored here. */
+/** The transcript, plus (v4) a reference to the CV version and the job description the chat used. A turn may carry the wording that was suggested or decided, never a whole CV. */
 export async function POST(request: Request) {
   const access = await requireV4Career();
   if (!access || !expectedActorMatches(request, access.userId)) return send({ error: "Not available" }, 403);
@@ -115,7 +115,7 @@ export async function POST(request: Request) {
           select: { id: true, updatedAt: true },
         });
         if (additions.length) await tx.occMessage.createMany({ data: additions.map((t, i) => ({
-          conversationId: existing.id, sender: t.role, text: t.text, createdAt: turnTime(t),
+          conversationId: existing.id, sender: t.role, text: t.text, createdAt: turnTime(t), ...(t.record ? { record: t.record } : {}),
           sequence: offset + i, agentId: t.role === "OCC" ? data.primaryAgent : null,
         })) });
         if (data.appendKey && appendHash) await tx.occConversationAppendReceipt.create({
@@ -149,7 +149,7 @@ export async function POST(request: Request) {
         data: { userId: access.userId, title: data.title, primaryAgent: data.primaryAgent,
           usedAgents: data.usedAgents, ...contextData,
           messages: { create: data.turns.map((t, i) => ({
-            sender: t.role, text: t.text, sequence: i, createdAt: turnTime(t),
+            sender: t.role, text: t.text, sequence: i, createdAt: turnTime(t), ...(t.record ? { record: t.record } : {}),
             agentId: t.role === "OCC" ? data.primaryAgent : null,
           })) },
         }, select: { id: true, updatedAt: true },

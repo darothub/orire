@@ -37,6 +37,8 @@ import { startGuidedEdit, guidedReply, resolveGuidedChoice, planMultiEdit, type 
 import type { CvEdit } from "@/lib/v4/structuredCvEdit";
 import { Occ4GuidedEdit } from "./Occ4GuidedEdit";
 import { editRequest, sections, selectedDraft, selectedCvEdit, versionChanges, type Proposals, type Selection } from "@/lib/v4/copilotEdits";
+import { Occ4Record } from "./Occ4Record";
+import { adviceChanges, chatRecord, recordChanges, type ChatRecord } from "@/lib/occ/chatRecord";
 import { ComparisonBody, DraftSaved, LiveDraft, VersionDiff, type SavedDoc } from "./Occ4Versions";
 import { exportCVtoPDF } from "@/lib/export/pdf";
 import { exportCVtoDocx } from "@/lib/export/docx";
@@ -232,7 +234,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   const [studioId, setStudioId] = useState<string | null | undefined>();
   const linkedCv = studioReady && studioId !== undefined && studioId === (studioBinding?.id ?? null);
   const [linkedJob, setLinkedJob] = useState(false);
-  const [confirmation, setConfirmation] = useState<{ before: CVData; after: CVData; studio?: boolean; template?: string; edit?: CvEdit; restore?: { preview: RevisionPreview; active: boolean } } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ before: CVData; after: CVData; studio?: boolean; template?: string; edit?: CvEdit; restore?: { preview: RevisionPreview; active: boolean }; skipped?: string[] } | null>(null);
   // Only edits belonging to the very same review can be approved in sequence.
   const reviewSources = useRef(new WeakMap<CVData, Proposals>());
   const [description, setDescription] = useState("");
@@ -664,13 +666,13 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       const data = await r.json();
       if (deletedBackendIds.current.has(backendId)) return;
       if (typeof data.conversation?.updatedAt !== "string") throw new Error("Missing conversation version");
-      const msgs: { sender: string; text: string; createdAt?: string }[] = Array.isArray(data.conversation?.messages) ? data.conversation.messages : [];
+      const msgs: { sender: string; text: string; createdAt?: string; record?: ChatRecord }[] = Array.isArray(data.conversation?.messages) ? data.conversation.messages : [];
       const start = data.window?.start ?? 0;
       const total = data.window?.total ?? msgs.length;
       setSequenceOffset(start);
       setHistoryBefore(data.window?.nextBefore ?? null);
       savedVersions.current.set(backendId, { updatedAt: data.conversation.updatedAt, count: total });
-      setTranscript(msgs.map((m) => ({ role: m.sender === "you" ? "you" : "OCC", text: m.text })));
+      setTranscript(msgs.map((m) => ({ role: m.sender === "you" ? "you" : "OCC", text: m.text, ...(m.record ? { record: m.record } : {}) })));
       // Bring back what the chat was about: the saved CV version and the job description.
       const ctx = data.context as { jobDescription?: string | null; cvDocumentId?: string | null; cv?: SavedDoc | null; workspaceJobRef?: WorkspaceJobRef | null; workspaceApplicationId?: string | null } | undefined;
       const job = typeof ctx?.jobDescription === "string" && ctx.jobDescription.trim().length >= 30 ? ctx.jobDescription : "";
@@ -696,12 +698,13 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
           </ChatMessage>,
           m.sender === "you" ? "you" : "OCC", m.createdAt ? Date.parse(m.createdAt) : undefined,
         );
+        if (m.record) push(<CardRow><Occ4Record record={m.record} /></CardRow>, "OCC", m.createdAt ? Date.parse(m.createdAt) : undefined);
       }
       push(<ChatMessage role="bot">
         {restoredNote(!!doc, !!job, deleted, doc?.title)}
         {restored.draftMissing && " Your unsaved CV was temporary. Attach it again or choose a saved version."}
         {restored.temporaryJob && " The job description was temporary. Add it again for a targeted response."}
-        {" Interactive result cards, pending requests and unsaved edits are not restored. No AI request was repeated."}
+        {" Earlier suggestions and your decisions are shown as a record. Changes still waiting for approval and unsaved edits are not restored, so ask again to continue. No AI request was repeated."}
       </ChatMessage>);
     } catch {
       setLoadFailed(true);
@@ -880,13 +883,44 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   }
   // Keep a text transcript (you/OCC turns) for persistence — alongside the rich
   // card messages. The save writer applies the limits per request.
-  const logTurn = (role: "you" | "OCC", text: string) => {
+  const logTurn = (role: "you" | "OCC", text: string, record?: ChatRecord) => {
     const at = messageTime();
     setConversations(cs => cs.map(c => c.id === activeId ? { ...c, at, ...(c.saveError ? { saveError: false } : {}) } : c));
-    setTranscript(t => [...t, { role, text: text.slice(0, SAVED_TURN_MAX), at: new Date(at).toISOString() }]);
+    setTranscript(t => [...t, { role, text: text.slice(0, SAVED_TURN_MAX), at: new Date(at).toISOString(), ...(record ? { record } : {}) }]);
   };
+  /** Keep what a card showed. It belongs to the message that introduced the card, unless that one is already saved. */
+  function keepCard(record: ChatRecord, text = record.title) {
+    const at = new Date(messageTime()).toISOString();
+    const writer = writers.current.get(activeId);
+    const sent = Math.max(savedVersions.current.get(writer?.backendId ?? activeBackendId ?? "")?.count ?? 0, writer?.pending?.end ?? 0);
+    setTranscript(turns => {
+      const last = turns.at(-1);
+      return last?.role === "OCC" && !last.record && sequenceOffset + turns.length > sent
+        ? [...turns.slice(0, -1), { ...last, record }] : [...turns, { role: "OCC", text, at, record }];
+    });
+  }
   const sayUser = (text: string) => { logTurn("you", text); push(<ChatMessage role="user" avatar="You">{text}</ChatMessage>, "you"); };
-  const sayBot = (text: string) => { logTurn("OCC", text); push(<ChatMessage role="bot">{text}</ChatMessage>); };
+  const sayBot = (text: string, record?: ChatRecord) => {
+    logTurn("OCC", text, record);
+    push(<ChatMessage role="bot">{text}</ChatMessage>);
+    if (record) push(<CardRow><Occ4Record record={record} /></CardRow>);
+  };
+  /** The user's decision on a set of changes, with the wording, so it can still be read after a reload. */
+  function decision(kind: "approved" | "declined" | "undone" | "redone", c: Pick<NonNullable<typeof confirmation>, "before" | "after" | "edit" | "skipped">, saved?: CvResource): ChatRecord | undefined {
+    const changes = recordChanges(c.before, c.after, c.edit);
+    if (!changes.length && !saved) return undefined;
+    const count = changes.length === 1 ? "1 change" : `${changes.length} changes`;
+    const title = { approved: `You approved ${count}`, declined: `You declined ${count}`, undone: "You undid the last change", redone: "You redid the last change" }[kind];
+    return chatRecord({ kind, title: changes.length ? title : "You approved a template change", changes, skipped: c.skipped,
+      status: kind === "declined" ? "Nothing was applied." : saved ? `Saved in “${saved.title}”.` : "In this chat’s draft. Not saved to a CV yet.",
+      ...(saved ? { cv: { id: saved.id, savedAt: saved.updatedAt } } : {}) });
+  }
+  function declineConfirmation(text = "You declined these changes. Your CV is unchanged.") {
+    const record = confirmation ? decision("declined", confirmation) : undefined;
+    if (task) clearIntent();
+    setConfirmation(null);
+    sayBot(text, record);
+  }
 
   function ensureContext(intent: Intent, text: string): boolean {
     const required = missingDocument(intent, cvReady, roleReady);
@@ -952,6 +986,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       setProposals(result);
       if (multi) setPreviewOpen(false);
       else remember("refine", guidance, JSON.stringify(changes.map(c => ({ field: c.label, wording: c.after }))));
+      keepCard(chatRecord({ kind: "suggested", title: `Suggested edits · ${changes.length}`, changes: changes.map(c => ({ label: c.label, before: c.before.join("\n"), after: c.after.join("\n"), note: c.why })) }));
       push(<CardRow><Occ4Refine exclusions={result.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} before={before} targeted={!multi && !chosen && roleReady} changes={changes} edit={edit}
         onApply={rejected => approve(result, changes.flatMap((c, i) => rejected.has(c.id) ? [] : [i + 1]))} /></CardRow>);
       if (sharesStudio(false) && before === useCVStore.getState().cv) {
@@ -1091,16 +1126,24 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     return selectedDraft({ ...source, before: current }, picks);
   }
 
+  /** Refine applies its card once, so anything not picked was declined. A review is applied one suggestion at a time. */
+  function leftOut(source: Proposals, picks: Selection): string[] | undefined {
+    if (source.kind !== "refine") return undefined;
+    return source.changes.filter((_, i) => source.skipped?.has(i + 1) || picks !== "all" && !picks.includes(i + 1)).map(c => c.label);
+  }
+
   function approve(source: Proposals, picks: Selection) {
     const current = liveDraftRef.current;
     const next = prepareEdit(source, picks);
     if (!next || !current || outdated(false)) return false;
+    const step = { before: current, after: next, edit: selectedCvEdit(source, picks) ?? undefined, skipped: leftOut(source, picks) };
     if (linkedCv) {
       setPreviewOpen(false);
-      setConfirmation({ before: current, after: next, studio: true, edit: selectedCvEdit(source, picks) ?? undefined });
+      setConfirmation({ ...step, studio: true });
       return true;
     }
     if (!commitEdit(current, next)) return false;
+    sayBot("Approved changes are in this chat’s draft. Your saved CVs are unchanged.", decision("approved", step));
     if (source.kind === "review") reviewSources.current.set(next, source);
     return true;
   }
@@ -1125,7 +1168,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     replaceDraft(prior.draft, prior.cv, prior.docId);
     setEditMode(false);
     setPreviewOpen(true);
-    sayBot(direction === "undo" ? "Undid the last edit. Saved versions are unchanged." : "Redid the last edit. Saved versions are unchanged.");
+    sayBot(direction === "undo" ? "Undid the last edit. Saved versions are unchanged." : "Redid the last edit. Saved versions are unchanged.",
+      decision(direction === "undo" ? "undone" : "redone", { before: draft, after: prior.draft }));
   }
 
   async function requestRestore(command: RevisionCommand) {
@@ -1214,7 +1258,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       }
       const action = preview.direction === "undo" ? "Undid" : "Redid";
       sayBot(active && !unchanged ? action + " the saved change. Studio changed while saving, so its local edits were preserved. Reopen the saved CV before continuing."
-        : action + " the last saved change to your CV.");
+        : action + " the last saved change to your CV.",
+        decision(preview.direction === "undo" ? "undone" : "redone", { before: preview.before.data, after: preview.after.data }, result.resource));
     } catch {
       if (currentScope(scope)) {
         if (active) useSyncStore.getState().setStatus("error");
@@ -1269,6 +1314,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     const { title, diff, status } = found;
     if (!diff) return sayBot(status);
     setPreviewOpen(false);
+    logTurn("OCC", `${title}. ${status}`, chatRecord({ kind: "compared", title, status, changes: recordChanges(diff.before, diff.after, diff.edit) }));
     push(<CardRow><CopilotCard title={title} icon={<Spark />}><ComparisonBody diff={diff} status={status} /></CopilotCard></CardRow>);
   }
   /** Asked for on the CV panel: show it there, so the CV, its save state and its buttons stay in view. */
@@ -1299,7 +1345,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     if (!after) return sayBot("I couldn’t apply that selection safely. Choose numbers with distinct, supported rewrites. No changes were made.");
     setEditMode(false);
     setPreviewOpen(false);
-    setConfirmation({ before: draft, after, studio: linkedCv, edit: selectedCvEdit(proposals, picks) ?? undefined });
+    setConfirmation({ before: draft, after, studio: linkedCv, edit: selectedCvEdit(proposals, picks) ?? undefined, skipped: leftOut(proposals, picks) });
   }
 
   async function applyConfirmation() {
@@ -1318,7 +1364,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     if (restore) return applyRestore(restore, studio);
     if (!linked) {
       if (!commitEdit(before, after)) return sayBot("Your draft has changed. Request the edits again.");
-      else if (proposals?.kind === "review") reviewSources.current.set(after, proposals);
+      if (proposals?.kind === "review") reviewSources.current.set(after, proposals);
+      sayBot("Approved changes are in this chat’s draft. Your saved CVs are unchanged.", decision("approved", confirmation));
       if (task?.proposal === after && task.request?.then) setOffer({ tool: task.request.then, text: task.turns[0] });
       return;
     }
@@ -1348,7 +1395,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         setStudioId(result.resource.id);
         if (proposals?.kind === "review") reviewSources.current.set(result.resource.data, proposals);
         useStudioResults.getState().setLanded({ cv: result.resource.data, texts: changedText(before, result.resource.data) });
-        sayBot("Approved changes applied to your Studio CV.");
+        sayBot("Approved changes applied to your Studio CV.", decision("approved", confirmation, result.resource));
         // The Refine screen has nothing left to decide, so go back to the CV with the changes in it.
         if (surface.current.pathname === V4_REFINE_HREF) showInStudio(V4_STUDIO_HREF, V4_REFINE_HREF);
         if (task?.proposal === after && task.request?.then) setOffer({ tool: task.request.then, text: task.turns[0] });
@@ -1357,7 +1404,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         setStudioId(undefined);
         setResource(result.resource);
         void useLibraryStore.getState().refreshFromCloud();
-        sayBot("Approved changes were saved. You also edited the CV in Studio while they were saving, and those edits are not saved yet. Choose which version to keep in Studio.");
+        sayBot("Approved changes were saved. You also edited the CV in Studio while they were saving, and those edits are not saved yet. Choose which version to keep in Studio.", decision("approved", confirmation, result.resource));
       }
     } catch {
       if (currentScope(scope)) {
@@ -1378,6 +1425,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       const result: Proposals | null = draft ? { kind: "review", skipped: new Set(), before: draft, advice } : null;
       setProposals(result);
       remember("review", guidance, JSON.stringify(advice));
+      keepCard(chatRecord({ kind: "suggested", title: "CV review", status: advice.summary, changes: adviceChanges(advice) }));
       push(<CardRow>
         <Occ4Review exclusions={result?.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} advice={advice} draft={draft} onApply={picks => !!result && approve(result, picks)} />
         <div className="occ4-chiprow">
@@ -1651,6 +1699,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       const proposal: Proposals = { kind: "refine", skipped: new Set(), before: draft, after: result.preview.cv, changes };
       setProposals(proposal);
       remember("refine", undefined, JSON.stringify(changes.map(change => ({ field: change.label, wording: change.after }))));
+      keepCard(chatRecord({ kind: "suggested", title: `Tone rewrite · ${changes.length}`, changes: changes.map(c => ({ label: c.label, before: c.before.join("\n"), after: c.after.join("\n") })) }));
       push(<CardRow><Occ4Refine voice exclusions={proposal.skipped} onToggle={(n, skip) => toggleExclusion(proposal, n, skip)}
         before={draft} changes={changes} onApply={rejected => !outdated() && approve(proposal, changes.flatMap((change, i) => rejected.has(change.id) ? [] : [i + 1]))} /></CardRow>);
     } finally { setRunning(false); }
@@ -2078,7 +2127,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       adoptStudioResource(result.resource);
       linkStudioCv(result.resource.title);
       setEditMode(false); setPreviewOpen(false);
-      sayBot(`“${result.resource.title}” is now the active CV here and in CV Studio.`);
+      sayBot(`“${result.resource.title}” is now the active CV here and in CV Studio.`,
+        chatRecord({ kind: "cv", title: result.resource.title, changes: [], cv: { id: result.resource.id } }));
       setPending(p => p && ({ ...p, chooseCv: false }));
     } catch {
       if (same()) sayBot("Couldn't open that CV. Nothing was changed. Please try again.");
@@ -2319,6 +2369,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     }
     if (answering && (result.transition === "cancel" || result.transition === "pause" || result.kind === "edit" || result.kind === "tool")) exitPractice();
     if (result.transition === "cancel") {
+      if (confirmation) return declineConfirmation("Cancelled. Nothing was changed.");
       clearIntent();
       return sayBot("Cancelled. Nothing was changed.");
     }
@@ -2769,10 +2820,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   const DraftTemplate = draft ? getTemplate(templateId).Component : null;
 
   const timeline: { key: string; node: ReactNode; at?: number; from: Msg["from"] }[] = [
-    ...earlier.map(m => ({
+    ...earlier.flatMap(m => [{
       key: `earlier-${m.sequence}`, at: m.createdAt ? Date.parse(m.createdAt) : undefined, from: m.sender === "you" ? "you" as const : "OCC" as const,
       node: <ChatMessage role={m.sender === "you" ? "user" : "bot"} avatar={m.sender === "you" ? "You" : undefined}>{m.text}</ChatMessage>,
-    })),
+    }, ...(m.record ? [{ key: `earlier-${m.sequence}-card`, at: m.createdAt ? Date.parse(m.createdAt) : undefined, from: "OCC" as const, node: <CardRow><Occ4Record record={m.record} /></CardRow> }] : [])]),
     ...messages.map(m => ({ ...m, key: String(m.id) })),
   ];
   const panel = (
@@ -2885,7 +2936,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
               {confirmation.template && <p>Template: {templateId} → {confirmation.template}</p>}
               {confirmation.restore ? <small>Approval restores the exact saved content and updates this CV, including any shared link.</small> : confirmation.studio && <small>Approval updates Studio, including any shared link to this CV.</small>}
               <div className="occ4-context-actions">
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => task ? clearIntent() : setConfirmation(null)}>Cancel</Button>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => declineConfirmation()}>Cancel</Button>
                 <Button variant="primary" size="sm" disabled={busy || loadFailed || (!!confirmation.studio || !!confirmation.restore?.active) && studioSaving} onClick={applyConfirmation}>
                   {confirmation.restore ? confirmation.restore.preview.direction === "undo" ? "Approve undo" : "Approve redo" : confirmation.studio ? "Approve and update Studio" : "Apply to draft"}
                 </Button>

@@ -29,6 +29,12 @@ export async function GET(request: Request) {
     if (!id || request.headers.get("x-orire-actor") !== actor.userId) return send({ error: "Not available" }, 403);
     const revisionId = params.get("revisionId");
     const cursor = params.get("before");
+    const savedAt = params.get("savedAt");
+    if (savedAt !== null) {
+      if (savedAt.length > 40 || !Number.isFinite(Date.parse(savedAt)) || revisionId || cursor) return invalid();
+      const change = await documents.readDocumentRevisionAt(actor.userId, id, new Date(savedAt));
+      return change ? send({ change }) : send({ error: "Not found" }, 404);
+    }
     if (revisionId !== null && (!revisionId || revisionId.length > 100) || cursor !== null && (cursor.length > 40 || !Number.isFinite(Date.parse(cursor))) || revisionId && cursor) return invalid();
     if (revisionId) {
       const revision = await documents.readDocumentRevision(actor.userId, id, revisionId);
