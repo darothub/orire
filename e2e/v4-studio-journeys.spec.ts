@@ -334,6 +334,9 @@ test.describe("CV Studio journeys", () => {
     await expect(main.getByRole("heading", { name: "2 changes proposed" })).toBeVisible();
     await expect(thread(page).getByText("Not in your CV: 97. New claim: “Led”.")).toBeVisible();
     await expect(thread(page).getByRole("button", { name: "Apply 1 change" })).toBeVisible();
+    // The saved chat keeps the warning, so reopening it never shows the claim as an ordinary suggestion.
+    await expect.poll(async () => JSON.stringify((await db.occMessage.findMany({ where: { conversation: { userId: e2eUser.id } }, select: { record: true } }))))
+      .toContain("Check this claim. Not in your CV: 97.");
     const flagged = main.locator(".v4-change").filter({ hasText: claim });
     await expect(flagged).toContainText("Skipped until you accept it.");
     await expect(main.getByRole("button", { name: "Accept all" })).toBeDisabled();

@@ -988,7 +988,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       setProposals(result);
       if (multi) setPreviewOpen(false);
       else remember("refine", guidance, JSON.stringify(changes.map(c => ({ field: c.label, wording: c.after }))));
-      keepCard(chatRecord({ kind: "suggested", title: `Suggested edits · ${changes.length}`, changes: changes.map(c => ({ label: c.label, before: c.before.join("\n"), after: c.after.join("\n"), note: c.why })) }));
+      keepCard(chatRecord({ kind: "suggested", title: `Suggested edits · ${changes.length}`, changes: changes.map(c => ({ label: c.label, before: c.before.join("\n"), after: c.after.join("\n"), note: c.flags ? `Check this claim. ${c.flags.join(" ")}` : c.why })) }));
       push(<CardRow><Occ4Refine exclusions={result.skipped} onToggle={(n, skip) => toggleExclusion(result, n, skip)} before={before} targeted={!multi && !chosen && roleReady} changes={changes} edit={edit}
         onApply={rejected => approve(result, changes.flatMap((c, i) => rejected.has(c.id) ? [] : [i + 1]))} /></CardRow>);
       if (sharesStudio(false) && before === useCVStore.getState().cv) {
