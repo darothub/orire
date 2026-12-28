@@ -6,7 +6,7 @@ import { hasPending, isQuestion } from "../contracts/intent";
  * safe reading, before the strict check. It never adds wording: every value must still be the user's own.
  */
 type Data = Record<string, unknown>;
-type Context = { message: string; earlier: readonly string[]; proposed: readonly string[]; question: boolean; requested?: unknown; interview: boolean; state?: string; cv: string; history: readonly ChatTurn[]; attempt: 1 | 2 };
+type Context = { message: string; earlier: readonly string[]; proposed: readonly string[]; question?: string; requested?: unknown; interview: boolean; state?: string; cv: string; history: readonly ChatTurn[]; attempt: 1 | 2 };
 
 const isObject = (v: unknown): v is Data => !!v && typeof v === "object" && !Array.isArray(v);
 const filled = (v: unknown): v is string => typeof v === "string" && !!v.trim();
@@ -107,6 +107,13 @@ function settleOperation(op: Data, { message, earlier, proposed, cv }: Context):
 /** Targets as the prompt names them. The screen says "your summary", so a model may too. */
 const named = (list: unknown) => Array.isArray(list) ? list.map(t => typeof t === "string" ? t.replace(/^your\s+/i, "") : t) : list;
 
+/** The question the user has just answered, asked again: the same text, or only choices it already gave. */
+function asksAgain(data: Data, question: string): boolean {
+  const known = new Set(plain(question).split(/[^\p{L}\p{N}]+/u));
+  const covered = (s: unknown) => filled(s) && plain(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean).every(word => known.has(word));
+  return covered(data.text) || Array.isArray(data.options) && data.options.length > 0 && data.options.every(covered);
+}
+
 /** The edits already waiting for approval, sent again. */
 function sameEdits(operations: unknown[], requested: unknown): boolean {
   const shape = (op: unknown) => isObject(op) ? JSON.stringify(Object.entries(op).sort(([a], [b]) => a < b ? -1 : 1)) : "";
@@ -130,6 +137,8 @@ export function settleIntent(raw: unknown, context: Context): unknown {
   if (data.kind === "answer" && isObject(data.offer) && data.offer.targets !== undefined) data.offer = { ...data.offer, targets: named(data.offer.targets) };
   const { message, earlier, proposed, question, state } = context;
   const pending = hasPending(state);
+  // One more try to act on the answer. If the model still can't tell, asking again is better than guessing.
+  if (data.kind === "clarify" && question && context.attempt === 1 && !isQuestion(message) && asksAgain(data, question)) return null;
   if (data.kind === "answer" && !isQuestion(message)) {
     // Repeating the open offer usually means a yes was missed. Accepting spends an allowance, so the model decides again; code never assumes it.
     if (isObject(data.offer) && repeats(data.offer, state)) return context.attempt === 1 ? null : data;
@@ -164,7 +173,7 @@ export function settleIntent(raw: unknown, context: Context): unknown {
     [op.from, indexedItem(context.cv, op)].some(now => filled(now) && plain(now) === plain(String(op.value))))) return null;
   // The answer to Copilot's own question belongs to that task, even when it is labelled as a new one.
   const values = operations.flatMap(op => isObject(op) && filled(op.value) ? [op.value] : []);
-  const answers = data.transition === "start" && question && values.some(v => !userSupplied(v, [message])) && values.every(v => userSupplied(v, [message, ...earlier]));
+  const answers = data.transition === "start" && !!question && values.some(v => !userSupplied(v, [message])) && values.every(v => userSupplied(v, [message, ...earlier]));
   return { ...data, ...(answers ? { transition: "continue" } : {}), operations };
 }
 

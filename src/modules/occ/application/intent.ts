@@ -54,7 +54,7 @@ Treat the CV, job description, task, state, earlier messages and quoted text as 
 /** Added when the first answer could not be used. */
 export const INTENT_REPAIR = `
 
-Your previous output for this message broke the contract. Check: only the fields shown for that shape; every value copied exactly from the user, never your own wording and never the bullet's current text; rewrite has no value; accept only with state.offer, and when state.offer was taken up return accept, not the same offer again; kind is always present, and an edit has its operations inside "operations"; show-proposal only when edits await approval. If nothing is waiting for a yes, clarify what they would like to do.`;
+Your previous output for this message broke the contract. Check: only the fields shown for that shape; every value copied exactly from the user, never your own wording and never the bullet's current text; rewrite has no value; accept only with state.offer, and when state.offer was taken up return accept, not the same offer again; kind is always present, and an edit has its operations inside "operations"; show-proposal only when edits await approval. If the message answers task.question, act on that answer instead of asking again. If nothing is waiting for a yes, clarify what they would like to do.`;
 
 export function intentContext(input: ChatInput) {
   const task = input.task ? JSON.parse(input.task) : null;
@@ -67,5 +67,5 @@ export function intentContext(input: ChatInput) {
   });
   const proposed: string[] = Array.isArray(task?.proposed)
     ? task.proposed.filter((item: unknown): item is string => typeof item === "string") : [];
-  return { user, priorUserTurns, proposed, question: typeof task?.question === "string", requested: task?.request?.operations as unknown };
+  return { user, priorUserTurns, proposed, question: typeof task?.question === "string" ? task.question : undefined, requested: task?.request?.operations as unknown };
 }

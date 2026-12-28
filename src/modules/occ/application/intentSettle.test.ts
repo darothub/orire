@@ -142,3 +142,21 @@ it("replays the third live run", async () => {
   expect((await run("start with the summary", { kind: "accept", transition: "continue", targets: ["your summary"] }, { state })).result)
     .toEqual({ ok: true, reply: { kind: "accept", transition: "continue", targets: ["summary"] } });
 });
+
+it("tries once more before repeating a question the user has answered", async () => {
+  const open = JSON.stringify({ turns: ["Improve the second bulletin under Northwind to capture it as supporting millions of user"],
+    question: "For Northwind bullet 2, should I keep 1000 users or replace it with millions of users?" });
+  const again = { kind: "clarify", transition: "continue", text: "Which version should I use for Northwind bullet 2?", options: ["keep 1000 users", "replace with millions of users"] };
+  const act = { kind: "edit", transition: "continue", operations: [{ ...target, position: 2, action: "replace", from: "1000 users", value: "millions of users" }] };
+  const ask = async (message: string, ...replies: object[]) => {
+    const generate = vi.fn();
+    for (const reply of replies) generate.mockResolvedValueOnce(JSON.stringify(reply));
+    const result = await executeChat({ interpreter: true, message, cv, description: "", history: [], task: open }, { generate });
+    return { reply: result.ok && result.reply, calls: generate.mock.calls.length };
+  };
+  expect(await ask("Replace it", again, act)).toEqual({ reply: act, calls: 2 });
+  expect(await ask("Hmm", again, again)).toEqual({ reply: again, calls: 2 });
+  // A new question about something else is asked straight away.
+  const other = { ...again, text: "Which Northwind role?", options: ["Engineer", "Lead"] };
+  expect(await ask("Replace it", other)).toEqual({ reply: other, calls: 1 });
+});
