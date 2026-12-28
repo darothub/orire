@@ -162,7 +162,9 @@ export function planIntent(cv: CVData, request: EditRequest, turns: string[], pr
         const number = /\b(?:bullet(?:\s+point|in)?|achievement)\s*#?\s*(\d+)\b/i.exec(turns.at(-1) ?? "");
         if (number && Number(number[1]) !== index + 1) return unclear;
         const pasted = all.flatMap(r => r.items.filter(s => s.length >= 20 && key(text).includes(key(s))));
-        if (pasted.length && !pasted.includes(item)) return unclear;
+        if (pasted.length && !pasted.includes(item)) {
+          return { error: `The wording you pasted is “${pasted[0]}”, but ${row.name} ${section === "skills" ? "item" : "bullet"} ${index + 1} says “${item}”. Which one should I edit? Nothing changed.` };
+        }
       }
       const target = { kind: "list-item" as const, ...list, entryId: row.id, index, expectedValue: item };
       if (action === "remove") { steps.push({ edit: { ...target, action } }); continue; }

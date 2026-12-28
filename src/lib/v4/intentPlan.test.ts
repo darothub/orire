@@ -149,3 +149,11 @@ describe("conversation topic", () => {
     expect(planIntent(cv, bullet({ role: "Lead" }), ["Shorten Northwind bullet 2", "Lead"])).toHaveProperty("plan");
   });
 });
+
+it("names both bullets when the number and the pasted wording disagree, and edits neither", () => {
+  const cv = blankCV();
+  cv.experience = [{ id: "a", company: "Northwind", role: "Engineer", highlights: ["Built weekly sales reports.", "Led the design reviews."] }];
+  const result = planIntent(cv, { transition: "start", kind: "edit", operations: [{ section: "experience", name: "Northwind", position: 2, action: "rewrite" }] },
+    ["Shorten Northwind bullet 2: Built weekly sales reports."]);
+  expect(result).toEqual({ error: expect.stringMatching(/Built weekly sales reports.*Led the design reviews.*Nothing changed/) });
+});

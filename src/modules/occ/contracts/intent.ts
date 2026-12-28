@@ -75,9 +75,9 @@ function validOffer(value: unknown): value is IntentOffer {
 }
 
 /** Whether something is waiting that "yes" could refer to. */
-export function hasPending(state?: string): { offer: boolean; any: boolean } {
+export function hasPending(state?: string): { offer: boolean; approval: boolean; any: boolean } {
   const s = state ? JSON.parse(state) : null;
-  return { offer: !!s?.offer, any: !!(s?.offer || s?.awaitingApproval || openSuggestions(state).length) };
+  return { offer: !!s?.offer, approval: !!s?.awaitingApproval, any: !!(s?.offer || s?.awaitingApproval || openSuggestions(state).length) };
 }
 
 /** The numbers of the suggestions on screen, from the request's state. */
@@ -89,10 +89,11 @@ export function openSuggestions(state?: string): number[] {
 /** Fail closed: no prose fallback, stripping unknown fields, or partial batches. */
 export function parseIntentResult(
   content: string, message: string, priorUserTurns: readonly string[] = [], proposed: readonly string[] = [], known = "", open?: readonly number[],
-  pending?: { offer: boolean; any: boolean },
+  pending?: { offer: boolean; any: boolean }, settle?: (data: unknown) => unknown,
 ): IntentResult | null {
   let data: unknown;
   try { data = JSON.parse(content); } catch { return null; }
+  if (settle) data = settle(data);
   if (!record(data) || !oneOf(data.transition, INTENT_TRANSITIONS)) return null;
   const { transition, kind } = data;
   if (transition === "cancel" && kind !== "answer") return null;
