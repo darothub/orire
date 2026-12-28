@@ -72,3 +72,52 @@ it("logs the shape of a refused reply without any wording", () => {
   expect(shape).toBe("edit start kind,transition,operations,? replace:experience(section,name,position,action,value)");
   expect(replyShape("Secret prose")).toBe("not-json");
 });
+
+it("replays the refused edits of the second live run", async () => {
+  const bare = { action: "rewrite", section: "experience", name: "Northwind", position: 2 };
+  expect(await operation("Make the second bullet shorter", bare)).toEqual({ ...bare, transition: "start" });
+  // With edits already proposed, a bare operation could be a new goal or a correction, so it isn't guessed.
+  expect(await operation("Make the second bullet shorter", bare, { task })).toEqual({ ok: false, reason: "invalid-reply" });
+  const users = { action: "replace", section: "experience", name: "Northwind", position: 2, from: "1000 users", value: "millions of users" };
+  const open = JSON.stringify({ turns: ["Improve the second bulletin under Northwind to capture it as supporting millions of user"], question: "Keep 1000 users or replace it?" });
+  for (const reply of [{ kind: "continue", transition: "continue", operations: [users] }, { transition: "continue", operations: [users] }]) {
+    expect(await operation("Replace it", reply, { task: open })).toEqual({ ...users, transition: "continue" });
+  }
+  for (const reply of [{ ...edit({ action: "replace", from: "310 ms", value: "31%" }, "correct"), then: "start" },
+    { transition: "correct", operations: [{ ...target, action: "replace", from: "Reduced latency by 27%", value: "31%" }] }]) {
+    expect(await operation("Sorry, that should be 31%", reply, { task })).toEqual({ ...target, action: "replace", from: "27%", value: "31%", transition: "correct" });
+  }
+});
+it("never guesses which figure is wrong, or starts a cancelled edit", async () => {
+  const two = JSON.stringify({ turns: ["x"], proposed: ["Cut latency by 27% and cost by 12%."] });
+  const reply = edit({ action: "replace", from: "310 ms", value: "31%" }, "correct");
+  expect(await operation("Sorry, that should be 31%", reply, { task: two })).toEqual({ ok: false, reason: "invalid-reply" });
+  expect(await operation("Stop", { kind: "cancel", operations: [{ ...target, action: "rewrite" }] })).toEqual({ ok: false, reason: "invalid-reply" });
+});
+it("asks the model again when it repeats the open offer, and never accepts for the user", async () => {
+  const state = JSON.stringify({ offer: { action: "rewrite your summary and your skills", parts: ["your summary", "your skills"] } });
+  const again = { kind: "answer", transition: "start", text: "Both are worth refining.", offer: { do: "refine", targets: ["summary", "skills"] } };
+  const accept = { kind: "accept", transition: "continue" };
+  const ask = async (message: string, ...replies: object[]) => {
+    const generate = vi.fn();
+    for (const reply of replies) generate.mockResolvedValueOnce(JSON.stringify(reply));
+    const result = await executeChat({ interpreter: true, message, cv, description: "", history: [], state }, { generate });
+    return { reply: result.ok && result.reply, calls: generate.mock.calls.length };
+  };
+  expect(await ask("yes propose", again, accept)).toEqual({ reply: accept, calls: 2 });
+  expect(await ask("I'm not sure", again, again)).toEqual({ reply: again, calls: 2 });
+  expect(await ask("Why the skills?", again)).toEqual({ reply: again, calls: 1 });
+  const wider = { ...again, offer: { do: "refine", targets: ["summary", "projects"] } };
+  expect(await ask("do the projects too", wider)).toEqual({ reply: wider, calls: 1 });
+});
+it("keeps \"it\" on the part just discussed", async () => {
+  const history = [{ role: "you", text: "What do you think about my summary?" }, { role: "OCC", text: "It reads mid-level." }];
+  const reply = { kind: "answer", transition: "start", text: "Lead with ownership.", offer: { do: "refine", targets: ["summary", "experience"] } };
+  expect((await run("Make it sound more senior", reply, { history })).result).toMatchObject({ reply: { offer: { targets: ["summary"] } } });
+  expect((await run("Make my skills and summary fit that job", reply, { history })).result).toMatchObject({ reply: { offer: { targets: ["summary", "experience"] } } });
+});
+it("treats a reply that is only a question as a clarification", async () => {
+  const text = "What would you like me to change?";
+  expect((await run("yes do that", { kind: "answer", transition: "start", text })).result).toEqual({ ok: true, reply: { kind: "clarify", transition: "start", text } });
+  expect((await run("yes do that", { kind: "answer", transition: "start", text: `Nothing is waiting. ${text}` })).result).toMatchObject({ reply: { kind: "answer" } });
+});

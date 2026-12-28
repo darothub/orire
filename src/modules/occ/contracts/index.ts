@@ -2,7 +2,7 @@
 export const OCC_ENGINE_MANIFEST = Object.freeze({
   engineVersion: "0.1.0",
   contractMajor: 1,
-  chatPromptRevision: "chat-6-ordered",
+  chatPromptRevision: "chat-7-envelope",
   chatPolicyRevision: "chat-grounding-1",
   evaluationRevision: "intent-1-pending",
 });

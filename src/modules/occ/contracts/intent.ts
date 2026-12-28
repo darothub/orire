@@ -65,6 +65,9 @@ export function acceptsSuggestion(message: string): boolean {
   return !said.endsWith("?") && !/^(?:what|why|how|who|when|where|which|explain|tell me|do you|did you|does|is|are|was|should)\b/.test(said);
 }
 
+/** Asking, rather than telling. "Can you do that?" is a request. */
+export const isQuestion = (message: string) => message.trim().endsWith("?") && !/^(?:can|could|would|will) (?:you|we)\b/i.test(message.trim());
+
 const targets = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.length <= 8 &&
   value.every(t => text(t) && t.length <= 100);
 
@@ -107,7 +110,7 @@ export function parseIntentResult(
   if (kind === "accept") {
     // Accepting spends an allowance, so asking about an offer is never taking it.
     return only(data, [...keys, "targets"]) && !!pending?.offer &&
-      (!message.trim().endsWith("?") || /^(?:can|could|would|will) (?:you|we)\b/i.test(message.trim())) &&
+      !isQuestion(message) &&
       (data.targets === undefined || targets(data.targets)) ? { kind, transition, ...(data.targets ? { targets: data.targets } : {}) } : null;
   }
   if (kind === "answer" && data.offer !== undefined) {

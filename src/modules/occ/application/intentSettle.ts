@@ -1,12 +1,12 @@
-import { userSupplied } from "../contracts";
-import { hasPending } from "../contracts/intent";
+import { INTENT_ACTIONS, INTENT_TRANSITIONS, userSupplied, type ChatTurn } from "../contracts";
+import { hasPending, isQuestion } from "../contracts/intent";
 
 /**
  * Models often get the meaning right and one detail of the shape wrong. This settles only slips with a single
  * safe reading, before the strict check. It never adds wording: every value must still be the user's own.
  */
 type Data = Record<string, unknown>;
-type Context = { message: string; earlier: readonly string[]; proposed: readonly string[]; question: boolean; interview: boolean; state?: string; cv: string };
+type Context = { message: string; earlier: readonly string[]; proposed: readonly string[]; question: boolean; interview: boolean; state?: string; cv: string; history: readonly ChatTurn[]; attempt: 1 | 2 };
 
 const isObject = (v: unknown): v is Data => !!v && typeof v === "object" && !Array.isArray(v);
 const filled = (v: unknown): v is string => typeof v === "string" && !!v.trim();
@@ -49,6 +49,35 @@ function quotedPart(from: string, message: string): string | null {
   return null;
 }
 
+const FIGURE = String.raw`([€$£]?)\d+(?:[.,]\d+)*\s?(%|\p{L}{1,3}(?!\p{L}))?`;
+const unitOf = (m: RegExpMatchArray) => `${m[1]}${(m[2] ?? "").toLowerCase()}`;
+/** "That should be 31%" corrects the one percentage in the proposal, even when the model pointed at another figure. */
+function correctedFigure(value: string, proposed: readonly string[]): string | null {
+  const wanted = new RegExp(`^${FIGURE}$`, "u").exec(value.trim());
+  if (!wanted || !unitOf(wanted) || proposed.length !== 1) return null;
+  const same = [...proposed[0].matchAll(new RegExp(FIGURE, "gu"))].filter(m => unitOf(m) === unitOf(wanted));
+  return same.length === 1 ? same[0][0] : null;
+}
+
+const PARTS = [["summary", /\b(?:summary|profile)\b/i], ["headline", /\b(?:headline|title)\b/i], ["skills", /\bskills?\b/i]] as const;
+const partsIn = (s: string) => PARTS.flatMap(([part, pattern]) => pattern.test(s) ? [part] : []);
+
+/** Repairs the wrapper around an edit whose operations are clear. The strict check still judges every operation. */
+function wrapped(data: Data, { question, proposed }: Context): Data {
+  const moves: readonly unknown[] = INTENT_TRANSITIONS, actions: readonly unknown[] = INTENT_ACTIONS;
+  if (Array.isArray(data.operations) && (data.kind === undefined || ["start", "continue", "correct", "resume"].includes(String(data.kind)))) {
+    data = { ...data, kind: "edit", transition: data.transition ?? data.kind };
+  } else if (data.kind === undefined && data.operations === undefined && actions.includes(data.action) && (data.transition !== undefined || !proposed.length)) {
+    const { transition, then, ...op } = data;
+    data = { kind: "edit", transition: transition ?? (question ? "continue" : "start"), operations: [op], ...(then === undefined ? {} : { then }) };
+  }
+  // "then" names a next step. A transition there isn't one, so nothing the user asked for is lost.
+  if (data.kind === "edit" && moves.includes(data.then)) {
+    return Object.fromEntries(Object.entries(data).filter(([key]) => key !== "then"));
+  }
+  return data;
+}
+
 function settleOperation(op: Data, { message, earlier, proposed, cv }: Context): Data {
   const sources = [message, ...earlier];
   const { action, value, ...rest } = op;
@@ -64,6 +93,10 @@ function settleOperation(op: Data, { message, earlier, proposed, cv }: Context):
     const swap = base ? smallestSwap(base, value) : null;
     return swap && userSupplied(swap.value, sources) ? { ...op, ...swap } : op;
   }
+  if (filled(op.from) && /\d/.test(op.from) && proposed.length && !message.includes(op.from) && userSupplied(value, [message])) {
+    const from = correctedFigure(value, proposed);
+    if (from) return { ...op, from };
+  }
   if (filled(op.from) && !proposed.length && !message.includes(op.from)) {
     const from = quotedPart(op.from, message);
     if (from) return { ...op, from };
@@ -71,10 +104,30 @@ function settleOperation(op: Data, { message, earlier, proposed, cv }: Context):
   return op;
 }
 
-export function settleIntent(data: unknown, context: Context): unknown {
-  if (!isObject(data)) return data;
+/** The offer already on screen, made again. A new offer that adds a part is not the same one. */
+function repeats(offer: Data, state?: string): boolean {
+  const open = state ? JSON.parse(state)?.offer : null;
+  if (!open || offer.do !== "refine" || !Array.isArray(offer.targets) || !offer.targets.length) return false;
+  const shown = `${open.action ?? ""} ${Array.isArray(open.parts) ? open.parts.join(" ") : ""}`.toLowerCase();
+  return offer.targets.every(t => filled(t) && shown.includes(t.toLowerCase()));
+}
+
+export function settleIntent(raw: unknown, context: Context): unknown {
+  if (!isObject(raw)) return raw;
+  const data = wrapped(raw, context);
   const { message, earlier, proposed, question, state } = context;
   const pending = hasPending(state);
+  if (data.kind === "answer" && !isQuestion(message)) {
+    // Repeating the open offer usually means a yes was missed. Accepting spends an allowance, so the model decides again; code never assumes it.
+    if (isObject(data.offer) && repeats(data.offer, state)) return context.attempt === 1 ? null : data;
+    // "Make it more senior" is about the part just discussed, so the offer stays on it.
+    if (isObject(data.offer) && Array.isArray(data.offer.targets) && /\b(?:it|that|this)\b/i.test(message) && !partsIn(message).length) {
+      const about = partsIn(context.history.findLast(turn => turn.role === "you")?.text ?? "");
+      if (about.length === 1 && data.offer.targets.includes(about[0])) return { ...data, offer: { ...data.offer, targets: about } };
+    }
+    // Only a question back to the user: that is a clarification.
+    if (data.offer === undefined && filled(data.text) && /^[^.!?]+\?$/.test(data.text.trim())) return { ...data, kind: "clarify" };
+  }
   // "Yes" to edits awaiting approval shows them. It never approves them.
   if (data.kind === "accept" && !pending.offer && (pending.approval || proposed.length)) {
     return { kind: "tool", transition: "continue", tool: "show-proposal" };

@@ -155,5 +155,9 @@ it("names both bullets when the number and the pasted wording disagree, and edit
   cv.experience = [{ id: "a", company: "Northwind", role: "Engineer", highlights: ["Built weekly sales reports.", "Led the design reviews."] }];
   const result = planIntent(cv, { transition: "start", kind: "edit", operations: [{ section: "experience", name: "Northwind", position: 2, action: "rewrite" }] },
     ["Shorten Northwind bullet 2: Built weekly sales reports."]);
+  cv.experience[0].highlights[0] = "Built reports.";
+  const rewrite = (said: string) => planIntent(cv, { transition: "start", kind: "edit", operations: [{ section: "experience", name: "Northwind", position: 2, action: "rewrite" }] }, [said]);
+  expect(rewrite("Shorten Northwind bullet 2: Built reports.")).toHaveProperty("error");
+  expect(rewrite("Shorten Northwind bullet 2 like the one that says built reports. Thanks")).toHaveProperty("plan");
   expect(result).toEqual({ error: expect.stringMatching(/Built weekly sales reports.*Led the design reviews.*Nothing changed/) });
 });

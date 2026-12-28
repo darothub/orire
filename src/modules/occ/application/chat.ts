@@ -21,16 +21,16 @@ export async function executeChat(input: ChatInput, provider: ChatProvider): Pro
   const known = [input.cv, input.task, input.state, ...input.history.filter(t => t.role === "you").map(t => t.text)].join("\n");
   const open = openSuggestions(input.state);
   const pending = hasPending(input.state);
-  const read = (content: string) => parseIntentResult(content, input.message, context.priorUserTurns, context.proposed, known, open, pending,
-    data => settleIntent(data, { message: input.message, earlier: context.priorUserTurns, proposed: context.proposed, question: context.question, interview: !!input.interview, state: input.state, cv: input.cv }));
+  const read = (content: string, attempt: 1 | 2) => parseIntentResult(content, input.message, context.priorUserTurns, context.proposed, known, open, pending,
+    data => settleIntent(data, { message: input.message, earlier: context.priorUserTurns, proposed: context.proposed, question: context.question, interview: !!input.interview, state: input.state, cv: input.cv, history: input.history, attempt }));
   const first = await provider.generate(INTENT_SYSTEM, context.user, input);
   if (first === null) return { ok: false, reason: "unavailable" };
   // One repair attempt for output that breaks the contract. The user pays for one reply either way.
-  let reply = read(first);
+  let reply = read(first, 1);
   if (!reply && first.trim()) {
     provider.refused?.(replyShape(first), 1);
     const second = await provider.generate(INTENT_SYSTEM + INTENT_REPAIR, context.user, input) ?? "";
-    reply = read(second);
+    reply = read(second, 2);
     if (!reply) provider.refused?.(replyShape(second), 2);
   }
   return reply ? { ok: true, reply } : { ok: false, reason: "invalid-reply" };

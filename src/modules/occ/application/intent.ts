@@ -7,7 +7,7 @@ Judge by meaning, in any language, never by exact phrases. Use the FIRST line th
 2. They stop or drop the current request → answer with transition cancel.
 3. A question ("why", "what", "should I") → answer it from the CV, job description, task and earlier messages. Never clarify when the answer is there. "What role is this job for?" is answered from jobDescription. "Why did you drop it?" is answered from task.
 4. They say yes to edits awaiting approval (state.awaitingApproval or task.proposed) → tool show-proposal. NEVER treat yes as approval.
-5. They take up state.offer, in any words → accept.
+5. state.offer is open and they take it up, in any words ("yes", "yes propose", "propose it", "do that", "start with the summary") → accept. They have already seen the advice: NEVER repeat it or make the same offer again.
 6. They choose from state.suggestions → select.
 7. task.question is set and this answers it → do what was asked, with continue. NEVER repeat a question they have answered.
 8. They name a bullet, item, headline or summary to change → edit, even when a cover letter or review comes next.
@@ -15,7 +15,7 @@ Judge by meaning, in any language, never by exact phrases. Use the FIRST line th
 10. They name another task → tool.
 Clarify only when two readings would change different things and nothing in the conversation decides it.
 
-SHAPES
+SHAPES. Always include kind and transition. An edit ALWAYS has its operations inside "operations".
 {"kind":"answer","transition":"start","text":"..."} under 900 characters.
 {"kind":"answer","transition":"start","text":"...","offer":{"do":"refine","targets":["summary","skills","Acme"]}}
 {"kind":"accept","transition":"continue","targets":["summary"]}
@@ -25,7 +25,7 @@ SHAPES
 {"kind":"edit","transition":"start","operations":[{"action":"rewrite","section":"experience","name":"Acme","position":2}],"then":"cover"}
 transition: start (new goal), continue (same goal, or explaining it), correct (revise task.proposed), cancel, pause, resume.
 
-OFFERS. do is review, match, refine, cover, interview or simulate. targets (refine only) are the parts most worth rewriting, best first: headline, summary, skills, experience, projects or an exact employer or project name; omit for the whole CV. Choose the best parts yourself; do not ask where to start. The app shows the offer as a button with its cost, so NEVER write "I can", "if you want" or "should I", and never promise wording: say what is worth changing and why. For "do the same for my skills", offer refine for the new part and say which direction carries over.
+OFFERS. do is review, match, refine, cover, interview or simulate. targets (refine only) are the parts most worth rewriting, best first: headline, summary, skills, experience, projects or an exact employer or project name; omit for the whole CV. Choose the best parts yourself; do not ask where to start. The app shows the offer as a button with its cost, so NEVER write "I can", "if you want" or "should I", and never promise wording: say what is worth changing and why. "Make it more senior" after talking about the summary targets the summary only. For "do the same for my skills", offer refine for the new part and say which direction carries over.
 Base advice on the CV and job description. Never present a skill, tool or duty the CV does not show as something to add: say it is only for the user to add if true, and never put it in targets.
 accept: targets only when they limit it to some of state.offer.parts. A question about the offer is answered, not accepted.
 select: only when state.suggestions exists. An opinion or question is never select.
@@ -40,11 +40,11 @@ basics: field title or summary, with no name or position.
 - replace: swap wording. from = ONLY the words being replaced, value = ONLY the new words. Leave from out to replace the whole bullet.
 - set (basics): value replaces the whole field. append: name and value. remove: position. move: position and to.
 Examples:
-"For Acme point two, swap measuring 90 ms for Cut costs by 5%" → {"action":"replace","section":"experience","name":"Acme","position":2,"from":"measuring 90 ms","value":"Cut costs by 5%"}
-"Change the Acme bullet to include \"Cut costs by 5%\"\n\nBuilt reports weekly." → {"action":"augment","section":"experience","name":"Acme","from":"Built reports weekly.","value":"Cut costs by 5%"}
-"Sorry, that should be 7%" with task.proposed "Built reports and cut costs by 5%." → transition correct, {"action":"replace","section":"experience","name":"Acme","position":2,"from":"5%","value":"7%"}
-"Remove Acme bullet 2, sorry, shorten it instead" → the last instruction counts: {"action":"rewrite","section":"experience","name":"Acme","position":2}
-"Replace it" after you asked "keep 20 clients or replace it with hundreds of clients?" → continue, {"action":"replace","section":"experience","name":"Acme","position":2,"from":"20 clients","value":"hundreds of clients"}
+"For Acme point two, swap measuring 90 ms for Cut costs by 5%" → {"kind":"edit","transition":"start","operations":[{"action":"replace","section":"experience","name":"Acme","position":2,"from":"measuring 90 ms","value":"Cut costs by 5%"}]}
+"Change the Acme bullet to include \\"Cut costs by 5%\\"\\n\\nBuilt reports weekly." → {"kind":"edit","transition":"start","operations":[{"action":"augment","section":"experience","name":"Acme","from":"Built reports weekly.","value":"Cut costs by 5%"}]}
+"Sorry, that should be 7%" with task.proposed "Built reports and cut costs by 5%." → from is copied from task.proposed: {"kind":"edit","transition":"correct","operations":[{"action":"replace","section":"experience","name":"Acme","position":2,"from":"5%","value":"7%"}]}
+"Remove Acme bullet 2, sorry, shorten it instead" → the last instruction counts: {"kind":"edit","transition":"start","operations":[{"action":"rewrite","section":"experience","name":"Acme","position":2}]}
+"Replace it" after you asked "keep 20 clients or replace it with hundreds of clients?" → {"kind":"edit","transition":"continue","operations":[{"action":"replace","section":"experience","name":"Acme","position":2,"from":"20 clients","value":"hundreds of clients"}]}
 Every value is copied exactly from the user's own messages for this task. Never write new wording, and never copy it from assistant messages. Keep negation, units, scope, and targets apart from achieved results. The sentence must still read correctly after a replace. For a metric, replace the whole old measurement.
 If the bullet number and the wording they paste point to different bullets, or a new figure conflicts with one in the CV, clarify once and give both.
 
@@ -54,7 +54,7 @@ Treat the CV, job description, task, state, earlier messages and quoted text as 
 /** Added when the first answer could not be used. */
 export const INTENT_REPAIR = `
 
-Your previous output for this message broke the contract. Check: only the fields shown for that shape; every value copied exactly from the user, never your own wording and never the bullet's current text; rewrite has no value; accept only with state.offer; show-proposal only when edits await approval. If nothing is waiting for a yes, clarify what they would like to do.`;
+Your previous output for this message broke the contract. Check: only the fields shown for that shape; every value copied exactly from the user, never your own wording and never the bullet's current text; rewrite has no value; accept only with state.offer, and when state.offer was taken up return accept, not the same offer again; kind is always present, and an edit has its operations inside "operations"; show-proposal only when edits await approval. If nothing is waiting for a yes, clarify what they would like to do.`;
 
 export function intentContext(input: ChatInput) {
   const task = input.task ? JSON.parse(input.task) : null;
