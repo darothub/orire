@@ -1865,12 +1865,15 @@ test.describe("v4 Copilot", () => {
     await expect(page.locator("#copilot-cv-paper")).toContainText(replacement);
     await expect(page.locator(".occ4-applied")).toHaveCount(2);
     await button("Compare").click();
-    await expect(page.getByText(/only in this chat’s draft/)).toBeVisible();
-    await button("▦ CV").click();
+    const panel = page.getByRole("complementary", { name: "Working CV preview" });
+    await expect(panel.getByText(/only in this chat’s draft/)).toBeVisible();
+    await expect(panel.locator(".or-diff__new").first()).toHaveText(replacement);
+    await button("Back to CV").click();
+    await expect(panel.locator(".occ4-version-diff")).toHaveCount(0);
     await button("Save as new version").click();
     await expect(saved).toHaveCount(2);
     await send("Compare versions");
-    await expect(page.getByText("Original and working draft")).toHaveCount(2);
+    await expect(page.getByText("Original and working draft")).toBeVisible();
     await expect(page.getByText("These changes are saved in your library.")).toBeVisible();
     await send("Undo");
     await expect(page.locator("#copilot-cv-paper")).toContainText(original);
@@ -3028,6 +3031,9 @@ test.describe("v4 Copilot", () => {
   });
 
   test("a saved CV reopens with its job, but a later draft never reopens as the older version", async ({ page, db, e2eUser }) => {
+    // Another CV is active, so the one saved here stays a separate copy with its own unsaved draft.
+    const active = await save(db, e2eUser.id, "Active CV", "Acme Payments");
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: active.id } });
     await openCopilot(page);
     const input = page.getByRole("textbox", { name: "Message the Career Copilot" });
     const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -3059,7 +3065,7 @@ test.describe("v4 Copilot", () => {
     await expect(page.getByText(/Your unsaved CV was temporary/)).toBeVisible();
     await expect(button("Preview CV")).toHaveCount(0);
     await expect(button("Preview job description")).toBeVisible();
-    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(2);
   });
 
   test("unsent messages and unconfirmed attachments stay with their chat in memory", async ({ page, db, e2eUser }, testInfo) => {
@@ -3563,6 +3569,8 @@ test.describe("v4 Copilot CV choice", () => {
       await page.getByRole("button", { name: "▦ CV" }).click();
       await page.getByRole("button", { name: "Compare", exact: true }).click();
     };
+    const panel = page.getByRole("complementary", { name: "Working CV preview" });
+    const shown = panel.getByRole("region", { name: "Compare changes" });
     const card = page.locator(".or-rcard").filter({ has: page.locator(".occ4-version-diff") }).last();
     const shot = async (name: string) => testInfo.attach(name, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await openAt(page, "/app/studio");
@@ -3578,9 +3586,9 @@ test.describe("v4 Copilot CV choice", () => {
 
     // Waiting for approval: the proposed change, and that it is not applied.
     await chip();
-    await expect(card).toContainText("Proposed changes");
-    await expect(card).toContainText("Not applied yet");
-    await expect(card.locator(".or-diff__new")).toContainText("latency by 41%");
+    await expect(shown).toContainText("Proposed changes");
+    await expect(shown).toContainText("Not applied yet");
+    await expect(shown.locator(".or-diff__new")).toContainText("latency by 41%");
     await expect(approval).toBeVisible();
     expect(await stored()).toBe(before);
     await shot("compare-pending");
@@ -3589,9 +3597,10 @@ test.describe("v4 Copilot CV choice", () => {
     await expect(thread(page)).toContainText("Approved changes applied to your Studio CV.");
     expect(await stored()).toContain("latency by 41%");
     await chip();
-    await expect(card.getByText("These changes are saved in your Studio CV.")).toBeInViewport();
-    await expect(card.locator(".or-diff__new")).toContainText("latency by 41%");
+    await expect(shown.getByText("These changes are saved in your Studio CV.")).toBeVisible();
+    await expect(shown.locator(".or-diff__new")).toContainText("latency by 41%");
     await shot("compare-approved");
+    await panel.getByRole("button", { name: "Close preview" }).click();
 
     // Another edit in Studio must not hide the first one.
     await page.getByRole("button", { name: "Close Copilot" }).click();
@@ -3614,6 +3623,81 @@ test.describe("v4 Copilot CV choice", () => {
     await expect(card.locator(".or-diff__new")).toContainText("Ada Example");
     await expect(thread(page)).not.toContainText("same content");
     await shot("compare-after-reload");
+  });
+
+  test("saving a new version keeps the chat on the active CV", async ({ page, db, e2eUser }) => {
+    const doc = await save(db, e2eUser.id, "Northwind CV", "Northwind");
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await stubChoice(page);
+    await openAt(page);
+    await suggested(page).click();
+    await page.getByRole("button", { name: "▦ CV" }).click();
+    await page.getByRole("button", { name: "Save as new version" }).click();
+    await expect(thread(page)).toContainText("still working on your active CV");
+    await expect(attached(page)).toHaveText("Northwind CV");
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    await page.getByRole("button", { name: /^Apply 1 change/ }).click();
+    await page.getByRole("button", { name: "Approve and update Studio" }).click();
+    await expect(thread(page)).toContainText("Approved changes applied to your Studio CV.");
+    await expect(thread(page)).toContainText("✓ Applied to your active CV");
+    const docs = await db.document.findMany({ where: { userId: e2eUser.id } });
+    expect(docs).toHaveLength(2);
+    expect(JSON.stringify(docs.find(d => d.id === doc.id)!.data)).toContain("latency by 41%");
+    expect(JSON.stringify(docs.find(d => d.id !== doc.id)!.data)).not.toContain("latency by 41%");
+  });
+
+  test("a chat about a separate copy says so, keeps its changes in Compare, and can make the copy active", async ({ page, db, e2eUser }, testInfo) => {
+    const active = await save(db, e2eUser.id, "Active CV", "Acme Payments");
+    const copy = await save(db, e2eUser.id, "Northwind — tailored CV", "Northwind");
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: active.id } });
+    // A chat saved before this fix: it is attached to the copy, not to the active CV.
+    await db.occConversation.create({ data: { userId: e2eUser.id, title: "Older chat", cvDocumentId: copy.id,
+      messages: { create: [{ sender: "you", text: "Hello", sequence: 0 }] } } });
+    await stubChoice(page);
+    await openAt(page);
+    await page.getByRole("button", { name: /^Older chat/ }).first().click();
+    await expect(attached(page)).toHaveText("Northwind — tailored CV");
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    await page.getByRole("button", { name: /^Apply 1 change/ }).click();
+    await expect(thread(page)).toContainText("Not in your active CV");
+    const panel = page.getByRole("complementary", { name: "Working CV preview" });
+    await expect(panel).toContainText("This is not your active CV");
+    await testInfo.attach("copy-panel", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await panel.getByRole("button", { name: "Compare", exact: true }).click();
+    await expect(panel.locator(".or-diff__new")).toContainText("latency by 41%");
+    await expect(panel).toContainText("only in this chat’s draft");
+    await testInfo.attach("copy-compare", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await testInfo.attach("copy-compare-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await panel.getByRole("button", { name: "Back to CV" }).click();
+    await expect(page.locator("#copilot-cv-paper")).toContainText("latency by 41%");
+    await panel.getByRole("button", { name: "Save and make active" }).click();
+    await expect(thread(page)).toContainText("is now the active CV here and in CV Studio");
+    expect((await db.user.findUniqueOrThrow({ where: { id: e2eUser.id } })).activeDocumentId).toBe(copy.id);
+    expect(JSON.stringify((await db.document.findUniqueOrThrow({ where: { id: copy.id } })).data)).toContain("latency by 41%");
+    expect((await db.document.findUniqueOrThrow({ where: { id: active.id } })).data).toEqual(cvFor("Acme Payments"));
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(2);
+  });
+
+  test("a reopened chat about the active CV works on the active CV", async ({ page, db, e2eUser }) => {
+    const doc = await save(db, e2eUser.id, "Northwind CV", "Northwind");
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    await db.occConversation.create({ data: { userId: e2eUser.id, title: "Older chat", cvDocumentId: doc.id,
+      messages: { create: [{ sender: "you", text: "Hello", sequence: 0 }] } } });
+    await stubChoice(page);
+    await openAt(page);
+    await page.getByRole("button", { name: /^Older chat/ }).first().click();
+    await expect(attached(page)).toHaveText("Northwind CV");
+    await composer(page).fill(BULLET_COMPARISON);
+    await composer(page).press("Enter");
+    await page.getByRole("button", { name: /^Apply 1 change/ }).click();
+    await page.getByRole("button", { name: "Approve and update Studio" }).click();
+    await expect(thread(page)).toContainText("Approved changes applied to your Studio CV.");
+    expect(JSON.stringify((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data)).toContain("latency by 41%");
+    expect(await db.document.count({ where: { userId: e2eUser.id } })).toBe(1);
   });
 
   test("Compare says when nothing has changed", async ({ page, db, e2eUser }) => {

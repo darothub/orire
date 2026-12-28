@@ -420,7 +420,7 @@ test.describe("CV Studio journeys", () => {
     await expect(result).toContainText("Review fixture");
     await info.attach("review-in-studio", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
     await result.getByRole("button", { name: "Apply to my CV", exact: true }).click();
-    await expect(result.getByText("✓ Applied to your draft")).toBeVisible();
+    await expect(result.getByText("✓ Applied to your active CV")).toBeVisible();
     await expectSaved(db, doc.id, { summary: REWRITE });
     await result.getByRole("button", { name: "Dismiss" }).click();
     await expect(result).toHaveCount(0);
