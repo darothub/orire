@@ -16,6 +16,7 @@ import { runCvReview } from "@/lib/v4/reviewRun";
 import { requestIdealCandidate } from "@/lib/ai/simulationRun";
 import { requestRetone } from "@/lib/ai/retoneRun";
 import { analyzeTone, type ToneLabel } from "@/lib/ai/retone";
+import { flaggedNumbers } from "@/lib/ai/claimCheck";
 import { diffCv } from "@/lib/ai/cvDiff";
 import { printGapReport } from "@/lib/ai/simulateReport";
 import { targetMatch } from "@/lib/ai/simulate";
@@ -941,7 +942,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       if (outcome.kind !== "changes") return sayBot(outcome.message);
       const { before, after, changes, edit } = outcome;
       if (section?.note) sayBot(section.note);
-      const result: Proposals = { kind: "refine", skipped: new Set(), before, after, changes, edit };
+      const result: Proposals = { kind: "refine", skipped: flaggedNumbers(changes), before, after, changes, edit };
       setProposals(result);
       if (multi) setPreviewOpen(false);
       else remember("refine", guidance, JSON.stringify(changes.map(c => ({ field: c.label, wording: c.after }))));

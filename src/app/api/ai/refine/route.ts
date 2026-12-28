@@ -15,10 +15,11 @@ import { PATCH_SYSTEM, buildPatchPrompt } from "@/lib/ai/prompt";
 import { SCOPED_REWRITE_SYSTEM, validScopedRewrite, scopedRewriteValue } from "@/lib/ai/scopedRewrite";
 import { SECTION_CHOICE_SYSTEM, sectionChoicePrompt, sectionChoices, validSectionChoice } from "@/lib/ai/sectionChoice";
 import { PROVIDERS, type ProviderId, type RefineResponse } from "@/lib/ai/types";
+import { parseModelJSON } from "@/lib/ai/guardrails";
 import { runProvider, DETERMINISTIC, type ProviderCall } from "@/lib/ai/server/providerCall";
 import { serverKeyFor, notConfiguredMessage } from "@/lib/ai/server/serverKey";
 import { fakeAiFor, fakeRefinePatch, fakeSectionChoice } from "@/lib/ai/server/fakeProvider";
-import { isAvailabilityFailure } from "@/lib/ai/server/failover";
+import { shouldFailOver } from "@/lib/ai/server/failover";
 import { verifyRunToken } from "@/lib/plan/runToken";
 import { modelAllowedOnPlan, meterFor } from "@/lib/plan/plan";
 import { aiRateLimit } from "@/lib/ratelimit/guard";
@@ -136,6 +137,10 @@ export async function POST(req: Request) {
   const system = section ? SECTION_CHOICE_SYSTEM : scoped ? SCOPED_REWRITE_SYSTEM : (body.guidance ? PATCH_SYSTEM + "\n" + GUIDANCE_POLICY + " Limit the patch to the requested sections and entries. Omit unchanged fields." : PATCH_SYSTEM)
     + (general && !section ? " No job description is supplied. Improve clarity, concision and impact using the CV alone. Ignore role matching and never invent a target role or new facts." : "");
 
+  const readable = (content: string) => {
+    if (section) return !!sectionChoices(section, content);
+    try { return !!(scoped ? JSON.parse(content.trim()) : parseModelJSON(content)); } catch { return false; }
+  };
   // One provider attempt on orire's managed key (or the dev mock). The prompt
   // is provider-agnostic and deterministic, so a failover produces a comparable,
   // identically fact-grounded patch.
@@ -147,7 +152,7 @@ export async function POST(req: Request) {
         : scoped.evidence.trim().replace(/\s+/g, " ") }) : fakeRefinePatch(body.cv!, body.jobDescription!) };
     const key = serverKeyFor(p);
     if (!key) return { ok: false, status: 503, body: notConfiguredMessage(p) };
-    return runProvider({ provider: p, apiKey: key, model: m, system, user, opts: DETERMINISTIC });
+    return runProvider({ provider: p, apiKey: key, model: m, system, user, opts: DETERMINISTIC, accept: readable });
   };
 
   try {
@@ -155,15 +160,15 @@ export async function POST(req: Request) {
     let served: { provider: ProviderId; model: string; call: ProviderCall } = { provider, model, call: primary };
 
     // Transparent failover: if the chosen assistant is UNAVAILABLE (5xx/429/
-    // timeout — a deterministic 4xx is returned as-is) and the run token carries
-    // a pre-authorized, plan-permitted fallback, serve from the other managed
+    // timeout) or its reply is unusable (a deterministic 4xx is returned as-is),
+    // and the run token carries a pre-authorized, plan-permitted fallback, serve from the other managed
     // provider instead of surfacing an outage. Authorized only for single-
     // provider runs (a compare already runs both), so this never duplicates a
     // column the user is also comparing.
     const fb = check.payload!.f;
     if (
       !primary.ok &&
-      isAvailabilityFailure(primary) &&
+      shouldFailOver(primary) &&
       fb != null &&
       fb.provider !== provider &&
       (fakeAiFor(fb.provider) || serverKeyFor(fb.provider) != null)
@@ -174,6 +179,12 @@ export async function POST(req: Request) {
       // chose that assistant, so that's the verbatim error they should see.
     }
 
+    // An unusable reply changes nothing, so it costs nothing.
+    if (!served.call.ok && served.call.unusable) {
+      return NextResponse.json(fail(provider, section
+        ? "I couldn't get a reliable comparison, so nothing changed and no refine was used. Please try again."
+        : "The assistant's reply couldn't be used, so nothing changed and no refine was used. Please try again.", 502));
+    }
     if (!served.call.ok) {
       // Report the chosen assistant's verbatim error (req 12), not the backup's.
       // served.call not-ok implies the primary failed too (a successful fallback
@@ -183,10 +194,6 @@ export async function POST(req: Request) {
         { ok: false, provider, model, error: { provider, ...err } } as RefineResponse,
         { status: 200 }
       );
-    }
-    // An unusable choice changes nothing, so it costs nothing.
-    if (section && !sectionChoices(section, served.call.content)) {
-      return NextResponse.json(fail(provider, "I couldn't get a reliable comparison, so nothing changed and no refine was used. Please try again.", 502));
     }
     // Success: consume the refine (once per run, metered plans only) regardless
     // of which managed provider ultimately served it.

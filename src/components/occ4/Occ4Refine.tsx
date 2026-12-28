@@ -8,6 +8,7 @@ import type { CvEdit } from "@/lib/v4/structuredCvEdit";
 import { diffCv, type CvChange } from "@/lib/ai/cvDiff";
 import { CopilotCard } from "@/components/ui/CopilotCard";
 import { Button } from "@/components/ui/Button";
+import { ClaimFlags } from "@/components/ui/ClaimFlags";
 import { Diff } from "@/components/ui/Diff";
 
 const Spark = () => (
@@ -77,7 +78,8 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
             </button>
           </div>
           {c.evidence && <p className="occ4-advice-summary">Your confirmed facts: {c.evidence}</p>}
-          <Diff oldText={lines(c.before, !!c.why)} newText={lines(c.after, !!c.why)} grounded={edit?.kind !== "batch" || !!c.evidence} why={c.why ?? (c.evidence ? "Based on the facts you supplied. Verify the wording." : edit?.kind === "batch" ? "Review this individual change before applying." : "Fact-grounded — rephrases evidence already in your CV.")} />
+          <ClaimFlags flags={c.flags} skipped={rejected.has(c.id)} />
+          <Diff oldText={lines(c.before, !!c.why)} newText={lines(c.after, !!c.why)} grounded={!c.flags && (edit?.kind !== "batch" || !!c.evidence)} why={c.flags ? undefined : c.why ?? (c.evidence ? "Based on the facts you supplied. Verify the wording." : edit?.kind === "batch" ? "Review this individual change before applying." : "Fact-grounded — rephrases evidence already in your CV.")} />
         </div>
       ))}
       <div className="occ4-rec-apply">
@@ -91,7 +93,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
       </div>
       {conflict && <p role="alert">{voice ? "Your CV or job has changed. Preview the tone rewrite again before applying these changes." : "Your draft has changed. Run Refine again before applying these changes."}</p>}
       <p className="occ4-disclaimer">
-        {edit?.kind === "batch" ? "Only selected edits will be applied. Verify every change." : section ? "Every bullet is word for word from your CV or your message. Check each claim before saving." : changes.some(c => c.evidence) ? "New achievements use your supplied facts, not the job description. Verify each claim before saving." : voice ? "Tone rewrite is intended to change wording only. Verify each claim before saving." : <>Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
+        {edit?.kind === "batch" ? "Only selected edits will be applied. Verify every change." : section ? "Every bullet is word for word from your CV or your message. Check each claim before saving." : changes.some(c => c.evidence) ? "New achievements use your supplied facts, not the job description. Verify each claim before saving." : voice ? "Tone rewrite is intended to change wording only. Verify each claim before saving." : changes.some(c => c.flags) ? "Changes that need your check start as skipped. Accept one only if the claim is true." : <>Refine never invents employers, dates or metrics — it only restructures and rephrases what&rsquo;s
         already in your CV. Verify before saving.</>}
       </p>
     </CopilotCard>

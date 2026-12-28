@@ -120,7 +120,7 @@ export function V4Refine() {
                 <span className="v4-hint">Nothing changes in your CV until you apply.</span>
               </div>
               <div className="v4-refine-actions">
-                <button type="button" className="or-btn" onClick={refine.acceptAll} disabled={skipped.size === 0}>Accept all</button>
+                <button type="button" className="or-btn" onClick={refine.acceptAll} disabled={!refine.canAcceptAll}>Accept all</button>
                 <button type="button" className="or-btn" onClick={refine.dismiss}>Dismiss</button>
               </div>
             </div>
