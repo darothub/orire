@@ -2994,7 +2994,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
                   : TOOLS.find(t => t.id === offer.tool)?.label}
               </button>
               {!("plan" in offer) && offer.subject && draft && subjectParts(draft, offer.subject).map(part => (
-                <button key={part.label} type="button" className="occ4-chip" disabled={busy || loadFailed} onClick={() => acceptOffer(offer, part)}>Only {part.label}</button>
+                <button key={part.label} type="button" className="occ4-chip" disabled={busy || loadFailed} onClick={() => acceptOffer(offer, part)}>Only {part.label} · 1 refine</button>
               ))}
               <button type="button" className="occ4-chip" disabled={busy} onClick={clearIntent}>Dismiss</button>
             </div>
