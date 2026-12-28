@@ -19,10 +19,12 @@ export interface ProviderMeta {
 export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   openai: {
     id: "openai",
-    // Default to the JSON-capable managed budget model verified on production.
+    // Managed budget model. OpenAI shuts it down on 2027-04-01 and names gpt-6-luna
+    // as the replacement: https://developers.openai.com/api/docs/deprecations
     label: "OpenAI (ChatGPT)",
-    defaultModel: "gpt-5.4-mini",
+    defaultModel: "gpt-5.4-nano",
     models: [
+      "gpt-5.4-nano",
       "gpt-5.4-mini",
       "gpt-4o-mini",
       "o4-mini",

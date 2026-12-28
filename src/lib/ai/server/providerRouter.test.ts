@@ -10,32 +10,32 @@ describe("providerRouter", () => {
     expect(route).toEqual({ provider: "anthropic", model: "claude-haiku-4-5" });
   });
 
-  it("routes cover-letter to GPT-5.4 Mini", () => {
+  it("routes cover-letter to GPT-5.4 Nano", () => {
     const route = routeTask("cover-letter");
-    expect(route).toEqual({ provider: "openai", model: "gpt-5.4-mini" });
+    expect(route).toEqual({ provider: "openai", model: "gpt-5.4-nano" });
   });
 
-  it("routes simulate to GPT-5.4 Mini", () => {
+  it("routes simulate to GPT-5.4 Nano", () => {
     const route = routeTask("simulate");
-    expect(route).toEqual({ provider: "openai", model: "gpt-5.4-mini" });
+    expect(route).toEqual({ provider: "openai", model: "gpt-5.4-nano" });
   });
 
-  it("routes judge (pick the best) to GPT-5.4 Mini on ChatGPT", () => {
+  it("routes judge (pick the best) to GPT-5.4 Nano on ChatGPT", () => {
     const route = routeTask("judge");
-    expect(route).toEqual({ provider: "openai", model: "gpt-5.4-mini" });
+    expect(route).toEqual({ provider: "openai", model: "gpt-5.4-nano" });
   });
 
-  it("routes retone to GPT-5.4 Mini", () => {
+  it("routes retone to GPT-5.4 Nano", () => {
     const route = routeTask("retone");
-    expect(route).toEqual({ provider: "openai", model: "gpt-5.4-mini" });
+    expect(route).toEqual({ provider: "openai", model: "gpt-5.4-nano" });
   });
 
   it("uses the working managed model for Copilot and all OpenAI-routed tasks", () => {
     const tasks: AiTaskType[] = ["cover-letter", "simulate", "judge", "retone", "evidence", "bullet-review", "agent-analyze", "chat"];
     for (const task of tasks) {
-      expect(routeTask(task)).toEqual({ provider: "openai", model: "gpt-5.4-mini" });
+      expect(routeTask(task)).toEqual({ provider: "openai", model: "gpt-5.4-nano" });
     }
-    expect(routeFallback("refine")).toEqual({ provider: "openai", model: "gpt-5.4-mini" });
+    expect(routeFallback("refine")).toEqual({ provider: "openai", model: "gpt-5.4-nano" });
     expect(MANAGED_MODEL.openai).toBe(PROVIDERS.openai.defaultModel);
     expect(PROVIDERS.openai.models).toContain(MANAGED_MODEL.openai);
     expect(modelAllowedOnPlan("free", "openai", MANAGED_MODEL.openai).allowed).toBe(true);

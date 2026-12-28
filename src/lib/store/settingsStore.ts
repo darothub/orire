@@ -28,7 +28,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: "orire-settings-v1",
-      version: 6,
+      version: 7,
       // v1 → v2: orire moved from BYO keys to managed server keys. Any
       // persisted per-provider `keys` are dropped — they are no longer read.
       // v2 → v3: the model catalog was refreshed (GPT-5 / Claude 4.5 lineup).
@@ -38,7 +38,9 @@ export const useSettingsStore = create<SettingsState>()(
       // v4 → v5: drop non-contextual dictionary spellcheck setting; AI review
       // on Pro/Career handles sentence-context spelling instead.
       // v5 → v6: drop retired GPT-5 model selections and backfill the new default.
-      migrate: (persisted) => {
+      // v6 → v7: the OpenAI default moved from mini to nano. No screen sets a model,
+      // so a saved mini is only the old default and follows the new one.
+      migrate: (persisted, version) => {
         const p = (persisted ?? {}) as Record<string, unknown>;
         delete p.keys;
         delete p.deepSpellcheck;
@@ -46,7 +48,8 @@ export const useSettingsStore = create<SettingsState>()(
         if (models && typeof models === "object") {
           for (const [provider, model] of Object.entries(models)) {
             const meta = PROVIDERS[provider as ProviderId];
-            if (!meta || typeof model !== "string" || !meta.models.includes(model)) {
+            const oldDefault = version < 7 && provider === "openai" && model === "gpt-5.4-mini";
+            if (oldDefault || !meta || typeof model !== "string" || !meta.models.includes(model)) {
               delete models[provider];
             }
           }

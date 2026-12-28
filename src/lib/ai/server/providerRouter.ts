@@ -3,15 +3,15 @@
  *
  * Routes tasks to optimal providers:
  * - CV refinement → Claude Haiku 4.5 (superior instruction-following, strict fact-grounding)
- * - Cover letter → GPT-5.4 Mini (creative writing)
- * - Interview simulate → GPT-5.4 Mini (ideal candidate profile generation)
- * - Judge ("Help me pick the best") → GPT-5.4 Mini (ChatGPT, provider hidden in UI)
- * - Retone/restructure → GPT-5.4 Mini (tone adjustment)
- * - Copilot chat replies → GPT-5.4 Mini (the cheap model; short answers)
+ * - Cover letter → GPT-5.4 Nano (creative writing)
+ * - Interview simulate → GPT-5.4 Nano (ideal candidate profile generation)
+ * - Judge ("Help me pick the best") → GPT-5.4 Nano (ChatGPT, provider hidden in UI)
+ * - Retone/restructure → GPT-5.4 Nano (tone adjustment)
+ * - Copilot chat replies → GPT-5.4 Nano (short answers)
  *
  * This dual-provider approach optimizes for both cost and quality:
  * - Haiku: refinement
- * - GPT-5.4 Mini: cover letter + simulate + retone + judge
+ * - GPT-5.4 Nano: cover letter + simulate + retone + judge
  */
 
 import { PROVIDERS, type ProviderId } from "@/lib/ai/types";
