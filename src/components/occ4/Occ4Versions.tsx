@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Diff } from "@/components/ui/Diff";
 import { scopedEditPreviews } from "@/lib/v4/scopedEditPreview";
 import type { CvEdit } from "@/lib/v4/structuredCvEdit";
@@ -20,6 +20,21 @@ export type SavedDoc = {
 
 // Rich cards are retained in snapshots. Consult the current draft on undo.
 export const LiveDraft = createContext<CVData | null>(null);
+
+/** False while the draft is separate from the active CV, so a card can't claim more than it did. */
+export const DraftSaved = createContext(true);
+
+export function AppliedNote() {
+  return <span className="occ4-applied">{useContext(DraftSaved) ? "✓ Applied to your active CV" : "✓ In this chat’s draft. Not in your active CV."}</span>;
+}
+
+export function ComparisonBody({ diff, status }: { diff?: { before: CVData; after: CVData; edit?: CvEdit }; status: string }) {
+  return <>
+    {diff && <VersionDiff before={diff.before} after={diff.after} edit={diff.edit} />}
+    {/* Last, because the chat scrolls to the end of a long comparison. */}
+    <p className="occ4-advice-summary">{status}</p>
+  </>;
+}
 
 export function VersionDiff({ before, after, edit }: { before: CVData; after: CVData; edit?: CvEdit }) {
   const scoped = edit && scopedEditPreviews(before, after, edit);

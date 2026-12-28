@@ -1,7 +1,7 @@
 "use client";
 
 import { useContext, useState } from "react";
-import { LiveDraft } from "./Occ4Versions";
+import { AppliedNote, LiveDraft } from "./Occ4Versions";
 import type { CVData } from "@/lib/cv/schema";
 import { scopedOperationApplied, scopedRewriteApplied } from "@/lib/v4/scopedEditPreview";
 import type { CvEdit } from "@/lib/v4/structuredCvEdit";
@@ -84,7 +84,7 @@ export function Occ4Refine({ before, changes, onApply, exclusions, onToggle, tar
       ))}
       <div className="occ4-rec-apply">
         {applied ? (
-          <span className="occ4-applied">✓ Applied to your draft</span>
+          <AppliedNote />
         ) : (
           <Button variant="gold" size="sm" disabled={accepted === 0 || conflict} onClick={() => { if (!onApply(rejected)) setConflict(true); }}>
             Apply {accepted} change{accepted === 1 ? "" : "s"}

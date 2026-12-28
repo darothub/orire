@@ -6,7 +6,7 @@ import { fetchForActor } from "@/shared/requestActor";
 import { useCVStore } from "@/lib/store/cvStore";
 import { useLibraryStore } from "@/lib/store/libraryStore";
 import { useSyncStore } from "@/lib/store/syncStore";
-import { sameCvContent, sameResourceRef, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult, type RestoreDirection, type RevisionPreview, type RevisionPreviewResult } from "./cvResource";
+import { isCvContent, sameCvContent, sameResourceRef, type CvContent, type CvResource, type CvResourceRef, type CvResourceResult, type RestoreDirection, type RevisionPreview, type RevisionPreviewResult } from "./cvResource";
 
 const endpoint = "/api/v4/cv-resources";
 export function currentScope(scope: StorageScopeState): boolean {
@@ -43,6 +43,18 @@ export const commitStudioEdit = (expected: CvResourceRef | null, before: CvConte
   write("PATCH", { expected: ref(expected), before, after, baseline, conversationId, edit }, endpoint + "?approvedEdit=true");
 export const activateResource = (expected: CvResourceRef, expectedActive: CvResourceRef | null) =>
   write("PUT", { expected: ref(expected), expectedActive: ref(expectedActive) });
+
+/** One saved change, for a chat's images. Null when that CV or its history is gone. */
+export async function fetchSavedChange(id: string, savedAt: string): Promise<{ before: CvContent; after: CvContent } | null> {
+  const scope = getStorageScopeState();
+  if (!currentScope(scope)) throw new Error("Account changed.");
+  const response = await fetchForActor(scope.userId, endpoint + "?" + new URLSearchParams({ id, history: "true", savedAt }), { cache: "no-store" });
+  if (!currentScope(scope)) throw new Error("Account changed.");
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("Could not read the saved change.");
+  const { change } = await response.json();
+  return isCvContent(change?.before) && isCvContent(change?.after) ? change : null;
+}
 
 export async function fetchRevisionPreview(expected: CvResourceRef, direction: RestoreDirection, linked: boolean): Promise<RevisionPreviewResult> {
   const scope = getStorageScopeState();

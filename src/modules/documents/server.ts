@@ -9,7 +9,7 @@ import {
   listLibrary,
   updateLibraryMetadata,
 } from "./infrastructure/library";
-import { listDocumentRevisions, readDocumentRevision } from "./infrastructure/documentHistory";
+import { listDocumentRevisions, readDocumentRevision, readDocumentRevisionAt } from "./infrastructure/documentHistory";
 import { loadFacts, mergeFactLedger } from "./infrastructure/facts";
 import { approveRevision, listRevisionSources, undoRevision } from "./infrastructure/revisions";
 
@@ -19,7 +19,7 @@ export const documentService = Object.freeze({
   readCvResource, createCvResource, updateCvResource, applyStructuredCvResourceEdit, activateCvResource, commitCopilotStudioEdit, previewCvRestore, restoreCvResource,
   activateLibraryVersion, createLibraryVersion, deleteLibraryVersion,
   duplicateLibraryVersion, listLibrary, updateLibraryMetadata,
-  listDocumentRevisions, readDocumentRevision,
+  listDocumentRevisions, readDocumentRevision, readDocumentRevisionAt,
   loadFacts, mergeFactLedger,
   approveRevision, listRevisionSources, undoRevision,
 });

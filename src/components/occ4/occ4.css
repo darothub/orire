@@ -563,6 +563,14 @@
 .occ4-versions summary { padding: 10px 0; color: var(--or-ink); cursor: pointer; font-weight: 600; }
 .occ4-versions label { display: grid; gap: 4px; margin-bottom: 8px; }
 .occ4-versions select { width: 100%; min-width: 0; color: var(--or-ink); background: var(--or-surface-2); border: 1px solid var(--or-line); border-radius: 10px; padding: 10px; }
+.occ4-record { display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.occ4-record :is(.or-diff__old,.or-diff__new) { white-space: pre-wrap; }
+.occ4-record summary { cursor: pointer; font-size: 13px; color: var(--or-violet-soft); padding: 4px 0; }
+.or-rcard:has([data-record="declined"]) .or-rcard__tag { background: transparent; border: 1px solid var(--or-line); color: var(--or-muted); }
+.occ4-record-cvs { display: flex; flex-wrap: wrap; gap: 10px; }
+.occ4-record-cv { width: 128px; padding: 5px; border: 1px solid var(--or-line); border-radius: 10px; background: transparent; color: var(--or-muted); cursor: pointer; text-align: left; }
+.occ4-record-cv.large { width: 100%; }
+.occ4-record-paper { display: block; min-height: 60px; overflow: hidden; border-radius: 6px; background: #fff; margin-bottom: 4px; }
 .occ4-version-diff { min-width: 0; overflow-wrap: anywhere; }
 .occ4-version-diff :is(.or-diff__old,.or-diff__new) { white-space: pre-wrap; }
 .occ4-context:has(.occ4-version-diff) { max-height: 48dvh; grid-template-rows: auto minmax(0,1fr) auto; }
@@ -574,6 +582,10 @@
 .occ4-retention small { display: block; color: var(--or-muted); margin-top: 3px; font-size: 12px; line-height: 1.4; }
 
 .occ4-resource-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--or-line); }
+.occ4-resource-status { flex-wrap: wrap; }
+.occ4-resource-text { flex: 1 1 180px; }
+.occ4-resource-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.occ4-pv-compare { display: flex; flex-direction: column; gap: 12px; }
 .occ4-resource-text { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
 .occ4-resource-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--or-ink); }
 .occ4-resource-text span { font-size: 11px; color: var(--or-muted); }

@@ -24,6 +24,13 @@ export const CHAT_ACTION_LABEL: Record<ChatIntent, string> = {
   simulate: "Simulate fit",
 };
 
+/** "Refine", "Review my CV": the whole message is the name of an action, so it needs no interpretation. */
+export function namedAction(text: string): ChatIntent | null {
+  const said = text.trim().toLowerCase().replace(/[.!]+$/, "").replace(/^please /, "").replace(/ again$/, "");
+  const exact = (Object.keys(CHAT_ACTION_LABEL) as ChatIntent[]).find(intent => CHAT_ACTION_LABEL[intent].toLowerCase() === said);
+  return exact ?? (/^refine(?: cv)?$/.test(said) ? "refine" : /^(?:cv )?review(?: cv)?$/.test(said) ? "review" : /^simulate$/.test(said) ? "simulate" : null);
+}
+
 export type ChatAccess = "ok" | "no-replies";
 
 /**

@@ -24,3 +24,15 @@ No automatic expiry is implemented. Retention continues until the user deletes t
 
 ## Deployment
 Run the Prisma migration as part of the existing reviewed migration process **before** enabling the P6B UI. Do not merge onto main before P7D #267 and independent CI green. No production database writes are requested from this branch.
+
+## Update 2026-12-28: suggested edits and decisions in saved Copilot chats
+
+The product owner asked that a saved Copilot chat still show, after a reload, what was suggested and what the user approved or declined. For that case only, this replaces the rule above that every stored CV excerpt needs a separate opt-in. Interview answers and coaching snapshots still need it.
+
+- **Where:** `OccMessage.record`, validated by `src/lib/occ/chatRecord.ts` on write and again on read. Unknown fields, and records on the user's own messages, are refused.
+- **What:** the wording before and after each change, labels, the outcome and what was skipped. At most 12,000 bytes a message. Never a whole CV, job description, prompt or raw provider reply.
+- **Images:** not stored. Before and after pages are redrawn from the CV's existing revision history, for its owner only.
+- **Who:** only chats that are already saved (Career plan). Nothing changes for chats that are not saved.
+- **Use:** read-only history. It cannot apply a change, no AI request is repeated, and the record itself is never sent to a model.
+- **Removal:** deleted with the chat or the account, and included in the account export. Deleting the CV removes its images.
+- **Notice:** the privacy page now names suggested and decided changes.
