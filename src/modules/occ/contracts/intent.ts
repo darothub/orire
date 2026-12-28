@@ -57,9 +57,23 @@ function safeOptions(value: unknown, known: string): string[] | undefined {
   return options.every(o => figures(o).every(n => seen.has(n))) ? options : undefined;
 }
 
+/** A question about a suggestion, or a bare "Refine", is never the user choosing that suggestion. */
+export function acceptsSuggestion(message: string): boolean {
+  const said = message.trim().toLowerCase().replace(/^(?:please|ok(?:ay)?|and|so|but|hi|hello)[,\s]+/, "");
+  if (/^(?:refine|review|simulate|match)(?: (?:my|the|this))?(?: (?:whole|entire))?(?: (?:cv|resume))?(?: again)?[.!?]*$/.test(said)) return false;
+  if (/^(?:can|could|would|will) (?:you|we) (?!explain|tell|say)|^(?:can|could|may) i (?:use|have|keep|take)\b/.test(said)) return true;
+  return !said.endsWith("?") && !/^(?:what|why|how|who|when|where|which|explain|tell me|do you|did you|does|is|are|was|should)\b/.test(said);
+}
+
+/** The numbers of the suggestions on screen, from the request's state. */
+export function openSuggestions(state?: string): number[] {
+  const items = state ? JSON.parse(state)?.suggestions?.items : null;
+  return Array.isArray(items) ? items.map(item => item?.n).filter(index) : [];
+}
+
 /** Fail closed: no prose fallback, stripping unknown fields, or partial batches. */
 export function parseIntentResult(
-  content: string, message: string, priorUserTurns: readonly string[] = [], proposed: readonly string[] = [], known = "",
+  content: string, message: string, priorUserTurns: readonly string[] = [], proposed: readonly string[] = [], known = "", open?: readonly number[],
 ): IntentResult | null {
   let data: unknown;
   try { data = JSON.parse(content); } catch { return null; }
@@ -76,7 +90,7 @@ export function parseIntentResult(
   if (kind === "select") {
     const { picks } = data;
     return only(data, [...keys, "picks"]) && Array.isArray(picks) && picks.length > 0 && picks.length <= 20 &&
-      picks.every((n): n is number => index(n)) && new Set(picks).size === picks.length ? { kind, transition, picks } : null;
+      acceptsSuggestion(message) && picks.every((n): n is number => index(n) && (!open || open.includes(n))) && new Set(picks).size === picks.length ? { kind, transition, picks } : null;
   }
   if (kind === "answer" || kind === "clarify") {
     return only(data, [...keys, "text"]) && text(data.text) && data.text.length <= CHAT_REPLY_MAX

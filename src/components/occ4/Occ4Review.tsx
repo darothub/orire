@@ -5,7 +5,7 @@ import type { CVData } from "@/lib/cv/schema";
 import type { OccAdvice } from "@/lib/occ/recommendations";
 import { readCvField } from "@/lib/occ/versionPatch";
 import { reviewField } from "@/lib/v4/copilotEdits";
-import { LiveDraft } from "./Occ4Versions";
+import { AppliedNote, LiveDraft } from "./Occ4Versions";
 import { CopilotCard } from "@/components/ui/CopilotCard";
 import { Button } from "@/components/ui/Button";
 import { Diff } from "@/components/ui/Diff";
@@ -78,7 +78,7 @@ export function Occ4Review({ advice, draft, onApply, exclusions, onToggle, conve
             {r.cvEvidence && r.sampleWording && fields[i] && (
               <div className="occ4-rec-apply">
                 {applied(i) ? (
-                  <span className="occ4-applied">✓ Applied to your draft</span>
+                  <AppliedNote />
                 ) : conflicts.has(i) ? (
                   <span role="alert">Your draft has changed. Run a new review before applying this suggestion.</span>
                 ) : (

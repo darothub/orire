@@ -36,8 +36,8 @@ import { planSectionRewrite, sectionMode, type SectionPick, type SectionPlan } f
 import { startGuidedEdit, guidedReply, resolveGuidedChoice, planMultiEdit, type GuidedChoice, type GuidedEdit, type MultiEditPlan } from "@/lib/v4/guidedCvEdit";
 import type { CvEdit } from "@/lib/v4/structuredCvEdit";
 import { Occ4GuidedEdit } from "./Occ4GuidedEdit";
-import { editRequest, sections, selectedDraft, selectedCvEdit, type Proposals, type Selection } from "@/lib/v4/copilotEdits";
-import { LiveDraft, VersionDiff, type SavedDoc } from "./Occ4Versions";
+import { editRequest, sections, selectedDraft, selectedCvEdit, versionChanges, type Proposals, type Selection } from "@/lib/v4/copilotEdits";
+import { ComparisonBody, DraftSaved, LiveDraft, VersionDiff, type SavedDoc } from "./Occ4Versions";
 import { exportCVtoPDF } from "@/lib/export/pdf";
 import { exportCVtoDocx } from "@/lib/export/docx";
 import { cvToPlainText } from "@/lib/export/plaintext";
@@ -78,7 +78,7 @@ import { classify, guidanceFor, jobReadContext, missingDocument, quotedReplaceme
 import { INSTRUCTION_MAX, RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGuidance";
 import { answerReady, ANSWER_MIN, ANSWER_MAX, isInterviewContinuation, type InterviewContext } from "@/lib/v4/interview";
 import { ComposerMenu } from "./ComposerMenu";
-import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
+import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, namedAction, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
 import { CHAT_WINDOW_HEADER, type SavedMessage } from "@/lib/v4/copilotHistory";
 import { chatRetryDelay, encodeChatSave } from "@/lib/v4/copilotSave";
 import { CHAT_HISTORY_TURNS, CHAT_MESSAGE_MAX, type ChatIntent, type ChatReply } from "@/lib/occ/chat";
@@ -111,6 +111,7 @@ import { clockTime, dayLabel, fullTime, messageTime, sameDay } from "@/lib/v4/ch
 type Msg = { id: number; node: ReactNode; at: number; from: "you" | "OCC" };
 const interpret = process.env.NEXT_PUBLIC_ORIRE_INTENT_INTERPRETER === "true";
 type PendingTask = { intent: Intent; text: string; dispatch?: boolean; chooseCv?: boolean; replaceCv?: boolean; interpreted?: IntentTask; section?: boolean };
+type Comparison = { title: string; status: string; diff?: { before: CVData; after: CVData; edit?: CvEdit } };
 type Offer = { tool: Exclude<Intent, "default"> | "compare"; text: string; subject?: Subject } | { plan: MultiEditPlan };
 /** What a tapped answer does. Only "say" goes back to the model, as the user's own message. */
 type Choice = ClarifyChoice & (
@@ -285,7 +286,13 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   const [templateId, setTemplateId] = useState("aurora");
   const sourceRef = useRef({ cv, docId: cvDocId, resource, templateId });
   useEffect(() => { sourceRef.current = { cv, docId: cvDocId, resource, templateId }; }, [cv, cvDocId, resource, templateId]);
+  // A library CV that is not the one open in Studio.
+  const separateCopy = !!resource && studioReady && !!studioBinding && studioBinding.id !== resource.id;
   const resourceDirty = !!draft && !!resource && !sameCvContent({ data: draft, template: templateId }, resource);
+  const [comparison, setComparison] = useState<Comparison & { draft: CVData; confirmation: typeof confirmation; linked: boolean; dirty: boolean } | null>(null);
+  // Any edit, save or approval makes a comparison out of date, so it is no longer shown.
+  const shownComparison = comparison && comparison.draft === draft && comparison.confirmation === confirmation &&
+    comparison.linked === linkedCv && comparison.dirty === resourceDirty ? comparison : null;
   // Latest draft, so a pushed export card always exports the current CV.
   const liveDraftRef = useRef<CVData | null>(null);
   // Text that produced the current draft, so blurring the paste box or
@@ -1191,7 +1198,6 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       }
       const unchanged = active ? settle(studio, result.resource) : studioUnchanged(studio);
       setPast([]); setFuture([]);
-      setOriginal(result.resource.data);
       setTemplateId(result.resource.template);
       setEditMode(false);
       replaceDraft(result.resource.data, cvDataToText(result.resource.data), result.resource.id);
@@ -1217,18 +1223,77 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     } finally { setRunning(false); }
   }
 
-  function compareDraft() {
-    if (!original || !draft) return void runLibrary();
+  /** What changed, and plainly whether it is saved. Null when there is no CV to compare. */
+  async function findComparison(): Promise<Comparison | null> {
+    if (confirmation && confirmation.before !== confirmation.after) {
+      return { title: "Proposed changes", diff: { before: confirmation.before, after: confirmation.after, edit: confirmation.edit },
+        status: "Not applied yet. Approve the changes in the chat to save them." };
+    }
+    if (!original || !draft) return null;
+    const studio = useCVStore.getState();
+    const syncing = useSyncStore.getState().status;
+    const saved = linkedCv ? studio.cv === draft && syncing !== "saving" && syncing !== "error" : !!cvDocId && !resourceDirty;
+    if (versionChanges(original, draft).length) {
+      return { title: "Original and working draft", diff: { before: original, after: draft }, status: saved
+        ? linkedCv ? "These changes are saved in your Studio CV." : "These changes are saved in your library."
+        : linkedCv ? "Studio hasn’t finished saving these changes yet."
+        : "These changes are only in this chat’s draft. They aren’t saved or in Studio yet." };
+    }
+    // A reload or a save starts a new baseline, so the edit the user means is in the saved history.
+    const expected = linkedCv ? studio.cloudBinding : resource;
+    const none = { title: "No changes", status: "This CV hasn’t changed since you added it to this chat." };
+    if (!saved || !expected) return none;
+    const scope = getStorageScopeState();
+    if (!currentScope(scope) || scope.userId !== actorId) return none;
+    setRunning(true);
+    try {
+      const result = await fetchRevisionPreview(expected, "undo", studio.cloudBinding?.id === expected.id);
+      if (!result.ok) return result.reason === "no-history" ? none
+        : { title: "Couldn’t compare", status: "This CV changed somewhere else, so I can’t compare it. Reopen the latest CV and try again." };
+      // An undo goes from the current CV back to the earlier one.
+      const { before: now, after: earlier } = result.preview;
+      return versionChanges(earlier.data, now.data).length
+        ? { title: "Last saved change", diff: { before: earlier.data, after: now.data }, status: "This change is saved in your CV." }
+        : { title: "No text changes", status: "The last saved change was only to the template. The text is the same." };
+    } catch {
+      return { title: "Couldn’t compare", status: "Couldn’t read this CV’s saved changes. Your CV is not affected. Please try again." };
+    } finally { setRunning(false); }
+  }
+  /** Asked for in the chat: the answer belongs in the chat. */
+  async function compareDraft() {
+    if (busy || requestLock.current) return;
+    const scope = getStorageScopeState();
+    const found = await findComparison();
+    if (!currentScope(scope) || liveDraftRef.current !== draft) return;
+    if (!found) return void runLibrary();
+    const { title, diff, status } = found;
+    if (!diff) return sayBot(status);
     setPreviewOpen(false);
-    push(<CardRow><CopilotCard title="Original and working draft" icon={<Spark />}>
-      <VersionDiff before={original} after={draft} />
-    </CopilotCard></CardRow>);
+    push(<CardRow><CopilotCard title={title} icon={<Spark />}><ComparisonBody diff={diff} status={status} /></CopilotCard></CardRow>);
+  }
+  /** Asked for on the CV panel: show it there, so the CV, its save state and its buttons stay in view. */
+  async function toggleComparison() {
+    if (busy || requestLock.current) return;
+    if (shownComparison) return setComparison(null);
+    const found = await findComparison();
+    if (!found || !draft || liveDraftRef.current !== draft) return;
+    setEditMode(false);
+    setComparison({ ...found, draft, confirmation, linked: linkedCv, dirty: resourceDirty });
+  }
+
+  /** Suggestions can only be chosen while the CV they were written for is unchanged. */
+  function suggestionsOpen() {
+    return !!proposals && !!draft && (proposals.before === draft || reviewSources.current.get(draft) === proposals);
   }
 
   function requestChanges(picks: Selection) {
     if (!proposals) return sayBot("Run CV Review or Refine first so I can identify the numbered edits.");
-    if (!draft || (proposals.before !== draft && reviewSources.current.get(draft) !== proposals)) {
-      return sayBot("Your draft has changed. Run CV Review or Refine again before selecting edits.");
+    if (!draft || !suggestionsOpen()) {
+      // Say what happened and offer the next step, instead of telling the user to go and find it.
+      const tool = proposals.kind;
+      setTask(null);
+      setOffer({ tool, text: CHAT_ACTION_LABEL[tool] });
+      return sayBot("Those suggestions were written before your CV last changed, so I haven’t applied them. Would you like new ones?");
     }
     const after = prepareEdit(proposals, picks);
     if (!after) return sayBot("I couldn’t apply that selection safely. Choose numbers with distinct, supported rewrites. No changes were made.");
@@ -1289,7 +1354,6 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         if (task?.proposal === after && task.request?.then) setOffer({ tool: task.request.then, text: task.turns[0] });
       } else {
         setPast([]); setFuture([]);
-        setOriginal(result.resource.data);
         setStudioId(undefined);
         setResource(result.resource);
         void useLibraryStore.getState().refreshFromCloud();
@@ -1367,6 +1431,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     }
   }
   function toggleEdit() {
+    setComparison(null);
     setEditMode((on) => {
       if (!on) setEditOpenSeq((s) => s + 1);
       return !on;
@@ -1756,7 +1821,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     } finally { setRunning(false); }
   }
 
-  async function runUpdate() {
+  /** Save the draft over the library CV it came from. With `activate`, that CV also becomes the active one. */
+  async function runUpdate(activate = false) {
     if (requestLock.current || !resource || !draft || !resourceDirty) return;
     const scope = getStorageScopeState();
     if (scope.userId !== actorId || !currentScope(scope)) return;
@@ -1784,6 +1850,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       if (activeHere && !studioUnchanged(studio) && useCVStore.getState().cloudBinding?.updatedAt !== result.resource.updatedAt) {
         notice("Studio changed while saving. Its local edits were preserved; reopen the saved CV to see the updated version.");
       }
+      if (activate && !activeHere) await activateSavedCv(result.resource.id);
     } catch {
       if (currentScope(scope)) notice("Couldn't update the saved CV. Your draft is intact.");
     } finally { setRunning(false); }
@@ -1803,10 +1870,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       const result = await createResource({ data: draft, template: templateId }, title);
       if (scope.userId !== actorId || !currentScope(scope)) return;
       if (!result.ok) return sayBot("Couldn't save the version — try again in a moment.");
-      setStudioId(undefined);
-      setResource(result.resource); setCvDocId(result.resource.id);
+      // A copy of the active CV is only a copy. The chat keeps working on the active CV.
+      if (!linkedCv) { setStudioId(undefined); setResource(result.resource); setCvDocId(result.resource.id); }
       void useLibraryStore.getState().refreshFromCloud();
-      push(<CardRow>{renderSaved(title)}</CardRow>);
+      push(<CardRow>{renderSaved(title, linkedCv)}</CardRow>);
     } catch {
       if (currentScope(scope)) sayBot("Couldn't save the version. Try again in a moment.");
     } finally {
@@ -2237,7 +2304,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     setOffer(null);
     if ("plan" in current) return task && void previewIntent(current.plan, task);
     clearIntent();
-    if (current.tool === "compare") return compareDraft();
+    if (current.tool === "compare") return void compareDraft();
     if (current.subject) return rewriteSubject(current.subject, current.text);
     handleRef.current(current.tool, current.text);
   }
@@ -2289,7 +2356,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     }
     if (result.tool === "show-proposal") {
       if (confirmation || offer) return sayBot("Review the pending action below. Nothing has been applied.");
-      if (proposals) return sayBot("Your suggestions are in the card above. Apply them there, or tell me which ones to use. Nothing has been applied.");
+      if (suggestionsOpen()) return sayBot("Your suggestions are in the card above. Apply them there, or tell me which ones to use. Nothing has been applied.");
       return sayBot("There is no current proposal. Please specify the change you want.");
     }
     if (result.tool === "interview-answer") return sayBot("Start interview practice before submitting an answer.");
@@ -2318,7 +2385,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
         body: JSON.stringify({
           interpreter: true, message: text, interview: answering, task: taskContext(task),
-          state: copilotState({ proposals, last: previous, screen: screen?.label }),
+          state: copilotState({ proposals, open: suggestionsOpen(), last: previous, screen: screen?.label }),
           cv: intentIndex(draft, text, [...(task?.turns ?? []), ...transcript.filter(t => t.role === "you").slice(-4).map(t => t.text)]), description: roleReady ? description : "",
           history: transcript.slice(Math.max(0, historyStart - sequenceOffset, transcript.length - CHAT_HISTORY_TURNS)).map(({ role, text }) => ({ role, text })),
         }),
@@ -2369,6 +2436,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         clearIntent();
         return void requestRestore(restore);
       }
+      // An exact compare only reads the CV, so it also leaves a pending task alone.
+      if (draft && !answering && editRequest(value) === "compare") return void compareDraft();
       // "Apply 1 and 3" is exact, so it needs no interpretation and costs no reply.
       const picks = proposals && !answering && !task && !confirmation ? editRequest(value) : null;
       if (picks === "all" || Array.isArray(picks)) return requestChanges(picks);
@@ -2376,6 +2445,11 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       if (!answering && !task && !offer && sectionMode(value)) {
         clearIntent();
         if (rewriteSection(value)) return;
+      }
+      const action = answering || confirmation ? null : namedAction(value);
+      if (action) {
+        setPending(null);
+        return routeIntent({ kind: "tool", transition: "start", tool: action }, value);
       }
       if (access === "ok") setPending(null);
       // Edits to a CV need the CV. Ask before spending a reply on a request that can't be placed.
@@ -2418,7 +2492,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     if (restoration) return void requestRestore(restoration);
     const command = editRequest(value);
     if (command === "undo") return void requestRestore({ direction: "undo" });
-    if (command === "compare") return compareDraft();
+    if (command === "compare") return void compareDraft();
     if (command === "save") return handle("save", value);
     if (command === "invalid") return sayBot("Which edits do you mean? Try “Apply 1 and 3”.");
     if (command) return requestChanges(command);
@@ -2507,6 +2581,16 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   useEffect(() => { handleRef.current = handle; });
   const refreshStudio = useEffectEvent(() => {
     if (busy || editor || !visible || loadFailed || activeDeleted) return;
+    if (studioId === undefined && resource && draft && !resourceDirty && !past.length && !future.length && studioReady && studioBinding?.id === resource.id &&
+      studioMatches(useCVStore.getState(), resource)) {
+      // A reopened chat about the active CV works on that CV, not on a separate draft of it.
+      setStudioId(resource.id);
+      setResource(null);
+      setCvFileName(studioTitle);
+      liveDraftRef.current = studioCv;
+      setDraft(studioCv);
+      return;
+    }
     if (studioId !== undefined && !linkedCv) {
       resetDocumentResults();
       setStudioId(undefined);
@@ -2525,7 +2609,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       resetDocumentResults();
       setResource(null);
       setPast([]); setFuture([]);
-      setOriginal(studioCv);
+      // Still the same CV, so Compare keeps showing everything that changed since it was added.
       replaceDraft(studioCv, cvDataToText(studioCv), studioId ?? null);
       setTemplateId(studioTemplate);
       setCvFileName(studioTitle);
@@ -2543,7 +2627,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   useEffect(() => {
     const frame = requestAnimationFrame(() => refreshStudio());
     return () => cancelAnimationFrame(frame);
-  }, [visible, busy, editor, activeId, studioId, linkedCv, studioCv, studioTemplate, studioJob, studioJobRef, studioApplication, linkedJob]);
+  }, [visible, busy, editor, activeId, studioId, linkedCv, resource, resourceDirty, studioCv, studioTemplate, studioJob, studioJobRef, studioApplication, linkedJob]);
   const prepareJob = useEffectEvent(() => openDocument("job"));
   useEffect(() => {
     if (!visible || busy || loadFailed || editor || missing !== "job" || !studioJob || temporaryJob || !studioReady) return;
@@ -3047,20 +3131,28 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
             </button>
           </div>
           {draft && resource && <div className="occ4-resource-status">
-            <div className="occ4-resource-text"><strong>{resource.title}</strong><span>{resourceDirty ? "Unsaved changes" : "Saved CV"}{resource.shared ? " · Shared link" : ""}</span>{resourceDirty && resource.shared && <span>Updating also changes your shared link.</span>}</div>
-            {resourceDirty && <Button size="sm" disabled={busy || loadFailed || !!editor} onClick={() => void runUpdate()} title={resource.shared ? "Changes will also appear on your shared CV link" : undefined}>Update saved CV</Button>}
+            <div className="occ4-resource-text"><strong>{resource.title}</strong><span>{resourceDirty ? "Unsaved changes" : "Saved CV"}{resource.shared ? " · Shared link" : ""}</span>{separateCopy && <span>This is not your active CV. Edits here don’t change the CV in Studio.</span>}{resourceDirty && resource.shared && <span>Updating also changes your shared link.</span>}</div>
+            <div className="occ4-resource-actions">
+              {resourceDirty && <Button size="sm" variant={separateCopy ? "ghost" : undefined} disabled={busy || loadFailed || !!editor} onClick={() => void runUpdate()} title={resource.shared ? "Changes will also appear on your shared CV link" : undefined}>{separateCopy ? "Update this copy" : "Update saved CV"}</Button>}
+              {separateCopy && <Button size="sm" disabled={busy || loadFailed || !!editor} onClick={() => void (resourceDirty ? runUpdate(true) : activateSavedCv(resource.id))}>{resourceDirty ? "Save and make active" : "Make active"}</Button>}
+            </div>
           </div>}
           {resourceNotice && <p className="occ4-resource-notice" role="status">{resourceNotice}</p>}
           {draft && (past.length > 0 || future.length > 0 || resourceDirty || linkedCv && !!studioBinding || !!resource) && (
             <div className="occ4-version-actions">
               <button type="button" className="occ4-chip" disabled={(!past.length && !linkedCv && (!resource || resourceDirty)) || busy || loadFailed || !!editor} onClick={() => void requestRestore({ direction: "undo" })}>Undo</button>
               <button type="button" className="occ4-chip" disabled={(!future.length && !linkedCv && (!resource || resourceDirty)) || busy || loadFailed || !!editor} onClick={() => void requestRestore({ direction: "redo" })}>Redo</button>
-              <button type="button" className="occ4-chip" disabled={busy || loadFailed || !!editor} onClick={compareDraft}>Compare</button>
+              <button type="button" className="occ4-chip" disabled={busy || loadFailed || !!editor} aria-pressed={!!shownComparison} onClick={() => void toggleComparison()}>{shownComparison ? "Back to CV" : "Compare"}</button>
               <button type="button" className="occ4-chip" disabled={busy || loadFailed || !!editor} onClick={() => void runSave()}>Save as new version</button>
             </div>
           )}
           <div className="occ4-pv-scroll">
-            {!draft ? (
+            {shownComparison ? (
+              <section className="occ4-pv-compare" aria-label="Compare changes">
+                <b>{shownComparison.title}</b>
+                <ComparisonBody diff={shownComparison.diff} status={shownComparison.status} />
+              </section>
+            ) : !draft ? (
               <p className="occ4-pv-empty">Bring a CV (PDF or DOCX) to see your working draft here.</p>
             ) : editMode ? (
               <Occ4Editor key={editOpenSeq} cv={draft} onEdit={handleInlineEdit} />
@@ -3072,13 +3164,13 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   ) : null;
 
   return (
-    <LiveDraft.Provider value={draft}>
+    <LiveDraft.Provider value={draft}><DraftSaved.Provider value={linkedCv}>
     <V4CopilotFrame panel={panel} compact={compact} modal={modal} drawerOpen={drawerOpen} onCloseDrawer={closeNav}>
       <div className={`occ4-v4body${previewOpen ? " with-preview" : ""}`}>
         {activeDeleted ? <div className="occ4-main"><p role="alert">This conversation was deleted in another session.</p></div> : <>{mainEl}{paperEl}{previewEl}</>}
       </div>
     </V4CopilotFrame>
-    </LiveDraft.Provider>
+    </DraftSaved.Provider></LiveDraft.Provider>
   );
 }
 
@@ -3355,12 +3447,13 @@ function renderChatSuggestion(intent: ChatIntent, run: (intent: ChatIntent) => v
   );
 }
 
-function renderSaved(title: string): ReactNode {
+function renderSaved(title: string, linked: boolean): ReactNode {
   return (
     <CopilotCard title="Saved to your library" icon={<Spark />} tag="done">
       <p className="occ4-advice-summary">
-        Saved <b>{title}</b> as a new private version. Your active CV is untouched — open it from
-        your library and export to PDF or DOCX.
+        Saved <b>{title}</b> as a new private version. {linked
+          ? "This chat is still working on your active CV, so new edits go there, not to the copy."
+          : "Your active CV is untouched — open it from your library and export to PDF or DOCX."}
       </p>
       <div className="occ4-rec-apply"><Link className="occ4-pv-toggle" href={V4_LIBRARY_HREF}>Open library</Link></div>
     </CopilotCard>
