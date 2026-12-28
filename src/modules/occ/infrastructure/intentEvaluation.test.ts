@@ -13,6 +13,7 @@ const replace = { ...target, action: "replace", from: "measuring 310 ms across 4
 const first = `The bulletin 3 below under Northwind should be edited to include "${replace.value}" instead of "${replace.from}" Built delivery workflows by ${replace.from}.`;
 const pending = JSON.stringify({ turns: [first], request: { kind: "edit", transition: "start", operations: [replace] },
   proposed: ["Built delivery workflows and reduced latency by 27%."] });
+const offered = JSON.stringify({ offer: { action: "rewrite your summary and your skills", parts: ["your summary", "your skills"] } });
 const cases: [string, Partial<ChatInput> & { message: string }, object][] = [
   ["passive replacement", { message: first }, { kind: "edit", operations: [replace] }],
   ["unquoted replacement", { message: `For Northwind point three, swap ${replace.from} for ${replace.value}` }, { kind: "edit", operations: [replace] }],
@@ -48,6 +49,12 @@ const cases: [string, Partial<ChatInput> & { message: string }, object][] = [
     state: JSON.stringify({ suggestions: { from: "refine", items: [{ n: 1, target: "Summary", wording: "Backend engineer." }] } }) }, { kind: "answer" }],
   ["an opinion on a section with a suggestion open", { message: "What do you think about the summary for a Staff Backend Engineer?",
     state: JSON.stringify({ suggestions: { from: "refine", items: [{ n: 1, target: "Summary", wording: "Backend engineer." }] } }) }, { kind: "answer" }],
+  ["advice comes with a concrete offer", { message: "What can be done to improve this CV to match the JD?", description: "Senior backend engineer. Python and Kubernetes required." }, { kind: "answer", offer: { do: "refine" } }],
+  ...["yes propose", "propose it", "do that", "yes", "sounds good, go for it", "sim, por favor"].map((message): [string, { message: string; state: string }, object] =>
+    [`takes up the offer: ${message}`, { message, state: offered }, { kind: "accept" }]),
+  ["takes up part of the offer", { message: "start with the summary", state: offered }, { kind: "accept", targets: ["summary"] }],
+  ["asks about the offer", { message: "Why the skills?", state: offered }, { kind: "answer" }],
+  ["wants something else", { message: "No, write a cover letter instead", state: offered }, { kind: "tool", tool: "cover" }],
   ["an unclear request offers choices", { message: "Can you fix it?" }, { kind: "clarify", options: expect.any(Array) }],
   ["dependent action", { message: "Shorten the third Northwind bullet, then write a cover letter." }, { kind: "edit", operations: [{ ...target, action: "rewrite" }], then: "cover" }],
 ];

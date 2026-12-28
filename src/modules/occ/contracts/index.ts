@@ -2,7 +2,7 @@
 export const OCC_ENGINE_MANIFEST = Object.freeze({
   engineVersion: "0.1.0",
   contractMajor: 1,
-  chatPromptRevision: "chat-4-intent",
+  chatPromptRevision: "chat-5-offers",
   chatPolicyRevision: "chat-grounding-1",
   evaluationRevision: "intent-1-pending",
 });
@@ -38,8 +38,12 @@ export type IntentOperation = {
   value?: string;
 };
 
+/** The next step Copilot recommends. The app shows it as a button with its cost, and remembers it. */
+export type IntentOffer = { do: ChatIntent; targets?: string[] };
+
 export type IntentResult = { transition: typeof INTENT_TRANSITIONS[number] } & (
-  | { kind: "answer"; text: string }
+  | { kind: "answer"; text: string; offer?: IntentOffer }
+  | { kind: "accept"; targets?: string[] }
   | { kind: "clarify"; text: string; options?: string[] }
   | { kind: "select"; picks: number[] }
   | { kind: "tool"; tool: typeof INTENT_TOOLS[number] }

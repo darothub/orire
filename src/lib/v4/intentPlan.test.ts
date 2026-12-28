@@ -79,7 +79,21 @@ describe("answers to a clarification about a figure", () => {
 
   it("keeps showing the bullet when the answer does not repeat the employer", () => {
     expect(intentIndex(fabrikam(), "Replace it", task.turns)).toContain("2: Built a mobile application serving 1000 users.");
-    expect(intentIndex(fabrikam(), "Replace it")).not.toContain("1000 users");
+  });
+
+  it("shows the CV's wording even when the message names no employer, so advice has something to read", () => {
+    const cv = fabrikam();
+    cv.basics.email = "private@example.test";
+    cv.skills = [{ id: "s", category: "Languages", items: ["Kotlin", "Java"] }];
+    const index = intentIndex(cv, "What can be done to improve this CV to match the job?");
+    expect(index).toContain("1000 users");
+    expect(index).toContain("Kotlin");
+    expect(index).not.toContain("private@example.test");
+    cv.experience.push(...Array.from({ length: 40 }, (_, i) => ({ id: `x${i}`, company: `Contoso ${i}x`, role: "Engineer", highlights: ["y".repeat(300)] })));
+    const long = intentIndex(cv, "Improve Contoso 39x");
+    expect(long.length).toBeLessThanOrEqual(6000);
+    expect(long.startsWith("experience: Contoso 39x")).toBe(true);
+    expect(long.split("\n").filter(l => l.startsWith("1: y")).every(l => l.length === 303)).toBe(true);
   });
 
   it("completes the edit from a two-word answer", () => {

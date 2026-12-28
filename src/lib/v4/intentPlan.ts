@@ -39,19 +39,23 @@ export function continuedTask(cv: CVData | null, task: IntentTask | null, result
     ? task : null;
 }
 
-/** Never send contact fields, internal IDs or the entire document for target selection.
- * Earlier turns count: "Replace it" must still show the bullet under discussion. */
+/** The CV's wording for the interpreter, without contact fields or internal IDs. Advice about a CV needs
+ * to read it, so every entry is included while it fits. What the conversation names comes first:
+ * "Replace it" must still show the bullet under discussion. */
 export function intentIndex(cv: CVData | null, message: string, turns: readonly string[] = []) {
   if (!cv) return "";
   const text = key([...turns, message].join("\n"));
   const lines = rows(cv).map(row => {
     const named = !!row.name && text.includes(key(row.name));
-    const items = row.items.flatMap((item, i) =>
-      named || (item.length >= 10 && text.includes(key(item))) ? [`${i + 1}: ${item}`] : []);
-    return { relevant: named || items.length > 0, line: `${row.section}: ${row.name} (${row.role ?? ""}), ${row.items.length} items\n${items.join("\n")}` };
+    const items = row.items.map((item, i) => `${i + 1}: ${item}`);
+    return { relevant: named || row.items.some(item => item.length >= 10 && text.includes(key(item))), line: `${row.section}: ${row.name} (${row.role ?? ""}), ${row.items.length} items\n${items.join("\n")}` };
   });
   const basics = [cv.basics.title, cv.basics.summary].filter(Boolean).join("\n");
-  return [...lines.sort((a, b) => Number(b.relevant) - Number(a.relevant)).map(r => r.line), basics].join("\n").slice(0, 6000);
+  const parts = [...lines.filter(r => r.relevant).map(r => r.line), basics, ...lines.filter(r => !r.relevant).map(r => r.line)];
+  // Whole entries only: a bullet cut in half would read as evidence.
+  let used = 0;
+  if (parts[0]) parts[0] = parts[0].slice(0, 5999);
+  return parts.filter(part => part && (used += part.length + 1) <= 6000).join("\n");
 }
 
 export function taskContext(task: IntentTask | null) {

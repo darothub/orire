@@ -3402,7 +3402,8 @@ test.describe("v4 Copilot CV choice", () => {
     const chats: string[] = [];
     await page.route("**/api/occ/chat", async route => {
       chats.push(route.request().postDataJSON().message);
-      await route.fulfill({ json: interpret ? { kind: "answer", transition: "start", text: advice } : { reply: advice } });
+      await route.fulfill({ json: !interpret ? { reply: advice } : chats.at(-1) === "Do that"
+        ? { kind: "accept", transition: "continue" } : { kind: "answer", transition: "start", text: advice } });
     });
     const summary = "Backend engineer who guides API design across Kotlin, Java and Spring Boot services.";
     let wording = summary;
@@ -3424,18 +3425,17 @@ test.describe("v4 Copilot CV choice", () => {
     await composer(page).press("Enter");
     await expect(thread(page)).toContainText("more Staff-level");
     const go = async () => {
+      // The interpreter shows the scope and cost with the advice, so accepting it runs exactly that.
+      if (interpret) await expect(page.getByRole("button", { name: "Rewrite your summary · 1 refine", exact: true })).toBeVisible();
       await composer(page).fill("Do that");
       await composer(page).press("Enter");
-      if (!interpret) return;
-      await expect(thread(page)).toContainText("I’ll rewrite only your summary.");
-      await page.getByRole("button", { name: "Rewrite your summary · 1 refine", exact: true }).click();
     };
     await go();
     await expect(thread(page)).toContainText("Rewriting only your summary.");
     await expect(thread(page)).toContainText("Refine — suggested edits");
     await expect(page.locator(".or-diff__new").last()).toHaveText(summary);
     await expect(thread(page)).not.toContainText("Rewrote the bullets again.");
-    expect(chats).toHaveLength(1);
+    expect(chats).toHaveLength(interpret ? 2 : 1);
     expect(refines).toHaveLength(2);
     expect(refines[1].guidance?.instruction).toContain("Rewrite only your summary.");
     expect(refines[1].guidance?.instruction).not.toContain("bulletins");
@@ -3449,7 +3449,7 @@ test.describe("v4 Copilot CV choice", () => {
     wording = "Backend engineer who guides 4500 engineers.";
     await composer(page).fill("Is the summary strong enough now?");
     await composer(page).press("Enter");
-    await expect.poll(() => chats.length).toBe(2);
+    await expect.poll(() => chats.length).toBe(interpret ? 3 : 2);
     await expect(thread(page).getByText(advice)).toHaveCount(2);
     await go();
     await expect(thread(page)).toContainText("added a figure that isn't in your CV (4500)");
@@ -3457,6 +3457,7 @@ test.describe("v4 Copilot CV choice", () => {
   });
 
   test("an unclear follow-up opens a pop-up, and one tap continues the request", async ({ page, db, e2eUser }, testInfo) => {
+    test.skip(interpret, "The interpreter offers the parts as buttons with the advice, covered below");
     const cv = cvFor("Northwind");
     cv.basics.summary = "Backend engineer working with Kotlin and Java.";
     const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
@@ -3691,6 +3692,80 @@ test.describe("v4 Copilot CV choice", () => {
     await expect(card("approved")).toContainText("that CV was deleted");
     await card("approved").getByText("See the change").click();
     await expect(card("approved").locator(".or-diff__new")).toContainText("latency by 41%");
+  });
+
+  test("an offer to edit is remembered and taken up in any words, with no dead ends", async ({ page, db, e2eUser }, testInfo) => {
+    test.skip(!interpret, "Requires the interpreter build");
+    const cv = cvFor("Northwind");
+    cv.basics.summary = "Backend engineer working with Kotlin and Java.";
+    cv.skills = [{ id: "sk", category: "Languages", items: ["Kotlin", "Java"] }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const calls: { message: string; state?: string; cv: string }[] = [];
+    let reply: { status?: number; json: object };
+    await page.route("**/api/occ/chat", route => { calls.push(route.request().postDataJSON()); return route.fulfill(reply); });
+    const refines: { guidance: { instruction: string } }[] = [];
+    await page.route("**/api/ai/refine", route => { refines.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, raw: JSON.stringify({ title: "Principal Engineer", summary: "Backend engineer delivering services in Kotlin and Java." }) } }); });
+    const send = async (text: string) => { await composer(page).fill(text); await composer(page).press("Enter"); };
+    const all = page.getByRole("button", { name: "Rewrite your summary, your skills and your experience · 1 refine" });
+    await openAt(page);
+    await suggested(page).click();
+
+    // The wording from the report: an offer written as prose, with no offer attached.
+    reply = { json: { kind: "answer", transition: "start", text: "Lead the summary with production ownership, surface one service in your experience, and reorder your skills. If you want, I can propose the highest-impact edits by CV section." } };
+    await send("What can be done to improve this CV to match the JD?");
+    await expect(all).toBeVisible();
+    expect(calls[0].cv).toContain("Kotlin");
+    await expect(page.getByRole("button", { name: "Only your summary" })).toBeVisible();
+    await testInfo.attach("copy-offer", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await testInfo.attach("copy-offer-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // An unusable reply keeps the offer open instead of asking for an employer and a bullet.
+    reply = { status: 502, json: { error: "unusable" } };
+    await send("yes propose");
+    await expect(thread(page)).toContainText("My suggestion is still open below");
+    await expect(all).toBeVisible();
+    expect(JSON.parse(calls[1].state!).offer).toEqual({ action: "rewrite your summary, your skills and your experience", parts: ["your summary", "your skills", "your experience"] });
+    expect(refines).toHaveLength(0);
+
+    // Part of the offer, in the user's own words: only the summary changes, and nothing is saved yet.
+    reply = { json: { kind: "accept", transition: "continue", targets: ["summary"] } };
+    await send("start with the summary");
+    await expect(page.getByRole("button", { name: /^Apply 1 change/ })).toBeVisible();
+    expect(refines).toHaveLength(1);
+    expect(refines[0].guidance.instruction).toContain("Rewrite only your summary. Change nothing else.");
+    await expect(thread(page)).not.toContainText("Principal Engineer");
+    await expect(thread(page)).not.toContainText("Nothing is waiting");
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
+    await testInfo.attach("copy-offer-accepted", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
+  test("a structured offer is accepted whole, and a wider request is offered with its cost first", async ({ page, db, e2eUser }) => {
+    test.skip(!interpret, "Requires the interpreter build");
+    const cv = cvFor("Northwind");
+    cv.basics.summary = "Backend engineer working with Kotlin and Java.";
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    let reply: object = { kind: "answer", transition: "start", text: "Lead with production ownership.", offer: { do: "refine", targets: ["summary"] } };
+    await page.route("**/api/occ/chat", route => route.fulfill({ json: reply }));
+    let refines = 0;
+    await page.route("**/api/ai/refine", route => { refines++; return route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: "Backend engineer delivering services in Kotlin and Java." }) } }); });
+    const send = async (text: string) => { await composer(page).fill(text); await composer(page).press("Enter"); };
+    await openAt(page);
+    await suggested(page).click();
+    await send("How is my summary?");
+    await expect(page.getByRole("button", { name: "Rewrite your summary · 1 refine" })).toBeVisible();
+    reply = { kind: "accept", transition: "continue", targets: ["summary", "Northwind"] };
+    await send("yes, and Northwind too");
+    await expect(page.getByRole("button", { name: /^Rewrite your summary and your .*Northwind · 1 refine/ })).toBeVisible();
+    expect(refines).toBe(0);
+    reply = { kind: "accept", transition: "continue" };
+    await send("sounds good");
+    await expect(page.getByRole("button", { name: /^Apply 1 change/ })).toBeVisible();
+    expect(refines).toBe(1);
   });
 
   test("used suggestions never answer a question, and Refine always offers Refine", async ({ page, db, e2eUser }, testInfo) => {

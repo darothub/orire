@@ -30,7 +30,7 @@ import { explicitCvEdit, previewScopedEdit } from "@/lib/v4/scopedRefine";
 import { continuedTask, intentIndex, planIntent, taskContext, type IntentTask } from "@/lib/v4/intentPlan";
 import type { IntentResult } from "@/lib/occ/chat";
 import { resolveEvidenceEdit, type EvidencePlan } from "@/lib/v4/evidenceScopedEdit";
-import { followUpGuidance, isGoAhead, resolveFollowUp, type Subject } from "@/lib/v4/followUp";
+import { followUpGuidance, isGoAhead, offeredSubject, promisesEdits, resolveFollowUp, subjectParts, type Subject } from "@/lib/v4/followUp";
 import { copilotState } from "@/lib/v4/copilotState";
 import { planSectionRewrite, sectionMode, type SectionPick, type SectionPlan } from "@/lib/v4/sectionRewrite";
 import { startGuidedEdit, guidedReply, resolveGuidedChoice, planMultiEdit, type GuidedChoice, type GuidedEdit, type MultiEditPlan } from "@/lib/v4/guidedCvEdit";
@@ -1081,6 +1081,26 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     sayBot(`I’ll rewrite only ${follow.subject.label}. Nothing else will change, and you review it before it’s applied.`);
     setTask({ turns: [text], question: `Pending action: rewrite ${follow.subject.label}` });
     setOffer({ tool: "refine", text, subject: follow.subject });
+    return true;
+  }
+  /** Say the recommended next step in the chat and show it as a button with its cost. Taking it up in any words, or tapping, runs it. */
+  function recommend(lead: string, subject: Subject, text: string) {
+    sayBot(`${lead} I can rewrite ${subject.label} next. You review every change before it’s applied.`.trim());
+    setOffer({ tool: "refine", text, subject });
+  }
+  /** Copilot's reply couldn't be used. Go on from what was being discussed instead of stopping. */
+  function recover(text: string): boolean {
+    if (offer && !confirmation) {
+      sayBot("I didn’t catch that, so nothing changed. My suggestion is still open below.");
+      return true;
+    }
+    if (!draft || confirmation || answering) return false;
+    const latest = transcript.findLast(t => t.role === "OCC")?.text ?? "";
+    const named = offeredSubject(draft, [text], text, latest);
+    const subject = promisesEdits(latest) ? named ?? offeredSubject(draft, [latest], text, latest) : null;
+    if (!subject) return false;
+    clearIntent();
+    recommend("", subject, text);
     return true;
   }
   function rewriteSubject(subject: Subject, text: string) {
@@ -2350,13 +2370,32 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     void previewIntent(result.plan, context);
   }
 
-  function acceptOffer(current: Offer) {
+  /** The user took up the offer in their own words. Its cost is already on screen, and every edit still needs approval. */
+  function acceptInWords(targets: string[] | undefined, text: string) {
+    if (!offer || confirmation) return sayBot("There is nothing open to accept. Tell me what you'd like to change.");
+    if ("plan" in offer) {
+      setOffer(null);
+      return task ? void previewIntent(offer.plan, task) : undefined;
+    }
+    if (offer.tool !== "refine" || !draft) { const { tool, text: asked } = offer; clearIntent(); return tool === "compare" ? void compareDraft() : handle(tool, asked); }
+    const wanted = targets ? offeredSubject(draft, targets, text, offer.subject?.advice ?? "") : null;
+    if (wanted && offer.subject && [...wanted.scope].some(id => !offer.subject!.scope.has(id))) {
+      // More than was offered is a new offer, not an acceptance.
+      return recommend("", wanted, text);
+    }
+    const subject = wanted ?? offer.subject;
+    const asked = offer.text;
+    clearIntent();
+    return subject ? rewriteSubject(subject, `${asked}\n${text}`) : handle("refine", asked);
+  }
+
+  function acceptOffer(current: Offer, part?: Subject) {
     if (current !== offer || busy || requestLock.current || outdated()) return;
     setOffer(null);
     if ("plan" in current) return task && void previewIntent(current.plan, task);
     clearIntent();
     if (current.tool === "compare") return void compareDraft();
-    if (current.subject) return rewriteSubject(current.subject, current.text);
+    if (current.subject) return rewriteSubject(part ?? current.subject, current.text);
     handleRef.current(current.tool, current.text);
   }
 
@@ -2386,10 +2425,24 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     const turns = prior ? [prior.turns[0], ...prior.turns.slice(1).slice(-3), text] : [text];
     if (result.kind === "answer" || result.kind === "clarify") {
       if (result.transition === "start") clearIntent();
-      if (result.kind === "answer") return sayBot(result.text);
+      if (result.kind === "answer") {
+        const next = result.offer?.do;
+        if (next && next !== "refine" && !actionLock(plan, next)) {
+          sayBot(result.text);
+          return setOffer({ tool: next, text });
+        }
+        if (next !== "refine" && (next || !promisesEdits(result.text)) || !draft || confirmation) return sayBot(result.text);
+        // Without named targets, "it" is what the user asked about, then what the answer talks about.
+        const subject = result.offer?.targets ? offeredSubject(draft, result.offer.targets, text, result.text)
+          : next ? null : offeredSubject(draft, [text], text, result.text) ?? offeredSubject(draft, [result.text], text, result.text);
+        if (subject) return recommend(result.text, subject, text);
+        sayBot(`${result.text} I can refine your whole CV next. You review every change before it’s applied.`);
+        return setOffer({ tool: "refine", text: CHAT_ACTION_LABEL.refine });
+      }
       setTask({ ...prior, turns, question: result.text });
       return ask(result.text, text, (result.options ?? []).map(label => ({ do: "say", label })));
     }
+    if (result.kind === "accept") return acceptInWords(result.targets, text);
     if (result.kind === "select") {
       if (!proposals) return sayBot("There are no open suggestions to choose from. Tell me what you'd like to change.");
       clearIntent();
@@ -2409,7 +2462,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     if (result.tool === "show-proposal") {
       if (confirmation || offer) return sayBot("Review the pending action below. Nothing has been applied.");
       if (suggestionsOpen()) return sayBot("Your suggestions are in the card above. Apply them there, or tell me which ones to use. Nothing has been applied.");
-      return sayBot("There is no current proposal. Please specify the change you want.");
+      if (recover(text)) return;
+      return sayBot("Nothing is waiting for your review. Tell me what you'd like to change, or ask me to refine your CV.");
     }
     if (result.tool === "interview-answer") return sayBot("Start interview practice before submitting an answer.");
     if (result.tool === "refine" && followUp(text)) return;
@@ -2421,6 +2475,15 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     }
     setTask({ turns, question: `Pending action: ${tool}` });
     setOffer({ tool, text });
+  }
+
+  /** What "yes" or "start with the summary" would refer to. */
+  function offerState() {
+    if (!offer || confirmation || task?.paused) return undefined;
+    if ("plan" in offer) return { action: "prepare the edits you asked for" };
+    const parts = offer.subject && draft ? subjectParts(draft, offer.subject).map(p => p.label) : [];
+    return { action: offer.subject ? `rewrite ${offer.subject.label}` : offer.tool in CHAT_ACTION_LABEL ? CHAT_ACTION_LABEL[offer.tool as ChatIntent] : offer.tool,
+      ...(parts.length ? { parts } : {}) };
   }
 
   async function interpretMessage(text: string) {
@@ -2437,7 +2500,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
         body: JSON.stringify({
           interpreter: true, message: text, interview: answering, task: taskContext(task),
-          state: copilotState({ proposals, open: suggestionsOpen(), last: previous, screen: screen?.label }),
+          state: copilotState({ proposals, open: suggestionsOpen(), last: previous, screen: screen?.label, offer: offerState(), awaitingApproval: !!confirmation }),
           cv: intentIndex(draft, text, [...(task?.turns ?? []), ...transcript.filter(t => t.role === "you").slice(-4).map(t => t.text)]), description: roleReady ? description : "",
           history: transcript.slice(Math.max(0, historyStart - sequenceOffset, transcript.length - CHAT_HISTORY_TURNS)).map(({ role, text }) => ({ role, text })),
         }),
@@ -2450,6 +2513,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         setInput(text);
         return push(<CardRow>{renderNoReplies(chatUsage?.cap ?? null, plan === "pro")}</CardRow>);
       }
+      else if (response.status === 502 && recover(text)) return;
       else throw new Error(data?.error || "Unable to interpret the request.");
     } catch (error) {
       if (currentScope(scope)) {
@@ -2498,7 +2562,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         clearIntent();
         if (rewriteSection(value)) return;
       }
-      const action = answering || confirmation ? null : namedAction(value);
+      // "Refine" while a rewrite is on offer takes up that offer. It is not a new, wider request.
+      const named = answering || confirmation ? null : namedAction(value);
+      const action = named === "refine" && offer && !("plan" in offer) && offer.subject ? null : named;
+      if (named && !action) return acceptInWords(undefined, value);
       if (action) {
         setPending(null);
         return routeIntent({ kind: "tool", transition: "start", tool: action }, value);
@@ -2926,6 +2993,9 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
                     (offer.tool === "refine" ? " · 1 refine" : offer.tool === "interview" ? " · 1 question" : "")
                   : TOOLS.find(t => t.id === offer.tool)?.label}
               </button>
+              {!("plan" in offer) && offer.subject && draft && subjectParts(draft, offer.subject).map(part => (
+                <button key={part.label} type="button" className="occ4-chip" disabled={busy || loadFailed} onClick={() => acceptOffer(offer, part)}>Only {part.label}</button>
+              ))}
               <button type="button" className="occ4-chip" disabled={busy} onClick={clearIntent}>Dismiss</button>
             </div>
           )}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sampleCV } from "@/lib/cv/sample";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
 import type { LastResult } from "./copilotTask";
-import { followUpGuidance, isGoAhead, newFigures, resolveFollowUp } from "./followUp";
+import { followUpGuidance, isGoAhead, newFigures, offeredSubject, promisesEdits, resolveFollowUp, subjectParts } from "./followUp";
 
 const cv = structuredClone(sampleCV);
 cv.basics.summary = "Backend engineer with 8 years in Kotlin, Java and Spring Boot.";
@@ -84,5 +84,21 @@ describe("follow-up guards", () => {
   it("finds figures the CV does not contain", () => {
     expect(newFigures(cv, "Engineer with 8 years")).toEqual([]);
     expect(newFigures(cv, "Led 4500 engineers")).toEqual(["4500"]);
+  });
+});
+
+describe("recommended next steps", () => {
+  it("names only parts this CV has, and lets the user take one of them", () => {
+    const subject = offeredSubject(cv, ["summary", "experience", "skills", "Contoso"], "Match the job", "Lead with ownership.")!;
+    expect([...subject.scope].sort()).toEqual(["exp:0", "exp:1", "skills", "summary"]);
+    expect(subject.label).toBe("your summary, your experience and your skills");
+    expect(subjectParts(cv, subject).map(p => p.label)).toEqual(["your summary", "your experience", "your skills"]);
+    expect(offeredSubject(cv, ["Northwind"], "", "")!.scope).toEqual(new Set(["exp:0"]));
+    expect(offeredSubject(cv, ["Kubernetes"], "", "")).toBeNull();
+    expect(subjectParts(cv, offeredSubject(cv, ["summary"], "", "")!)).toEqual([]);
+  });
+  it("notices an offer to edit however Copilot words it", () => {
+    for (const text of ["If you want, I can propose the highest-impact edits by CV section.", "If you want, I can turn this into exact CV edits section by section.", "Shall I tailor it?"]) expect(promisesEdits(text), text).toBe(true);
+    for (const text of ["Your summary is clear.", "I can write a cover letter.", "The edits are saved."]) expect(promisesEdits(text), text).toBe(false);
   });
 });
