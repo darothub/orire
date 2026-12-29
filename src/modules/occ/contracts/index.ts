@@ -2,7 +2,7 @@
 export const OCC_ENGINE_MANIFEST = Object.freeze({
   engineVersion: "0.1.0",
   contractMajor: 1,
-  chatPromptRevision: "chat-4-intent",
+  chatPromptRevision: "chat-9-answered",
   chatPolicyRevision: "chat-grounding-1",
   evaluationRevision: "intent-1-pending",
 });
@@ -38,8 +38,12 @@ export type IntentOperation = {
   value?: string;
 };
 
+/** The next step Copilot recommends. The app shows it as a button with its cost, and remembers it. */
+export type IntentOffer = { do: ChatIntent; targets?: string[] };
+
 export type IntentResult = { transition: typeof INTENT_TRANSITIONS[number] } & (
-  | { kind: "answer"; text: string }
+  | { kind: "answer"; text: string; offer?: IntentOffer }
+  | { kind: "accept"; targets?: string[] }
   | { kind: "clarify"; text: string; options?: string[] }
   | { kind: "select"; picks: number[] }
   | { kind: "tool"; tool: typeof INTENT_TOOLS[number] }
@@ -74,9 +78,9 @@ export const CHAT_STATE_MAX = 3000;
 export const CHAT_REPLY_MAX = 900;
 export const CHAT_CV_MAX = 30000;
 export const CHAT_JD_MAX = 15000;
-/** What the model actually reads per message: a chat answer does not need the whole document. */
+/** What the model reads per message. The job is sent whole: requirements are often at the end. */
 export const CHAT_CV_PROMPT_MAX = 6000;
-export const CHAT_JD_PROMPT_MAX = 3000;
+export const CHAT_JD_PROMPT_MAX = CHAT_JD_MAX;
 
 export interface ChatTurn { role: "you" | "OCC"; text: string }
 export interface ChatReply { intent: ChatIntent | null; reply: string }

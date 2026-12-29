@@ -33,6 +33,6 @@ The product owner asked that a saved Copilot chat still show, after a reload, wh
 - **What:** the wording before and after each change, labels, the outcome and what was skipped. At most 12,000 bytes a message. Never a whole CV, job description, prompt or raw provider reply.
 - **Images:** not stored. Before and after pages are redrawn from the CV's existing revision history, for its owner only.
 - **Who:** only chats that are already saved (Career plan). Nothing changes for chats that are not saved.
-- **Use:** read-only history. It cannot apply a change, no AI request is repeated, and the record itself is never sent to a model.
+- **Use:** read-only history. It cannot apply a change, no AI request is repeated. When the user continues the chat, the interpreter gets a short note of recent decisions (labels, and up to 90 characters of each approved or declined change) with the recent messages, so it does not repeat a declined suggestion.
 - **Removal:** deleted with the chat or the account, and included in the account export. Deleting the CV removes its images.
 - **Notice:** the privacy page now names suggested and decided changes.

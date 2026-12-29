@@ -1,7 +1,7 @@
 /**
  * What a saved chat keeps beside a message, so a reload still shows what was suggested
- * and what the user decided. It is history to read: it can never apply a change, and it
- * is never sent to a model. It holds the wording that changed, not a whole CV. Images are
+ * and what the user decided. It is history to read: it can never apply a change, and only
+ * a short note of recent decisions is given to the interpreter (historyTurn). It holds the wording that changed, not a whole CV. Images are
  * redrawn from the user's own saved CV, so they disappear when that CV is deleted.
  */
 export type RecordChange = { label: string; before: string; after: string; note?: string };
