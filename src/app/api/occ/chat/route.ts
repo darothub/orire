@@ -45,7 +45,7 @@ export async function POST(req: Request) {
         ? respond({ error: "The Copilot is unavailable right now. Try again in a moment.",
           ...(input.interpreter ? { code: "interpreter-unavailable" } : {}) }, 503)
         : respond({ error: input.interpreter
-          ? "I couldn't turn that into a safe reply, so nothing changed. For an edit, name the employer, the bullet and the words to use."
+          ? "I couldn't work that out, so nothing changed and no reply was used. Please try again."
           : "The Copilot could not answer that. Try rephrasing." }, 502);
     }
     return respond(result.reply, 200);

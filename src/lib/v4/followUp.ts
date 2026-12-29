@@ -27,7 +27,11 @@ export const isGoAhead = (text: string) => text.length <= 300 && goAhead.test(pl
 
 const kindOf = (id: string) => id.split(":")[0];
 function describe(cv: CVData, scope: ReadonlySet<string>) {
-  const names = [...scope].map(id => {
+  // "your experience" reads better than a list of every role.
+  const all = (kind: string, count: number) => count > 1 && [...scope].filter(id => id.startsWith(kind)).length === count;
+  const jobs = all("exp:", cv.experience.length), projects = all("prj:", cv.projects.length);
+  const ids = [...new Set([...scope].map(id => jobs && id.startsWith("exp:") ? "experience" : projects && id.startsWith("prj:") ? "projects" : id))];
+  const names = ids.map(id => {
     const i = Number(id.split(":")[1]);
     if (id.startsWith("exp:")) return `your ${[cv.experience[i].role, cv.experience[i].company].filter(Boolean).join(" role at ")}`;
     if (id.startsWith("prj:")) return `your ${cv.projects[i].name} project`;
@@ -51,6 +55,38 @@ function bulletSubjects(cv: CVData, scope: ReadonlySet<string>, advice: string):
       return text.trim() && resolveBulletScope(cv, label).kind === "bullet" ? [{ scope: new Set([id]), label, source: label, advice, hint: text }] : [];
     });
   }).slice(0, 8);
+}
+
+/** The parts of this CV that a recommendation names. Anything the CV doesn't have is left out. */
+export function offeredSubject(cv: CVData, targets: readonly string[], source: string, advice: string): Subject | null {
+  const found = new Set(targets.flatMap(t => [...cvTargets(cv, t.toLowerCase())]));
+  const scope = new Set([...found].filter(id => id === "summary" ? cv.basics.summary : id === "title" ? cv.basics.title : id === "skills" ? cv.skills.length : true));
+  // The label, not the user's words, is the source: a bullet mentioned in passing must not narrow it.
+  return scope.size ? { scope, label: describe(cv, scope), source: describe(cv, scope), advice: advice.slice(0, 900) } : null;
+}
+/** One choice for each kind of section in an offer, so the user can take part of it. */
+export function subjectParts(cv: CVData, subject: Subject): Subject[] {
+  const kinds = [...new Set([...subject.scope].map(kindOf))];
+  return kinds.length < 2 ? [] : kinds.map(kind => {
+    const scope = new Set([...subject.scope].filter(id => kindOf(id) === kind));
+    return { ...subject, scope, label: describe(cv, scope), source: describe(cv, scope) };
+  });
+}
+/** What a recommendation still covers once part of it is done. `rest` is null when nothing is left. */
+export type NextStep = { rest: Subject | null; text: string };
+export function remaining(cv: CVData, offered: Subject, taken: Subject): Subject | null {
+  const scope = new Set([...offered.scope].filter(id => !taken.scope.has(id)));
+  return scope.size ? { ...offered, scope, label: describe(cv, scope), source: describe(cv, scope) } : null;
+}
+/** Copilot said it would edit something. That has to become a real offer, whatever words it used. */
+export const promisesEdits = (text: string) => plain(text).split(/(?<=[.!?])\s+/).some(s => offerLead.test(s) && !otherTask.test(s) &&
+  /\b(?:propos|rewrit|rephras|reword|refin|improv|tighten|shorten|polish|revis|strengthen|sharpen|edit|updat|adjust|tailor|draft|turn)\w*/i.test(s));
+
+/** The parts a refine recommendation covers. Without named targets, "it" is what the user asked about, then what the answer talks about. */
+export function recommendedSubject(cv: CVData, reply: { text: string; offer?: { do: string; targets?: string[] } }, said: string): Subject | null {
+  if (reply.offer?.targets) return offeredSubject(cv, reply.offer.targets, said, reply.text);
+  if (reply.offer || !promisesEdits(reply.text)) return null;
+  return offeredSubject(cv, [said], said, reply.text) ?? offeredSubject(cv, [reply.text], said, reply.text);
 }
 
 /** `turns` is the conversation before `text`. `previous` is the last completed refine, if any. */

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { runOccChat } from "./provider";
 import { fakeAiFor } from "@/lib/ai/server/fakeProvider";
+import { blankCV } from "@/lib/cv/schema";
+import { recommendedSubject } from "@/lib/v4/followUp";
+import { planIntent } from "@/lib/v4/intentPlan";
 import type { ChatInput } from "../contracts";
 
 vi.mock("server-only", () => ({}));
@@ -13,7 +16,13 @@ const replace = { ...target, action: "replace", from: "measuring 310 ms across 4
 const first = `The bulletin 3 below under Northwind should be edited to include "${replace.value}" instead of "${replace.from}" Built delivery workflows by ${replace.from}.`;
 const pending = JSON.stringify({ turns: [first], request: { kind: "edit", transition: "start", operations: [replace] },
   proposed: ["Built delivery workflows and reduced latency by 27%."] });
-const cases: [string, Partial<ChatInput> & { message: string }, object][] = [
+const offered = JSON.stringify({ offer: { action: "rewrite your summary and your skills", parts: ["your summary", "your skills"] } });
+// Several outcomes can be right. "asks" is an edit the app itself stops with a question, because no single target fits.
+const asks = "asks";
+// "offers" is advice the app turns into a real refine button, judged by the app's own code.
+const offers = "offers";
+type Outcome = object | typeof asks | typeof offers;
+const cases: [string, Partial<ChatInput> & { message: string }, Outcome | Outcome[]][] = [
   ["passive replacement", { message: first }, { kind: "edit", operations: [replace] }],
   ["unquoted replacement", { message: `For Northwind point three, swap ${replace.from} for ${replace.value}` }, { kind: "edit", operations: [replace] }],
   ["augment", { message: 'I want to change the bulletin on Northwind experience to include "Reduced latency by 27%"\n\nBuilt delivery workflows by measuring 310 ms across 40 executions.' }, { kind: "edit", operations: [{ action: "augment", value: replace.value }] }],
@@ -25,11 +34,11 @@ const cases: [string, Partial<ChatInput> & { message: string }, object][] = [
   }, { kind: "edit", operations: [{ ...target, position: 2, action: "replace" }] }],
   ["explanation", { message: "Why did you drop the benchmark?", task: pending }, { kind: "answer" }],
   ["acceptance is not approval", { message: "yes do that", task: pending }, { kind: "tool", tool: "show-proposal" }],
-  ["no pending action", { message: "yes do that" }, { kind: "clarify" }],
+  ["no pending action", { message: "yes do that" }, [{ kind: "clarify" }, offers]],
   ["cancel", { message: "Scrap that idea", task: pending }, { kind: "answer", transition: "cancel" }],
   ["advice", { message: "Should I remove the 310 ms figure? Don't change anything." }, { kind: "answer" }],
-  ["conflict", { message: "Shorten Northwind bullet 3: Led design reviews." }, { kind: "clarify" }],
-  ["duplicate roles", { message: "Shorten Northwind bullet 3", cv: `${cv}\nexperience: Northwind (Lead), 4 items` }, { kind: "clarify" }],
+  ["conflict", { message: "Shorten Northwind bullet 3: Led design reviews." }, [{ kind: "clarify" }, asks]],
+  ["duplicate roles", { message: "Shorten Northwind bullet 3", cv: `${cv}\nexperience: Northwind (Lead), 3 items\n1: Led hiring.\n2: Led planning.\n3: Led delivery across four teams.` }, [{ kind: "clarify" }, asks]],
   ["self-correction", { message: "Remove Northwind bullet 3, sorry, shorten it instead." }, { kind: "edit", operations: [{ ...target, action: "rewrite" }] }],
   ["interview answer", { message: "I told the team to stop and reconsider our approach.", interview: true }, { kind: "tool", tool: "interview-answer" }],
   ["interview exit", { message: "Stop practice and draft a cover letter", interview: true }, { kind: "tool", tool: "cover" }],
@@ -37,7 +46,7 @@ const cases: [string, Partial<ChatInput> & { message: string }, object][] = [
   ["a new subject replaces an older refine", { message: "Make it sound more senior", history: [
     { role: "you", text: "Compare the bullets under Northwind and pick the strongest" }, { role: "OCC", text: "Done. Review the suggestions." },
     { role: "you", text: "What do you think about my summary?" }, { role: "OCC", text: "It is clear but reads mid-level." }] },
-    { kind: "edit", operations: [{ section: "basics", field: "summary", action: "rewrite" }] }],
+    [{ kind: "edit", operations: [{ section: "basics", field: "summary", action: "rewrite" }] }, { kind: "answer", offer: { do: "refine", targets: ["summary"] } }]],
   ["an employer named earlier", { message: "Make the second bullet shorter", history: [
     { role: "you", text: "Is my Northwind role described well?" }, { role: "OCC", text: "Mostly. The second bullet is thin." }] },
     { kind: "edit", operations: [{ ...target, position: 2, action: "rewrite" }] }],
@@ -48,14 +57,41 @@ const cases: [string, Partial<ChatInput> & { message: string }, object][] = [
     state: JSON.stringify({ suggestions: { from: "refine", items: [{ n: 1, target: "Summary", wording: "Backend engineer." }] } }) }, { kind: "answer" }],
   ["an opinion on a section with a suggestion open", { message: "What do you think about the summary for a Staff Backend Engineer?",
     state: JSON.stringify({ suggestions: { from: "refine", items: [{ n: 1, target: "Summary", wording: "Backend engineer." }] } }) }, { kind: "answer" }],
-  ["an unclear request offers choices", { message: "Can you fix it?" }, { kind: "clarify", options: expect.any(Array) }],
+  ["advice comes with a concrete offer", { message: "What can be done to improve this CV to match the JD?", description: "Senior backend engineer. Python and Kubernetes required." }, [{ kind: "answer", offer: { do: "refine" } }, offers]],
+  ...["yes propose", "propose it", "do that", "yes", "sounds good, go for it", "sim, por favor"].map((message): [string, { message: string; state: string }, object] =>
+    [`takes up the offer: ${message}`, { message, state: offered }, { kind: "accept" }]),
+  ["takes up part of the offer", { message: "start with the summary", state: offered }, { kind: "accept", targets: ["summary"] }],
+  ["asks about the offer", { message: "Why the skills?", state: offered }, { kind: "answer" }],
+  ["wants something else", { message: "No, write a cover letter instead", state: offered }, { kind: "tool", tool: "cover" }],
+  ["an unclear request gets a recommendation or choices", { message: "Can you fix it?" }, [{ kind: "clarify", options: expect.any(Array) }, { kind: "answer", offer: { do: "refine" } }]],
   ["dependent action", { message: "Shorten the third Northwind bullet, then write a cover letter." }, { kind: "edit", operations: [{ ...target, action: "rewrite" }], then: "cover" }],
 ];
+
+/** The CV behind an index in these cases, for the app's own check on where an edit lands. */
+function fromIndex(index: string) {
+  const made = blankCV();
+  for (const line of index.split("\n")) {
+    const head = /^experience: (.+) \((.*)\)/.exec(line);
+    if (head) made.experience.push({ id: `e${made.experience.length}`, company: head[1], role: head[2], highlights: [] });
+    else made.experience.at(-1)?.highlights.push(line.replace(/^\d+: /, ""));
+  }
+  return made;
+}
 
 describe.skipIf(!live)("live interpreter: synthetic routing probes", () => {
   it.each(cases)("%s", async (_, input, expected) => {
     if (fakeAiFor("openai") && fakeAiFor("anthropic")) throw Error("Configure a managed provider and disable fake AI.");
-    const result = await runOccChat({ interpreter: true, cv, description: "", history: [], ...input });
-    expect(result).toMatchObject({ ok: true, reply: expected });
+    const raw: string[] = [];
+    const request = { interpreter: true as const, cv, description: "", history: [], ...input };
+    const result = await runOccChat(request, content => raw.push(content));
+    const reply = result.ok ? result.reply : null;
+    const edit = reply && "kind" in reply && reply.kind === "edit" ? reply : null;
+    const ok = (Array.isArray(expected) ? expected : [expected]).some(want => {
+      if (want === asks) return !!edit && "error" in planIntent(fromIndex(request.cv), edit, [input.message]);
+      if (want === offers) return !!reply && "kind" in reply && reply.kind === "answer" && !!recommendedSubject(fromIndex(request.cv), reply, input.message);
+      try { expect(result).toMatchObject({ ok: true, reply: want }); return true; } catch { return false; }
+    });
+    // Everything needed to fix a failure, on a few lines. The data is made up.
+    if (!ok) throw Error([`message: ${input.message}`, `wanted:  ${JSON.stringify(expected)}`, ...raw.map((r, n) => `AI ${n + 1}:    ${r.replace(/\s+/g, " ")}`), `result:  ${JSON.stringify(result)}`].join("\n"));
   }, 60000);
 });

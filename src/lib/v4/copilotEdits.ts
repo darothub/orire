@@ -1,3 +1,4 @@
+import type { NextStep } from "./followUp";
 import { applyReviewed, diffCv, type CvChange } from "@/lib/ai/cvDiff";
 import { previewScopedEdit } from "./scopedRefine";
 import { packCvEdits, type CvEdit } from "./structuredCvEdit";
@@ -6,7 +7,7 @@ import { validateEvidenceRewrite } from "@/lib/occ/evidenceRewrite";
 import type { OccAdvice, OccRecommendation } from "@/lib/occ/recommendations";
 import { exactCvFieldForEvidence, patchCvField } from "@/lib/occ/versionPatch";
 
-export type Proposals = { before: CVData; skipped?: Set<number> } & (
+export type Proposals = { before: CVData; skipped?: Set<number>; /** What is left of the recommendation these came from. */ next?: NextStep } & (
   | { kind: "review"; advice: OccAdvice }
   | { kind: "refine"; after: CVData; changes: CvChange[]; edit?: CvEdit }
 );

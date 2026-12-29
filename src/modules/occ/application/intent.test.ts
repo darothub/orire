@@ -113,3 +113,35 @@ it("rejects a suggestion that is not on screen", () => {
   expect(pick([1])).toBeNull();
   expect(pick([])).toBeNull();
 });
+
+const offerState = JSON.stringify({ offer: { action: "rewrite your summary and your skills", parts: ["your summary", "your skills"] } });
+const ask = (message: string, state?: string) => ({ message, history: [], cv: "", description: "", interpreter: true as const, ...(state ? { state } : {}) });
+it("accepts an open offer in any wording, but never from a question or with nothing on offer", async () => {
+  const accept = { kind: "accept", transition: "continue" };
+  const run = (message: string, reply: object, state?: string) => executeChat(ask(message, state), { generate: async () => JSON.stringify(reply) });
+  for (const message of ["yes propose", "propose it", "do that", "yes", "sounds good to me", "sim, avança", "Can you do that?"]) {
+    expect(await run(message, accept, offerState), message).toEqual({ ok: true, reply: accept });
+  }
+  expect(await run("start with the summary", { ...accept, targets: ["summary"] }, offerState)).toEqual({ ok: true, reply: { ...accept, targets: ["summary"] } });
+  for (const [message, state] of [["Why the summary?", offerState], ["yes", undefined], ["yes", JSON.stringify({ screen: "Edit" })]] as const) {
+    expect(await run(message, accept, state), message).toEqual({ ok: false, reason: "invalid-reply" });
+  }
+  expect(await run("yes", { ...accept, approved: true }, offerState)).toEqual({ ok: false, reason: "invalid-reply" });
+});
+it("refuses to show a proposal that does not exist", async () => {
+  const show = { kind: "tool", transition: "continue", tool: "show-proposal" };
+  expect(await executeChat(ask("start with the summary"), { generate: async () => JSON.stringify(show) })).toEqual({ ok: false, reason: "invalid-reply" });
+  expect(await executeChat(ask("start with the summary", JSON.stringify({ awaitingApproval: true })), { generate: async () => JSON.stringify(show) })).toMatchObject({ ok: true });
+});
+it("keeps advice when its offer is unusable", () => {
+  const parseOffer = (offer: unknown) => parseIntentResult(JSON.stringify({ kind: "answer", transition: "start", text: "Tighten it.", offer }), "Advice?");
+  expect(parseOffer({ do: "refine", targets: ["summary"] })).toMatchObject({ offer: { do: "refine", targets: ["summary"] } });
+  for (const bad of [{ do: "save" }, { do: "match", targets: ["summary"] }, { do: "refine", targets: [] }, { do: "refine", value: "Led" }, "refine"]) {
+    expect(parseOffer(bad)).toEqual({ kind: "answer", transition: "start", text: "Tighten it." });
+  }
+});
+it("reads the whole job description, including requirements at the end", async () => {
+  const generate = vi.fn(async (...args: [string, string]) => { void args; return JSON.stringify({ kind: "answer", transition: "start", text: "Yes." }); });
+  await executeChat({ ...ask("Am I a fit?"), description: `${"Duty.\n".repeat(1500)}Must know Kafka.` }, { generate });
+  expect(JSON.parse(generate.mock.calls[0][1]).jobDescription).toContain("Must know Kafka.");
+});

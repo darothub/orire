@@ -79,7 +79,21 @@ describe("answers to a clarification about a figure", () => {
 
   it("keeps showing the bullet when the answer does not repeat the employer", () => {
     expect(intentIndex(fabrikam(), "Replace it", task.turns)).toContain("2: Built a mobile application serving 1000 users.");
-    expect(intentIndex(fabrikam(), "Replace it")).not.toContain("1000 users");
+  });
+
+  it("shows the CV's wording even when the message names no employer, so advice has something to read", () => {
+    const cv = fabrikam();
+    cv.basics.email = "private@example.test";
+    cv.skills = [{ id: "s", category: "Languages", items: ["Kotlin", "Java"] }];
+    const index = intentIndex(cv, "What can be done to improve this CV to match the job?");
+    expect(index).toContain("1000 users");
+    expect(index).toContain("Kotlin");
+    expect(index).not.toContain("private@example.test");
+    cv.experience.push(...Array.from({ length: 40 }, (_, i) => ({ id: `x${i}`, company: `Contoso ${i}x`, role: "Engineer", highlights: ["y".repeat(300)] })));
+    const long = intentIndex(cv, "Improve Contoso 39x");
+    expect(long.length).toBeLessThanOrEqual(6000);
+    expect(long.startsWith("experience: Contoso 39x")).toBe(true);
+    expect(long.split("\n").filter(l => l.startsWith("1: y")).every(l => l.length === 303)).toBe(true);
   });
 
   it("completes the edit from a two-word answer", () => {
@@ -134,4 +148,16 @@ describe("conversation topic", () => {
     expect(asked).toMatchObject({ choose: { op: 0, roles: ["Engineer", "Lead"] } });
     expect(planIntent(cv, bullet({ role: "Lead" }), ["Shorten Northwind bullet 2", "Lead"])).toHaveProperty("plan");
   });
+});
+
+it("names both bullets when the number and the pasted wording disagree, and edits neither", () => {
+  const cv = blankCV();
+  cv.experience = [{ id: "a", company: "Northwind", role: "Engineer", highlights: ["Built weekly sales reports.", "Led the design reviews."] }];
+  const result = planIntent(cv, { transition: "start", kind: "edit", operations: [{ section: "experience", name: "Northwind", position: 2, action: "rewrite" }] },
+    ["Shorten Northwind bullet 2: Built weekly sales reports."]);
+  cv.experience[0].highlights[0] = "Built reports.";
+  const rewrite = (said: string) => planIntent(cv, { transition: "start", kind: "edit", operations: [{ section: "experience", name: "Northwind", position: 2, action: "rewrite" }] }, [said]);
+  expect(rewrite("Shorten Northwind bullet 2: Built reports.")).toHaveProperty("error");
+  expect(rewrite("Shorten Northwind bullet 2 like the one that says built reports. Thanks")).toHaveProperty("plan");
+  expect(result).toEqual({ error: expect.stringMatching(/Built weekly sales reports.*Led the design reviews.*Nothing changed/) });
 });
