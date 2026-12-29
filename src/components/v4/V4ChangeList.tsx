@@ -1,3 +1,4 @@
+import { ClaimFlags } from "@/components/ui/ClaimFlags";
 import type { CvChange } from "@/lib/ai/cvDiff";
 
 /**
@@ -15,6 +16,7 @@ export function V4ChangeList({ changes, skipped, onToggle }: { changes: CvChange
             <b>{c.label}</b>
             {c.evidence && <p className="v4-hint">Your confirmed facts: {c.evidence}</p>}
             {c.why && <p className="v4-hint">{c.why}</p>}
+            <ClaimFlags flags={c.flags} skipped={off} />
             <p className="v4-was">{c.before.join("\n")}</p>
             <p className="v4-now">{c.after.join("\n")}</p>
             {onToggle && <button type="button" className="or-btn" onClick={() => onToggle(c.id)}>{off ? "Accept" : "Skip"}</button>}

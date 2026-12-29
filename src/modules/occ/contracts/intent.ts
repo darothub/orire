@@ -1,6 +1,6 @@
 import {
-  CHAT_REPLY_MAX, INTENT_ACTIONS, INTENT_FIELDS, INTENT_FOLLOW_UPS, INTENT_SECTIONS,
-  INTENT_TOOLS, INTENT_TRANSITIONS, userSupplied, type IntentOperation, type IntentResult,
+  CHAT_INTENTS, CHAT_REPLY_MAX, INTENT_ACTIONS, INTENT_FIELDS, INTENT_FOLLOW_UPS, INTENT_SECTIONS,
+  INTENT_TOOLS, INTENT_TRANSITIONS, userSupplied, type IntentOffer, type IntentOperation, type IntentResult,
 } from "./index";
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -65,6 +65,24 @@ export function acceptsSuggestion(message: string): boolean {
   return !said.endsWith("?") && !/^(?:what|why|how|who|when|where|which|explain|tell me|do you|did you|does|is|are|was|should)\b/.test(said);
 }
 
+/** Asking, rather than telling. "Can you do that?" is a request. */
+export const isQuestion = (message: string) => message.trim().endsWith("?") && !/^(?:can|could|would|will) (?:you|we)\b/i.test(message.trim());
+
+const targets = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.length <= 8 &&
+  value.every(t => text(t) && t.length <= 100);
+
+/** Only refine is limited to parts of the CV. */
+function validOffer(value: unknown): value is IntentOffer {
+  return record(value) && only(value, ["do", "targets"]) && oneOf(value.do, CHAT_INTENTS) &&
+    (value.targets === undefined || value.do === "refine" && targets(value.targets));
+}
+
+/** Whether something is waiting that "yes" could refer to. */
+export function hasPending(state?: string): { offer: boolean; approval: boolean; any: boolean } {
+  const s = state ? JSON.parse(state) : null;
+  return { offer: !!s?.offer, approval: !!s?.awaitingApproval, any: !!(s?.offer || s?.awaitingApproval || openSuggestions(state).length) };
+}
+
 /** The numbers of the suggestions on screen, from the request's state. */
 export function openSuggestions(state?: string): number[] {
   const items = state ? JSON.parse(state)?.suggestions?.items : null;
@@ -74,9 +92,11 @@ export function openSuggestions(state?: string): number[] {
 /** Fail closed: no prose fallback, stripping unknown fields, or partial batches. */
 export function parseIntentResult(
   content: string, message: string, priorUserTurns: readonly string[] = [], proposed: readonly string[] = [], known = "", open?: readonly number[],
+  pending?: { offer: boolean; any: boolean }, settle?: (data: unknown) => unknown,
 ): IntentResult | null {
   let data: unknown;
   try { data = JSON.parse(content); } catch { return null; }
+  if (settle) data = settle(data);
   if (!record(data) || !oneOf(data.transition, INTENT_TRANSITIONS)) return null;
   const { transition, kind } = data;
   if (transition === "cancel" && kind !== "answer") return null;
@@ -86,6 +106,17 @@ export function parseIntentResult(
     // The question still stands without its choices, so unusable choices are dropped.
     const options = safeOptions(data.options, [message, ...priorUserTurns, known].join("\n"));
     return { kind, transition, text: data.text, ...(options ? { options } : {}) };
+  }
+  if (kind === "accept") {
+    // Accepting spends an allowance, so asking about an offer is never taking it.
+    return only(data, [...keys, "targets"]) && !!pending?.offer &&
+      !isQuestion(message) &&
+      (data.targets === undefined || targets(data.targets)) ? { kind, transition, ...(data.targets ? { targets: data.targets } : {}) } : null;
+  }
+  if (kind === "answer" && data.offer !== undefined) {
+    if (!only(data, [...keys, "text", "offer"]) || !text(data.text) || data.text.length > CHAT_REPLY_MAX) return null;
+    // The advice still stands without its button, so an unusable offer is dropped.
+    return { kind, transition, text: data.text, ...(validOffer(data.offer) ? { offer: data.offer } : {}) };
   }
   if (kind === "select") {
     const { picks } = data;
@@ -97,6 +128,8 @@ export function parseIntentResult(
       ? { kind, transition, text: data.text } : null;
   }
   if (kind === "tool") {
+    // Showing a proposal that doesn't exist is a dead end for the user.
+    if (data.tool === "show-proposal" && pending && !pending.any && !proposed.length) return null;
     return only(data, [...keys, "tool"]) && oneOf(data.tool, INTENT_TOOLS)
       ? { kind, transition, tool: data.tool } : null;
   }

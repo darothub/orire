@@ -13,6 +13,7 @@ import { refineScope } from "./copilotTask";
 import { newFigures, type Subject } from "./followUp";
 import { sectionChoiceRequest, sectionResult, type SectionPlan } from "./sectionRewrite";
 import { SECTION_JOB_MAX, sectionChoices } from "@/lib/ai/sectionChoice";
+import { flagClaims } from "@/lib/ai/claimCheck";
 import { applyReviewed, diffCv, type CvChange } from "@/lib/ai/cvDiff";
 import type { CVData } from "@/lib/cv/schema";
 import { useSettingsStore } from "@/lib/store/settingsStore";
@@ -124,6 +125,8 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
         }] };
       }
       const patch = parseModelJSON(data.raw);
+      // A follow-up's instruction also carries Copilot's advice, so only a direct request can confirm a claim.
+      const confirmed = subject ? "" : [guidance?.instruction, guidance?.previousInstruction].filter(Boolean).join("\n");
       if (focus.kind === "bullet") {
         const edit = bulletRewriteEdit(focus.target, patch);
         const after = edit && previewScopedEdit(before, edit);
@@ -131,7 +134,7 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
         const changes = after ? diffCv(before, after) : [];
         return edit && after && preview && changes.length === 1 ? {
           kind: "changes", before, after, edit,
-          changes: [{ ...changes[0], label: preview.label, before: [preview.oldText], after: [preview.newText] }],
+          changes: flagClaims(before, [{ ...changes[0], label: preview.label, before: [preview.oldText], after: [preview.newText] }], confirmed),
         } : { kind: "none", message: "No safe single-bullet rewrite was returned. Your existing bullets are unchanged." };
       }
       const candidate = factGround(before, applyRefinePatch(before, patch)).cv;
@@ -141,7 +144,7 @@ export async function runRefine(before: CVData, jobDescription: string, guidance
       }
       const outside = scope ? diffCv(before, candidate).filter(change => !scope.has(change.id)) : [];
       const after = scope ? applyReviewed(before, candidate, outside.map(c => c.id)) : candidate;
-      const changes = diffCv(before, after);
+      const changes = flagClaims(before, diffCv(before, after), confirmed);
       if (!jobDescription && !changes.length) return { kind: "none", message: "No wording changes suggested for this CV." };
       if (scope && !changes.length) return { kind: "none", message: "There were no supported changes within the requested scope. Your CV is unchanged." };
       return changes.length === 0 ? { kind: "none", message: REFINE_NO_CHANGES } : { kind: "changes", before, after, changes };

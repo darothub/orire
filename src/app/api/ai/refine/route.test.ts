@@ -1,6 +1,13 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({ provider: vi.fn(), account: vi.fn(), payload: { u: "owner", r: "run", plan: "free", p: ["openai"], f: undefined as unknown } }));
-vi.mock("@/lib/ai/server/providerCall", () => ({ runProvider: m.provider, DETERMINISTIC: {} }));
+vi.mock("@/lib/ai/server/providerCall", () => ({
+  // Same contract as the real call: a reply the route cannot read is unusable.
+  runProvider: async (args: { accept?: (content: string) => boolean }) => {
+    const call = await m.provider(args);
+    return call.ok && args.accept && !args.accept(call.content) ? { ok: false, status: 502, body: "unusable", unusable: true } : call;
+  },
+  DETERMINISTIC: {},
+}));
 vi.mock("@/lib/ai/server/serverKey", () => ({ serverKeyFor: () => "test-key", notConfiguredMessage: () => "not configured" }));
 vi.mock("@/lib/ai/server/fakeProvider", () => ({ fakeAiFor: () => false, fakeRefinePatch: () => "fake" }));
 vi.mock("@/lib/plan/runToken", () => ({ verifyRunToken: () => ({ ok: true, payload: m.payload }) }));
@@ -11,7 +18,7 @@ vi.mock("@/lib/ai/prompt", () => ({ PATCH_SYSTEM: "test", buildPatchPrompt: () =
 vi.mock("@/lib/entitlement/entitlement", () => ({ recordRefineSuccess: m.account }));
 import { POST } from "./route";
 const req = () => new Request("http://localhost/api/ai/refine", { method: "POST", body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini", cv: {}, jobDescription: "test", runToken: "signed" }) });
-beforeEach(() => { vi.resetAllMocks(); m.payload.plan = "free"; m.payload.f = undefined; m.provider.mockResolvedValue({ ok: true, content: "result" }); m.account.mockResolvedValue(true); });
+beforeEach(() => { vi.resetAllMocks(); m.payload.plan = "free"; m.payload.f = undefined; m.provider.mockResolvedValue({ ok: true, content: "{}" }); m.account.mockResolvedValue(true); });
 it("does not charge fully failed provider calls", async () => {
   m.provider.mockResolvedValue({ ok: false, status: 500, body: "provider failed" });
   expect(await (await POST(req())).json()).toMatchObject({ ok: false, error: { message: "provider failed" } });
@@ -19,7 +26,7 @@ it("does not charge fully failed provider calls", async () => {
 });
 it("records one success after managed fallback, not one charge per attempt", async () => {
   m.payload.f = { provider: "anthropic", model: "claude-haiku" };
-  m.provider.mockResolvedValueOnce({ ok: false, status: 503, body: "outage" }).mockResolvedValueOnce({ ok: true, content: "fallback" });
+  m.provider.mockResolvedValueOnce({ ok: false, status: 503, body: "outage" }).mockResolvedValueOnce({ ok: true, content: "{}" });
   expect(await (await POST(req())).json()).toMatchObject({ ok: true, servedBy: "anthropic" });
   expect(m.provider).toHaveBeenCalledTimes(2);
   expect(m.account).toHaveBeenCalledTimes(1);
@@ -86,4 +93,21 @@ it("rejects malformed or mixed section requests before calling a provider", asyn
     expect((await POST(invalid)).status).toBe(400);
   }
   expect(m.provider).not.toHaveBeenCalled();
+});
+
+it("charges nothing for a reply it cannot read, and tries the authorized fallback first", async () => {
+  for (const content of ["Sure! Here is your CV.", '{"summary":"Senior eng', ""]) {
+    m.provider.mockResolvedValue({ ok: true, content });
+    expect(await (await POST(req())).json()).toMatchObject({ ok: false, error: { status: 502, message: expect.stringContaining("no refine was used") } });
+  }
+  expect(m.account).not.toHaveBeenCalled();
+  m.payload.f = { provider: "anthropic", model: "claude-haiku" };
+  m.provider.mockResolvedValueOnce({ ok: true, content: "not json" }).mockResolvedValueOnce({ ok: true, content: "{}" });
+  expect(await (await POST(req())).json()).toMatchObject({ ok: true, servedBy: "anthropic" });
+  expect(m.account).toHaveBeenCalledTimes(1);
+});
+it("charges nothing for a single-bullet reply it cannot read", async () => {
+  m.provider.mockResolvedValue({ ok: true, content: "Built it." });
+  expect(await (await POST(scopedRequest({ mode: "format", evidence: "aws" }))).json()).toMatchObject({ ok: false, error: { status: 502 } });
+  expect(m.account).not.toHaveBeenCalled();
 });

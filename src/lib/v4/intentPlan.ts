@@ -39,19 +39,23 @@ export function continuedTask(cv: CVData | null, task: IntentTask | null, result
     ? task : null;
 }
 
-/** Never send contact fields, internal IDs or the entire document for target selection.
- * Earlier turns count: "Replace it" must still show the bullet under discussion. */
+/** The CV's wording for the interpreter, without contact fields or internal IDs. Advice about a CV needs
+ * to read it, so every entry is included while it fits. What the conversation names comes first:
+ * "Replace it" must still show the bullet under discussion. */
 export function intentIndex(cv: CVData | null, message: string, turns: readonly string[] = []) {
   if (!cv) return "";
   const text = key([...turns, message].join("\n"));
   const lines = rows(cv).map(row => {
     const named = !!row.name && text.includes(key(row.name));
-    const items = row.items.flatMap((item, i) =>
-      named || (item.length >= 10 && text.includes(key(item))) ? [`${i + 1}: ${item}`] : []);
-    return { relevant: named || items.length > 0, line: `${row.section}: ${row.name} (${row.role ?? ""}), ${row.items.length} items\n${items.join("\n")}` };
+    const items = row.items.map((item, i) => `${i + 1}: ${item}`);
+    return { relevant: named || row.items.some(item => item.length >= 10 && text.includes(key(item))), line: `${row.section}: ${row.name} (${row.role ?? ""}), ${row.items.length} items\n${items.join("\n")}` };
   });
   const basics = [cv.basics.title, cv.basics.summary].filter(Boolean).join("\n");
-  return [...lines.sort((a, b) => Number(b.relevant) - Number(a.relevant)).map(r => r.line), basics].join("\n").slice(0, 6000);
+  const parts = [...lines.filter(r => r.relevant).map(r => r.line), basics, ...lines.filter(r => !r.relevant).map(r => r.line)];
+  // Whole entries only: a bullet cut in half would read as evidence.
+  let used = 0;
+  if (parts[0]) parts[0] = parts[0].slice(0, 5999);
+  return parts.filter(part => part && (used += part.length + 1) <= 6000).join("\n");
 }
 
 export function taskContext(task: IntentTask | null) {
@@ -157,8 +161,12 @@ export function planIntent(cv: CVData, request: EditRequest, turns: string[], pr
       if (!proposal && request.operations.length === 1) {
         const number = /\b(?:bullet(?:\s+point|in)?|achievement)\s*#?\s*(\d+)\b/i.exec(turns.at(-1) ?? "");
         if (number && Number(number[1]) !== index + 1) return unclear;
-        const pasted = all.flatMap(r => r.items.filter(s => s.length >= 20 && key(text).includes(key(s))));
-        if (pasted.length && !pasted.includes(item)) return unclear;
+        // A short bullet counts only when it is everything after a colon, quote or line break.
+        const quoted = (turns.at(-1) ?? "").split(/:\s|["“”\n]/).slice(1).map(key);
+        const pasted = all.flatMap(r => r.items.filter(s => s.length >= 20 ? key(text).includes(key(s)) : quoted.includes(key(s))));
+        if (pasted.length && !pasted.includes(item)) {
+          return { error: `The wording you pasted is “${pasted[0]}”, but ${row.name} ${section === "skills" ? "item" : "bullet"} ${index + 1} says “${item}”. Which one should I edit? Nothing changed.` };
+        }
       }
       const target = { kind: "list-item" as const, ...list, entryId: row.id, index, expectedValue: item };
       if (action === "remove") { steps.push({ edit: { ...target, action } }); continue; }

@@ -28,7 +28,8 @@ import {
 
 export type ProviderCall =
   | { ok: true; content: string }
-  | { ok: false; status?: number; body: string };
+  /** `unusable`: the provider answered, but the text was empty, cut off or unreadable. */
+  | { ok: false; status?: number; body: string; unusable?: true };
 
 export interface CallOpts {
   temperature?: number;
@@ -208,6 +209,18 @@ function openAIFixedSampling(model: string): boolean {
  */
 const REASONING_EFFORT: Record<string, "none"> = { "gpt-6-luna": "none" };
 
+/** A reply nobody can use. Callers may try the other provider, and never cache or charge it. */
+function unusableReply(model: string, reason: "empty" | "cut-off" | "unreadable"): ProviderCall {
+  logger.warn("ai.provider.unusable", { model, reason });
+  return { ok: false, status: 502, body: safeProviderError(502), unusable: true };
+}
+
+/** Every task asks for JSON, so a reply that hit the length limit cannot be read either. */
+function finishedReply(model: string, content: string, cutOff: boolean): ProviderCall {
+  if (cutOff) return unusableReply(model, "cut-off");
+  return content.trim() ? { ok: true, content } : unusableReply(model, "empty");
+}
+
 async function callOpenAI(
   key: string,
   model: string,
@@ -256,12 +269,10 @@ async function callOpenAI(
   try {
     data = JSON.parse(outcome.text);
   } catch {
-    logger.warn("ai.provider.rejected", { status: outcome.status, model });
-    return { ok: false, status: outcome.status, body: safeProviderError(outcome.status) };
+    return unusableReply(model, "unreadable");
   }
-  const content: string =
-    (data as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message?.content ?? "";
-  return { ok: true, content };
+  const choice = (data as { choices?: { finish_reason?: string; message?: { content?: string } }[] })?.choices?.[0];
+  return finishedReply(model, choice?.message?.content ?? "", choice?.finish_reason === "length");
 }
 
 async function callAnthropic(
@@ -305,12 +316,11 @@ async function callAnthropic(
   try {
     data = JSON.parse(outcome.text);
   } catch {
-    logger.warn("ai.provider.rejected", { status: outcome.status, model });
-    return { ok: false, status: outcome.status, body: safeProviderError(outcome.status) };
+    return unusableReply(model, "unreadable");
   }
   const blocks = (data as { content?: { text?: string }[] })?.content;
   const content: string = Array.isArray(blocks) ? blocks.map((b) => b?.text ?? "").join("") : "";
-  return { ok: true, content };
+  return finishedReply(model, content, (data as { stop_reason?: string })?.stop_reason === "max_tokens");
 }
 
 /**
@@ -340,10 +350,12 @@ export async function runProvider(args: {
   system: string;
   user: string;
   opts?: CallOpts;
+  /** Checks that the caller can read the reply. A rejected reply is unusable and never cached. */
+  accept?: (content: string) => boolean;
   /** Test-only: inject fetch/sleep/random for deterministic retry tests. */
   deps?: ResilienceDeps;
 }): Promise<ProviderCall> {
-  const { provider, apiKey, model, system, user, opts = {}, deps } = args;
+  const { provider, apiKey, model, system, user, opts = {}, accept, deps } = args;
 
   // Deterministic responses are cached to protect the managed-key budget from
   // repeat spend (re-runs, double-clicks, client retries). The cache is skipped
@@ -352,7 +364,7 @@ export async function runProvider(args: {
   const key = cacheable ? cacheKey(provider, model, system, user, opts) : "";
   if (cacheable) {
     const cached = getCached(key);
-    if (cached !== null) {
+    if (cached !== null && (!accept || accept(cached))) {
       logger.debug("ai.cache.hit", { provider, model });
       return { ok: true, content: cached };
     }
@@ -363,6 +375,7 @@ export async function runProvider(args: {
       ? await callOpenAI(apiKey ?? "", model, system, user, opts, deps)
       : await callAnthropic(apiKey ?? "", model, system, user, opts, deps);
 
+  if (out.ok && accept && !accept(out.content)) return unusableReply(model, "unreadable");
   if (cacheable && out.ok) setCached(key, out.content);
   return out;
 }

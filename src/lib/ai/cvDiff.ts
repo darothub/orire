@@ -27,6 +27,8 @@ export interface CvChange {
   evidence?: string;
   /** Why this change is proposed, when it is more specific than "rephrased". */
   why?: string;
+  /** Claims this CV does not support. The change starts skipped until the user accepts it. */
+  flags?: string[];
 }
 
 function clone<T>(v: T): T {

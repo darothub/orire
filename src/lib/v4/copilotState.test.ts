@@ -22,3 +22,15 @@ it("does not offer suggestions the CV has moved on from", () => {
   const state = JSON.parse(copilotState({ proposals: refine(2), open: false, screen: "Edit", last: { intent: "refine", result: "Summary", instruction: "", cv: "", description: "" } })!);
   expect(state).toEqual({ screen: "Edit", lastResult: { action: "refine", result: "Summary" } });
 });
+it("tells the interpreter what the user decided, briefly", async () => {
+  const { historyTurn } = await import("./copilotState");
+  const { chatRecord } = await import("@/lib/occ/chatRecord");
+  const change = (label: string) => ({ label, before: "Old", after: "New wording ".repeat(200) });
+  const turn = historyTurn({ role: "OCC", text: "You declined these changes.", record: chatRecord({ kind: "declined", title: "You declined 1 change", changes: [change("Summary")], skipped: ["Skills"] }) });
+  expect(turn.text).toMatch(/^You declined these changes\. \[declined: Summary: "New wording .*…"\. Skipped: Skills\]$/);
+  expect(turn).not.toHaveProperty("record");
+  const long = historyTurn({ role: "OCC", text: "x".repeat(4000), record: chatRecord({ kind: "approved", title: "Many", changes: Array.from({ length: 30 }, (_, i) => change(`Role ${i}`)) }) });
+  expect(long.text.length).toBeLessThanOrEqual(1000);
+  expect(long.text).toContain("[approved: Role 0");
+  expect(historyTurn({ role: "you", text: "Hi" })).toEqual({ role: "you", text: "Hi" });
+});
