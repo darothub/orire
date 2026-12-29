@@ -44,9 +44,14 @@ const AVAILABILITY_STATUS = new Set([401, 403, 404, 408, 409, 425, 429, 500, 502
  * 5xx statuses. Invalid input (400) is not.
  */
 export function isAvailabilityFailure(call: ProviderCall): boolean {
-  if (call.ok) return false;
+  if (call.ok || call.unusable) return false;
   if (call.status == null) return true;
   return AVAILABILITY_STATUS.has(call.status);
+}
+
+/** Whether the other provider should get the same prompt: an outage or an unusable reply. */
+export function shouldFailOver(call: ProviderCall): boolean {
+  return !call.ok && (!!call.unusable || isAvailabilityFailure(call));
 }
 
 /**
@@ -91,7 +96,7 @@ export async function runRoutedWithFailover(
     last = { call, provider: cand.provider, model: cand.model, fellBack };
     const hasNext = i < chain.length - 1;
     if (!hasNext) break;
-    if (!isAvailabilityFailure(call)) break; // deterministic failure — don't burn the fallback
+    if (!shouldFailOver(call)) break; // deterministic failure — don't burn the fallback
     logger.warn("ai.failover.retrying", { task, from: cand.provider, to: chain[i + 1].provider, status: call.status });
   }
   return last!;

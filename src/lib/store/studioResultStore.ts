@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { flaggedIds } from "@/lib/ai/claimCheck";
 import type { CvChange } from "@/lib/ai/cvDiff";
 import type { CoverLetter } from "@/lib/cv/coverLetter";
 import type { CVData } from "@/lib/cv/schema";
@@ -76,7 +77,7 @@ interface StudioResultState {
  */
 export const useStudioResults = create<StudioResultState>((set) => ({
   ...empty,
-  setRefine: (refine) => set({ refine, skipped: new Set() }),
+  setRefine: (refine) => set({ refine, skipped: flaggedIds(refine?.changes ?? []) }),
   setSkipped: (skipped) => set({ skipped }),
   setLanded: (landed) => set({ landed }),
   setReview: (review) => set({ review }),

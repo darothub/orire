@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { flaggedIds } from "@/lib/ai/claimCheck";
 import { applyReviewed } from "@/lib/ai/cvDiff";
 import type { CVData } from "@/lib/cv/schema";
 import { useCVStore } from "@/lib/store/cvStore";
@@ -146,14 +147,16 @@ export function useStudioRefine() {
     return true;
   }
 
+  /** Flagged changes are accepted one at a time, so this leaves the ones still skipped. */
+  const heldBack = new Set([...flaggedIds(review?.changes ?? [])].filter(id => skipped.has(id)));
   function acceptAll() {
-    setSkipped(new Set());
+    setSkipped(heldBack);
   }
 
   function dismiss() {
     setReview(null);
   }
 
-  return { hasJob, running, review, selectedCv, skipped, message, run, toggle, acceptAll, apply, dismiss,
+  return { hasJob, running, review, selectedCv, skipped, message, run, toggle, acceptAll, canAcceptAll: skipped.size > heldBack.size, apply, dismiss,
     guided, multiPlan, choose, generate, cancelPending: () => { setPending(null); setMessage("Request cancelled."); } };
 }

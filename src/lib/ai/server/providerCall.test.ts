@@ -239,3 +239,27 @@ describe("runProvider", () => {
 
 // Keep the mocked timers tidy if any leaked.
 vi.useRealTimers();
+
+describe("unusable replies", () => {
+  const openai = (content: string, finish_reason = "stop") => JSON.stringify({ choices: [{ finish_reason, message: { content } }] });
+  const claude = (text: string, stop_reason = "end_turn") => JSON.stringify({ stop_reason, content: [{ text }] });
+  it.each([
+    ["openai", "empty", openai(" ")], ["openai", "cut off", openai('{"a":', "length")], ["openai", "unreadable", "<html>"],
+    ["anthropic", "empty", claude("")], ["anthropic", "cut off", claude('{"a":', "max_tokens")], ["anthropic", "unreadable", "<html>"],
+  ] as const)("%s: %s is not a success", async (provider, _, body) => {
+    const { deps } = makeDeps(async () => new Response(body, { status: 200 }));
+    expect(await runProvider({ provider, apiKey: "k", model: "m", system: "s", user: "u", deps })).toMatchObject({ ok: false, unusable: true });
+  });
+  it("does not cache a reply the caller rejects, so trying again asks the model again", async () => {
+    __resetResponseCache();
+    const replies = ["prose", "{}"];
+    const fetchMock = vi.fn(async () => new Response(openai(replies.shift()!), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const ask = () => runProvider({ provider: "openai", apiKey: "k", model: "m", system: "s", user: "accept", opts: { temperature: 0 }, accept: c => c.startsWith("{") });
+    expect(await ask()).toMatchObject({ ok: false, unusable: true });
+    expect(await ask()).toEqual({ ok: true, content: "{}" });
+    expect(await ask()).toEqual({ ok: true, content: "{}" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+});

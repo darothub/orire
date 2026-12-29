@@ -323,6 +323,34 @@ test.describe("CV Studio journeys", () => {
     await expectSaved(db, doc.id, { template: "noir", summary: REWRITE });
   });
 
+  test("a claim the CV does not support starts as skipped in Copilot and Studio, and is accepted on its own", async ({ page, db, e2eUser }, info) => {
+    const claim = "Led a team that cut costs by 97%.";
+    await page.route("**/api/ai/refine", route => route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: REWRITE, experience: [{ ref: 0, highlights: [claim] }] }) } }));
+    const doc = await addCv(db, e2eUser.id, { ...cv, experience: [{ id: "e1", company: "Northwind", role: "Engineer", startDate: "2020", endDate: "2022", highlights: ["Maintained billing services."] }] });
+    await openStudioWithCopilot(page);
+    await ask(page, "Refine my CV");
+    await useStudioCv(page);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { name: "2 changes proposed" })).toBeVisible();
+    await expect(thread(page).getByText("Not in your CV: 97. New claim: “Led”.")).toBeVisible();
+    await expect(thread(page).getByRole("button", { name: "Apply 1 change" })).toBeVisible();
+    // The saved chat keeps the warning, so reopening it never shows the claim as an ordinary suggestion.
+    await expect.poll(async () => JSON.stringify((await db.occMessage.findMany({ where: { conversation: { userId: e2eUser.id } }, select: { record: true } }))))
+      .toContain("Check this claim. Not in your CV: 97.");
+    const flagged = main.locator(".v4-change").filter({ hasText: claim });
+    await expect(flagged).toContainText("Skipped until you accept it.");
+    await expect(main.getByRole("button", { name: "Accept all" })).toBeDisabled();
+    await flagged.scrollIntoViewIfNeeded();
+    await info.attach("unsupported-claim", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await flagged.getByRole("button", { name: "Accept", exact: true }).click();
+    await expect(flagged).toContainText("You accepted it.");
+    await expect(main.getByRole("button", { name: "Apply 2 changes" })).toBeEnabled();
+    await flagged.getByRole("button", { name: "Skip", exact: true }).click();
+    await main.getByRole("button", { name: "Apply 1 change" }).click();
+    await expectSaved(db, doc.id, { summary: REWRITE });
+    expect(JSON.stringify((await stored(db, doc.id)).data)).not.toContain("97%");
+  });
+
   test("approving a refine in Copilot brings the updated CV back into view", async ({ page, db, e2eUser }) => {
     await stubRefine(page);
     const doc = await addCv(db, e2eUser.id);

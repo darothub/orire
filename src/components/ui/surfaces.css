@@ -46,6 +46,16 @@
 }
 .or-diff__grounded { margin-left: auto; color: var(--or-muted); font-weight: 400; }
 .or-diff__body { padding: 13px; }
+.or-claim-flags {
+  margin: 0 0 10px;
+  padding: 8px 11px;
+  border-left: 3px solid var(--or-gold);
+  border-radius: 6px;
+  background: var(--or-gold-ghost);
+  color: var(--or-ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
 .or-diff__old {
   font-size: 11.5px;
   color: var(--or-muted);

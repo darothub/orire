@@ -41,6 +41,12 @@ describe("isAvailabilityFailure", () => {
 });
 
 describe("runRoutedWithFailover", () => {
+  it("tries the other provider after an unusable reply, which is not an outage", async () => {
+    const unusable: ProviderCall = { ok: false, status: 502, body: "x", unusable: true };
+    expect(isAvailabilityFailure(unusable)).toBe(false);
+    runProvider.mockResolvedValueOnce(unusable).mockResolvedValueOnce(okCall("backup"));
+    expect(await runRoutedWithFailover("chat", { system: "s", user: "u" })).toMatchObject({ fellBack: true, call: { ok: true, content: "backup" } });
+  });
   it("serves the primary when it succeeds (no fallback call)", async () => {
     runProvider.mockResolvedValueOnce(okCall("primary"));
     const res = await runRoutedWithFailover("simulate", { system: "s", user: "u" });
