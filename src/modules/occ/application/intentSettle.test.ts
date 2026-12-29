@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { CANCELLED } from "../contracts";
 import { executeChat } from "./chat";
 import { indexedItem, replyShape, smallestSwap } from "./intentSettle";
 
@@ -159,4 +160,13 @@ it("tries once more before repeating a question the user has answered", async ()
   // A new question about something else is asked straight away.
   const other = { ...again, text: "Which Northwind role?", options: ["Engineer", "Lead"] };
   expect(await ask("Replace it", other)).toEqual({ reply: other, calls: 1 });
+});
+
+it("accepts a cancel with no words, as in the first GPT-6 Luna run", async () => {
+  const generate = vi.fn(async () => '{"kind":"answer","transition":"cancel","text":""}');
+  expect(await executeChat({ interpreter: true, message: "Scrap that idea", cv, description: "", history: [], task }, { generate }))
+    .toEqual({ ok: true, reply: { kind: "answer", transition: "cancel", text: CANCELLED } });
+  expect(generate).toHaveBeenCalledTimes(1);
+  // Any other empty answer still says nothing, so it is refused.
+  expect((await run("Why?", { kind: "answer", transition: "continue", text: "" })).result).toEqual({ ok: false, reason: "invalid-reply" });
 });
