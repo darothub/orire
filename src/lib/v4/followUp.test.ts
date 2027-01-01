@@ -3,7 +3,7 @@ import { sampleCV } from "@/lib/cv/sample";
 import type { SavedOccTurn } from "@/lib/occ/conversationSave";
 import type { LastResult } from "./copilotTask";
 import { blankCV } from "@/lib/cv/schema";
-import { followUpGuidance, isGoAhead, newFigures, offeredSubject, promisesEdits, recommendedSubject, remaining, resolveFollowUp, subjectParts } from "./followUp";
+import { followUpGuidance, isGoAhead, newFigures, offerToContinue, offeredSubject, promisesEdits, recommendedSubject, remaining, requestedRewrite, requestsWholeCv, resolveFollowUp, subjectParts } from "./followUp";
 
 const cv = structuredClone(sampleCV);
 cv.basics.summary = "Backend engineer with 8 years in Kotlin, Java and Spring Boot.";
@@ -122,4 +122,35 @@ it("turns advice from the live run into a real recommendation, and plain advice 
   expect(recommendedSubject(cv, gap, "What can be done to improve this CV to match the JD?")?.scope).toEqual(new Set(["exp:0"]));
   expect(recommendedSubject(cv, { text: "The Northwind bullets are clear." }, "Are they clear?")).toBeNull();
   expect(recommendedSubject(cv, { text: "If you want, I can refine Northwind.", offer: { do: "cover" } }, "x")).toBeNull();
+});
+
+describe("requests to rewrite named sections", () => {
+  const cv = blankCV();
+  cv.basics.summary = "Backend engineer.";
+  cv.skills = [{ id: "s", category: "Languages", items: ["Java"] }];
+  cv.experience = [{ id: "a", company: "Northwind", role: "Engineer", highlights: ["Built reports."] }];
+  const said = "Improve the summary and tighten the skills section";
+  const advice = "Your summary and skills are the best places to tighten alignment with Fabrikam. The summary should foreground backend work.";
+  const both = new Set(["summary", "skills"]);
+
+  it("always offers exactly what was named, whatever the reply left out or added", () => {
+    expect(recommendedSubject(cv, { text: advice }, said)).toMatchObject({ scope: both, advice });
+    expect(recommendedSubject(cv, { text: advice, offer: { do: "refine", targets: ["summary", "experience"] } }, said)?.scope).toEqual(both);
+    expect(recommendedSubject(cv, { text: advice, offer: { do: "cover" } }, said)).toBeNull();
+    expect(requestedRewrite(cv, "Please make my summary shorter but leave the skills as is")?.scope).toEqual(new Set(["summary"]));
+  });
+  it("leaves questions, exact edits and other tasks alone", () => {
+    for (const text of ["What do you think about my summary?", "Shorten Northwind bullet 1", 'Improve the summary to say "Led"', "Improve my cover letter", "Don't rewrite my summary", "Make my headline Staff Engineer", "My skills are fine"]) {
+      expect(requestedRewrite(cv, text), text).toBeNull();
+    }
+    expect(requestsWholeCv(cv, "improve my CV")).toBe(true);
+    expect(requestsWholeCv(cv, "improve the summary of my CV")).toBe(false);
+    expect(requestsWholeCv(cv, "What should my CV say?")).toBe(false);
+  });
+  it("goes on from the advice when a reply fails, but never after a no or a question", () => {
+    const turns = [{ role: "you" as const, text: said }, { role: "OCC" as const, text: advice }];
+    for (const text of ["Do that", "sim, por favor", said]) expect(offerToContinue(cv, text, turns)?.scope, text).toEqual(both);
+    for (const text of ["No thanks", "Leave it", "Why?"]) expect(offerToContinue(cv, text, turns), text).toBeNull();
+    expect(offerToContinue(cv, "Do that", [{ role: "OCC", text: "The role is in Lisbon." }])).toBeNull();
+  });
 });

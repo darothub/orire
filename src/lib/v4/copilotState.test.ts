@@ -34,3 +34,10 @@ it("tells the interpreter what the user decided, briefly", async () => {
   expect(long.text).toContain("[approved: Role 0");
   expect(historyTurn({ role: "you", text: "Hi" })).toEqual({ role: "you", text: "Hi" });
 });
+
+it("tells the interpreter what the last keyword check found, unless there is no room for it", () => {
+  const keywords = { coverage: 23, found: ["rabbitmq"], missing: ["kafka"] };
+  expect(JSON.parse(copilotState({ proposals: null, keywords })!)).toEqual({ keywords });
+  const long = { coverage: 1, found: Array(40).fill("x".repeat(90)), missing: [] };
+  expect(JSON.parse(copilotState({ proposals: null, screen: "Edit", keywords: long })!)).toEqual({ screen: "Edit" });
+});

@@ -82,8 +82,41 @@ export function remaining(cv: CVData, offered: Subject, taken: Subject): Subject
 export const promisesEdits = (text: string) => plain(text).split(/(?<=[.!?])\s+/).some(s => offerLead.test(s) && !otherTask.test(s) &&
   /\b(?:propos|rewrit|rephras|reword|refin|improv|tighten|shorten|polish|revis|strengthen|sharpen|edit|updat|adjust|tailor|draft|turn)\w*/i.test(s));
 
-/** The parts a refine recommendation covers. Without named targets, "it" is what the user asked about, then what the answer talks about. */
+const rewriteRequest = new RegExp(polite + String.raw`(?:refine|rewrite|rephrase|reword|improve|tighten|shorten|trim|polish|revise|strengthen|sharpen|make\b.*\b(?:more|less|better|shorter|clearer|stronger|tighter))\b`, "i");
+const isRewriteRequest = (s: string) => s.length <= 300 && rewriteRequest.test(s) && !otherTask.test(s) && !/["“\n]|\d|\b(?:bullet|bulletin|point)/i.test(s);
+
+/** "Improve the summary and tighten the skills": the whole sections the user asked to have rewritten. Nothing they didn't name. */
+export function requestedRewrite(cv: CVData, said: string): Subject | null {
+  const text = plain(said);
+  const ids = isRewriteRequest(text) ? refineScope(cv, { instruction: text }) : undefined;
+  if (!ids?.size) return null;
+  const scope = new Set([...ids].filter(id => id === "summary" ? cv.basics.summary : id === "title" ? cv.basics.title : id === "skills" ? cv.skills.length : true));
+  return scope.size ? { scope, label: describe(cv, scope), source: describe(cv, scope), advice: "" } : null;
+}
+/** "Improve my CV", with no section named. */
+export const requestsWholeCv = (cv: CVData, said: string) => {
+  const text = plain(said);
+  return isRewriteRequest(text) && /\b(?:cv|resume|résumé)\b/i.test(text) && !refineScope(cv, { instruction: text });
+};
+
+const advises = /\b(?:should|could|worth|best place|benefit from|needs?|improv\w*|tighten\w*|strengthen\w*|sharpen\w*|emphasi[sz]e\w*)\b/i;
+/** What to offer when Copilot's reply to `said` was no use. `turns` is the conversation before it. */
+export function offerToContinue(cv: CVData, said: string, turns: readonly SavedOccTurn[]): Subject | null {
+  const asked = requestedRewrite(cv, said);
+  if (asked) return asked;
+  const text = plain(said);
+  // A question or a refusal is not a reason to offer a rewrite.
+  if (text.endsWith("?") && !/^(?:can|could|would|will) you\b/i.test(text) || /^(?:no|nope|nah|not|don't|do not|stop|cancel|never|leave|skip)\b/i.test(text)) return null;
+  const latest = turns.findLast(t => t.role === "OCC")?.text ?? "";
+  if (!promisesEdits(latest) && !advises.test(latest)) return null;
+  const before = requestedRewrite(cv, turns.findLast(t => t.role === "you" && t.text !== said)?.text ?? "");
+  return offeredSubject(cv, [said], said, latest) ?? (before ? { ...before, advice: latest.slice(0, 900) } : offeredSubject(cv, [latest], said, latest));
+}
+
+/** The parts a refine recommendation covers. Sections the user asked for come first. Without named targets, "it" is what the user asked about, then what the answer talks about. */
 export function recommendedSubject(cv: CVData, reply: { text: string; offer?: { do: string; targets?: string[] } }, said: string): Subject | null {
+  const asked = reply.offer && reply.offer.do !== "refine" ? null : requestedRewrite(cv, said);
+  if (asked) return { ...asked, advice: reply.text.slice(0, 900) };
   if (reply.offer?.targets) return offeredSubject(cv, reply.offer.targets, said, reply.text);
   if (reply.offer || !promisesEdits(reply.text)) return null;
   return offeredSubject(cv, [said], said, reply.text) ?? offeredSubject(cv, [reply.text], said, reply.text);
