@@ -21,6 +21,7 @@ describe("modelTier", () => {
     expect(modelTier("openai", "gpt-4o-mini")).toBe("budget");
     expect(modelTier("anthropic", "claude-3-5-haiku-latest")).toBe("budget");
     expect(modelTier("openai", "gpt-4.1-nano")).toBe("budget");
+    expect(modelTier("openai", "gpt-6-luna")).toBe("budget");
   });
   it("classifies premium models", () => {
     expect(modelTier("anthropic", "claude-3-opus-latest")).toBe("premium");

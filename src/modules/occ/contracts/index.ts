@@ -16,6 +16,8 @@ export const CHAT_INTENTS = ["review", "match", "refine", "cover", "interview", 
 export type ChatIntent = (typeof CHAT_INTENTS)[number];
 
 // The public contract entry is the only OCC module reachable by clients.
+/** What a cancel says in the chat, whatever the model wrote. */
+export const CANCELLED = "Cancelled. Nothing was changed.";
 export const INTENT_TRANSITIONS = ["start", "continue", "correct", "cancel", "pause", "resume"] as const;
 export const INTENT_ACTIONS = ["replace", "append", "remove", "move", "rewrite", "augment", "set"] as const;
 export const INTENT_SECTIONS = ["experience", "projects", "basics", "skills"] as const;

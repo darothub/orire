@@ -24,7 +24,9 @@ With the normal V4 Copilot browser prerequisites and the flag above, run
 inject interpreter responses to isolate execution, accounting boundaries and
 approval. For synthetic routing probes only, configure an approved managed
 provider, disable fake AI and run
-`ORIRE_EVAL_LIVE_INTENT=1 npx vitest run src/modules/occ/infrastructure/intentEvaluation.test.ts`.
+`ANTHROPIC_API_KEY= ORIRE_EVAL_LIVE_INTENT=1 node --env-file=.env.local node_modules/vitest/vitest.mjs run src/modules/occ/infrastructure/intentEvaluation.test.ts`.
+Vitest does not read `.env.local` by itself. The empty Anthropic key turns failover
+off, so a pass always means the OpenAI model answered.
 This sends synthetic examples to the provider and may incur costs. Neither
 suite replaces the held-out conversation evaluation required before rollout.
 

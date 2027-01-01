@@ -1,4 +1,4 @@
-import { INTENT_ACTIONS, INTENT_TRANSITIONS, userSupplied, type ChatTurn } from "../contracts";
+import { CANCELLED, INTENT_ACTIONS, INTENT_TRANSITIONS, userSupplied, type ChatTurn } from "../contracts";
 import { hasPending, isQuestion } from "../contracts/intent";
 
 /**
@@ -137,6 +137,8 @@ export function settleIntent(raw: unknown, context: Context): unknown {
   if (data.kind === "answer" && isObject(data.offer) && data.offer.targets !== undefined) data.offer = { ...data.offer, targets: named(data.offer.targets) };
   const { message, earlier, proposed, question, state } = context;
   const pending = hasPending(state);
+  // The decision is the whole answer, so a cancel with no words is complete.
+  if (data.kind === "answer" && data.transition === "cancel" && !filled(data.text) && (data.text === undefined || typeof data.text === "string")) return { ...data, text: CANCELLED };
   // One more try to act on the answer. If the model still can't tell, asking again is better than guessing.
   if (data.kind === "clarify" && question && context.attempt === 1 && !isQuestion(message) && asksAgain(data, question)) return null;
   if (data.kind === "answer" && !isQuestion(message)) {

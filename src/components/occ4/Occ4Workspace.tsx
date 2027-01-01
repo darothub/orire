@@ -85,7 +85,7 @@ import { ComposerMenu } from "./ComposerMenu";
 import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, namedAction, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
 import { CHAT_WINDOW_HEADER, type SavedMessage } from "@/lib/v4/copilotHistory";
 import { chatRetryDelay, encodeChatSave } from "@/lib/v4/copilotSave";
-import { CHAT_HISTORY_TURNS, CHAT_MESSAGE_MAX, type ChatIntent, type ChatReply } from "@/lib/occ/chat";
+import { CANCELLED, CHAT_HISTORY_TURNS, CHAT_MESSAGE_MAX, type ChatIntent, type ChatReply } from "@/lib/occ/chat";
 import "./occ4.css";
 import { studioTabFor, V4_COMPARE_HREF, V4_COVER_LETTER_HREF, V4_INTERVIEW_HREF, V4_LIBRARY_HREF, V4_PLAN_HREF, V4_REFINE_HREF, V4_SIMULATE_HREF, V4_STUDIO_HREF } from "@/lib/v4/nav";
 import { lockTarget } from "@/lib/ai/lockTarget";
@@ -2432,9 +2432,9 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     }
     if (answering && (result.transition === "cancel" || result.transition === "pause" || result.kind === "edit" || result.kind === "tool")) exitPractice();
     if (result.transition === "cancel") {
-      if (confirmation) return declineConfirmation("Cancelled. Nothing was changed.");
+      if (confirmation) return declineConfirmation(CANCELLED);
       clearIntent();
-      return sayBot("Cancelled. Nothing was changed.");
+      return sayBot(CANCELLED);
     }
     if (result.transition === "pause" && task) {
       setTask({ ...task, paused: true });
