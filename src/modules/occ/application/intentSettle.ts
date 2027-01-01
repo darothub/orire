@@ -1,5 +1,5 @@
 import { CANCELLED, INTENT_ACTIONS, INTENT_TRANSITIONS, userSupplied, type ChatTurn } from "../contracts";
-import { hasPending, isQuestion } from "../contracts/intent";
+import { hasPending, isQuestion, validOffer } from "../contracts/intent";
 
 /**
  * Models often get the meaning right and one detail of the shape wrong. This settles only slips with a single
@@ -143,9 +143,20 @@ function repeats(offer: Data, state?: string): boolean {
   return offer.targets.every(t => filled(t) && shown.includes(t.toLowerCase()));
 }
 
+/**
+ * Every answer states its next step: an offer, or "none". Leaving it out is a slip the model can correct, whatever the
+ * language, so it is asked once more. Returns null for that, and otherwise the answer without the "none".
+ */
+function statedNextStep(data: Data, attempt: 1 | 2): Data | null {
+  if (data.kind !== "answer" || ["cancel", "pause", "resume"].includes(String(data.transition))) return data;
+  if (data.offer !== "none") return validOffer(data.offer) || attempt === 2 ? data : null;
+  return Object.fromEntries(Object.entries(data).filter(([key]) => key !== "offer"));
+}
+
 export function settleIntent(raw: unknown, context: Context): unknown {
   if (!isObject(raw)) return raw;
-  const data = wrapped(raw, context);
+  const data = statedNextStep(wrapped(raw, context), context.attempt);
+  if (!data) return null;
   if (data.kind === "accept" && data.targets !== undefined) data.targets = named(data.targets);
   if (data.kind === "answer" && isObject(data.offer) && data.offer.targets !== undefined) data.offer = { ...data.offer, targets: named(data.offer.targets) };
   const { message, earlier, proposed, question, state } = context;

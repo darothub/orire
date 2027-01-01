@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { runOccChat } from "./provider";
 import { fakeAiFor } from "@/lib/ai/server/fakeProvider";
 import { blankCV } from "@/lib/cv/schema";
@@ -19,6 +19,8 @@ const pending = JSON.stringify({ turns: [first], request: { kind: "edit", transi
 const offered = JSON.stringify({ offer: { action: "rewrite your summary and your skills", parts: ["your summary", "your skills"] } });
 const sections = "Improve the summary and tighten the skills section";
 const job = "Senior backend engineer. Java, distributed systems and RabbitMQ required.";
+// Exactly these two, in either order.
+const both = [["summary", "skills"], ["skills", "summary"]].map(targets => ({ kind: "answer", offer: { do: "refine", targets } }));
 const full = `Backend Engineer\nBackend engineer working with Java.\nskills: Backend (), 2 items\n1: Java\n2: RabbitMQ\n${cv}`;
 // Several outcomes can be right. "asks" is an edit the app itself stops with a question, because no single target fits.
 const asks = "asks";
@@ -67,11 +69,21 @@ const cases: [string, Partial<ChatInput> & { message: string }, Outcome | Outcom
   ["asks about the offer", { message: "Why the skills?", state: offered }, { kind: "answer" }],
   ["wants something else", { message: "No, write a cover letter instead", state: offered }, { kind: "tool", tool: "cover" }],
   ["an unclear request gets a recommendation or choices", { message: "Can you fix it?" }, [{ kind: "clarify", options: expect.any(Array) }, { kind: "answer", offer: { do: "refine" } }]],
-  ["two whole sections get an offer for both", { message: sections, cv: full, description: job }, offers],
+  ["two whole sections get an offer for both", { message: sections, cv: full, description: job }, both],
   ["refine the CV gets an offer", { message: "refine the CV", cv: full, description: job }, [{ kind: "tool", tool: "refine" }, { kind: "answer", offer: { do: "refine" } }]],
   ["tailoring is a rewrite, not a keyword check", { message: "Adapt my CV so it suits this job", cv: full, description: job }, [{ kind: "tool", tool: "refine" }, { kind: "answer", offer: { do: "refine" } }]],
   ["do that after advice with no offer", { message: "Do that", cv: full, description: job, history: [{ role: "you", text: sections },
     { role: "OCC", text: "Your summary and skills are the best places to tighten alignment. The summary should foreground backend work." }] }, { kind: "answer", offer: { do: "refine" } }],
+  // Wording no list in the app knows. Only the AI's own reply counts here.
+  ["unusual wording: one section", { message: "my intro feels flat, sort it out", cv: full, description: job },
+    [{ kind: "answer", offer: { do: "refine", targets: ["summary"] } }, { kind: "edit", operations: [{ section: "basics", field: "summary", action: "rewrite" }] }]],
+  ["unusual wording: two sections", { message: "the top bit undersells me and my tech list is a mess", cv: full, description: job }, both],
+  ["Portuguese: two sections", { message: "melhora o resumo e arruma as competências", cv: full, description: job }, both],
+  ["Portuguese: tailoring", { message: "adapta o meu currículo a esta vaga", cv: full, description: job }, [{ kind: "tool", tool: "refine" }, { kind: "answer", offer: { do: "refine" } }]],
+  ["Portuguese: do that after advice with no offer", { message: "faz isso", cv: full, description: job, history: [{ role: "you", text: "O que achas do meu resumo?" },
+    { role: "OCC", text: "O resumo está claro, mas devia destacar mais o trabalho em sistemas distribuídos." }] },
+    [{ kind: "answer", offer: { do: "refine", targets: ["summary"] } }, { kind: "edit", operations: [{ section: "basics", field: "summary", action: "rewrite" }] }]],
+  ["thanks is not a request", { message: "obrigado, por agora é tudo", cv: full, description: job }, { kind: "answer", offer: undefined }],
   ["dependent action", { message: "Shorten the third Northwind bullet, then write a cover letter." }, { kind: "edit", operations: [{ ...target, action: "rewrite" }], then: "cover" }],
 ];
 
@@ -88,11 +100,17 @@ function fromIndex(index: string) {
 }
 
 describe.skipIf(!live)("live interpreter: synthetic routing probes", () => {
-  it.each(cases)("%s", async (_, input, expected) => {
+  const retried: string[] = [];
+  let total = 0;
+  // Each retry is a second AI call, so a high count means the instructions are not clear enough.
+  afterAll(() => console.log(`Asked the AI a second time in ${retried.length} of ${total} cases${retried.length ? `: ${retried.join("; ")}` : ""}`));
+  it.each(cases)("%s", async (name, input, expected) => {
     if (fakeAiFor("openai") && fakeAiFor("anthropic")) throw Error("Configure a managed provider and disable fake AI.");
     const raw: string[] = [];
+    total++;
     const request = { interpreter: true as const, cv, description: "", history: [], ...input };
     const result = await runOccChat(request, content => raw.push(content));
+    if (raw.length > 1) retried.push(name);
     const reply = result.ok ? result.reply : null;
     const edit = reply && "kind" in reply && reply.kind === "edit" ? reply : null;
     const ok = (Array.isArray(expected) ? expected : [expected]).some(want => {

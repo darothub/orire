@@ -187,3 +187,24 @@ it("offers a rewrite of whole sections instead of refusing it as an edit", async
   expect(await offers("Shorten bullet 3 and the skills", { ...target, action: "rewrite" }, { action: "rewrite", section: "skills" })).toEqual(refused);
   expect(await offers("Improve the summary", summary)).toMatchObject({ reply: { kind: "edit" } });
 });
+
+it("asks once more when an answer doesn't state its next step, in any language", async () => {
+  const message = "melhora o resumo e arruma as competências";
+  const advice = { kind: "answer", transition: "start", text: "O resumo devia destacar sistemas distribuídos." };
+  const offer = { do: "refine", targets: ["summary", "skills"] };
+  const ask = async (...replies: (object | null)[]) => {
+    const generate = vi.fn();
+    for (const reply of replies) generate.mockResolvedValueOnce(reply && JSON.stringify(reply));
+    const result = await executeChat({ interpreter: true, message, cv, description: "", history: [] }, { generate });
+    return { reply: result.ok && result.reply, calls: generate.mock.calls.length };
+  };
+  expect(await ask(advice, { ...advice, offer })).toEqual({ reply: { ...advice, offer }, calls: 2 });
+  expect(await ask({ ...advice, offer: { do: "rewrite" } }, { ...advice, offer })).toEqual({ reply: { ...advice, offer }, calls: 2 });
+  expect(await ask({ ...advice, offer })).toEqual({ reply: { ...advice, offer }, calls: 1 });
+  // Said on purpose, so it is final and the word itself never reaches the app.
+  expect(await ask({ ...advice, offer: "none" })).toEqual({ reply: advice, calls: 1 });
+  // A failed second try never costs the user the first answer.
+  for (const second of [advice, { kind: "nonsense" }, null]) expect(await ask(advice, second)).toEqual({ reply: advice, calls: 2 });
+  const stop = { kind: "answer", transition: "cancel", text: "Ok." };
+  expect(await ask(stop)).toEqual({ reply: stop, calls: 1 });
+});

@@ -32,6 +32,8 @@ export async function executeChat(input: ChatInput, provider: ChatProvider): Pro
     const second = await provider.generate(INTENT_SYSTEM + INTENT_REPAIR, context.user, input) ?? "";
     reply = read(second, 2);
     if (!reply) provider.refused?.(replyShape(second), 2);
+    // The first reply may only have lacked something the second try was meant to add. It is still better than nothing.
+    reply ??= read(first, 2);
   }
   return reply ? { ok: true, reply } : { ok: false, reason: "invalid-reply" };
 }
