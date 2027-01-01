@@ -72,7 +72,7 @@ const targets = (value: unknown): value is string[] => Array.isArray(value) && v
   value.every(t => text(t) && t.length <= 100);
 
 /** Only refine is limited to parts of the CV. */
-function validOffer(value: unknown): value is IntentOffer {
+export function validOffer(value: unknown): value is IntentOffer {
   return record(value) && only(value, ["do", "targets"]) && oneOf(value.do, CHAT_INTENTS) &&
     (value.targets === undefined || value.do === "refine" && targets(value.targets));
 }
