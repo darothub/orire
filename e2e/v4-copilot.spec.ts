@@ -3548,7 +3548,7 @@ test.describe("v4 Copilot CV choice", () => {
     expect(calls[1].message).toBe("A shorter summary");
     expect(JSON.parse(calls[1].task!)).toMatchObject({ turns: ["Tidy the top of it"], question: "Do you want a shorter summary or a new headline?" });
     await page.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await composer(page).fill("Refine my whole CV");
+    await composer(page).fill("Now do the whole document");
     await composer(page).press("Enter");
     await page.getByRole("button", { name: "Refine my CV · 1 refine" }).click();
     await expect(thread(page)).toContainText("Refine — suggested edits");
@@ -3741,6 +3741,60 @@ test.describe("v4 Copilot CV choice", () => {
     await expect(thread(page)).not.toContainText("Nothing is waiting");
     expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
     await testInfo.attach("copy-offer-accepted", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  });
+
+  test("a clear request always ends in a button, and \"do that\" works even when the reply forgot the offer", async ({ page, db, e2eUser }, testInfo) => {
+    test.skip(!interpret, "Requires the interpreter build");
+    const cv = cvFor("Northwind");
+    cv.basics.summary = "Backend engineer working with Kotlin and Java.";
+    cv.skills = [{ id: "sk", category: "Languages", items: ["Java", "Kotlin"] }];
+    const doc = await db.document.create({ data: { userId: e2eUser.id, title: "Northwind CV", template: "aurora", data: JSON.parse(JSON.stringify(cv)) } });
+    await db.user.update({ where: { id: e2eUser.id }, data: { activeDocumentId: doc.id } });
+    const calls: string[] = [];
+    let reply: { status?: number; json: object } = { status: 502, json: { error: "unusable" } };
+    await page.route("**/api/occ/chat", route => { calls.push(route.request().postDataJSON().message); return route.fulfill(reply); });
+    let refines = 0;
+    await page.route("**/api/ai/refine", route => { refines++; return route.fulfill({ json: { ok: true, raw: JSON.stringify({ summary: "Backend engineer delivering services in Kotlin and Java.", skills: [{ ref: 0, items: ["Kotlin", "Java"] }] }) } }); });
+    const send = async (text: string) => { await composer(page).fill(text); await composer(page).press("Enter"); };
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await openAt(page);
+    await suggested(page).click();
+
+    // Tailoring to a pasted job is a rewrite, not a keyword check, and needs no chat reply.
+    await composer(page).fill("Tailor the active CV to the job description below\n\nJob description\nFabrikam is looking for a senior backend engineer.\nResponsibilities: design reliable services.\nRequirements: Kotlin and Java. " + "Build reliable services. ".repeat(45));
+    await composer(page).press("Enter");
+    await page.getByRole("button", { name: "Attach & continue", exact: true }).click();
+    await expect(button("Refine my CV · 1 refine")).toBeVisible();
+    await expect(thread(page)).not.toContainText("Comparing the role");
+    await send("refine the CV");
+    await expect(button("Refine my CV · 1 refine")).toBeVisible();
+    await expect(thread(page)).toContainText("I can refine your whole CV next.");
+    expect(calls).toEqual([]);
+
+    // Advice only, as reported. The button covers both sections the user named.
+    const said = "Improve the summary and tighten the skills section";
+    const advice = "Your summary and skills are the best places to tighten alignment with Fabrikam. The summary should foreground backend work.";
+    reply = { json: { kind: "answer", transition: "start", text: advice } };
+    await send(said);
+    await expect(button("Rewrite your summary and your skills · 1 refine")).toBeVisible();
+    await testInfo.attach("copy-request", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await testInfo.attach("copy-request-mobile", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // With nothing open and an unusable reply, both messages still lead somewhere.
+    await page.getByRole("button", { name: "New chat" }).first().click();
+    await suggested(page).click();
+    reply = { status: 502, json: { error: "unusable" } };
+    await send(said);
+    await expect(button("Rewrite your summary and your skills · 1 refine")).toBeVisible();
+    await expect(thread(page)).not.toContainText("Please try again");
+    expect(refines).toBe(0);
+    reply = { json: { kind: "accept", transition: "continue" } };
+    await send("Do that");
+    await expect(page.getByRole("button", { name: /^Apply 2 changes/ })).toBeVisible();
+    expect(refines).toBe(1);
+    expect((await db.document.findUniqueOrThrow({ where: { id: doc.id } })).data).toEqual(cv);
   });
 
   test("a structured offer is accepted whole, and a wider request is offered with its cost first", async ({ page, db, e2eUser }) => {

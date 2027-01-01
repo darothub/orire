@@ -161,3 +161,14 @@ it("names both bullets when the number and the pasted wording disagree, and edit
   expect(rewrite("Shorten Northwind bullet 2 like the one that says built reports. Thanks")).toHaveProperty("plan");
   expect(result).toEqual({ error: expect.stringMatching(/Built weekly sales reports.*Led the design reviews.*Nothing changed/) });
 });
+
+it("keeps the skills of a long CV and says which entries were left out", () => {
+  const cv = blankCV();
+  cv.basics.summary = "Backend engineer.";
+  cv.experience = Array.from({ length: 6 }, (_, i) => ({ id: `e${i}`, company: `Employer${i}`, role: "Engineer", highlights: [`Built ${"reliable services ".repeat(90)}${i}.`] }));
+  cv.skills = [{ id: "s", category: "Messaging", items: ["RabbitMQ"] }];
+  const index = intentIndex(cv, "refine the CV");
+  expect(index.length).toBeLessThanOrEqual(6000);
+  expect(index).toContain("RabbitMQ");
+  expect(index).toMatch(/not shown here, but in the CV: .*experience Employer5/);
+});

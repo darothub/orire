@@ -31,7 +31,7 @@ import { explicitCvEdit, previewScopedEdit } from "@/lib/v4/scopedRefine";
 import { continuedTask, intentIndex, planIntent, taskContext, type IntentTask } from "@/lib/v4/intentPlan";
 import type { IntentResult } from "@/lib/occ/chat";
 import { resolveEvidenceEdit, type EvidencePlan } from "@/lib/v4/evidenceScopedEdit";
-import { followUpGuidance, isGoAhead, offeredSubject, promisesEdits, recommendedSubject, remaining, resolveFollowUp, subjectParts, type NextStep, type Subject } from "@/lib/v4/followUp";
+import { followUpGuidance, isGoAhead, offeredSubject, offerToContinue, promisesEdits, recommendedSubject, remaining, requestedRewrite, requestsWholeCv, resolveFollowUp, subjectParts, type NextStep, type Subject } from "@/lib/v4/followUp";
 import { copilotState, historyTurn } from "@/lib/v4/copilotState";
 import { planSectionRewrite, sectionMode, type SectionPick, type SectionPlan } from "@/lib/v4/sectionRewrite";
 import { startGuidedEdit, guidedReply, resolveGuidedChoice, planMultiEdit, type GuidedChoice, type GuidedEdit, type MultiEditPlan } from "@/lib/v4/guidedCvEdit";
@@ -82,7 +82,7 @@ import { classify, guidanceFor, jobReadContext, missingDocument, quotedReplaceme
 import { INSTRUCTION_MAX, RESULT_MAX, type TaskGuidance } from "@/lib/ai/taskGuidance";
 import { answerReady, ANSWER_MIN, ANSWER_MAX, isInterviewContinuation, type InterviewContext } from "@/lib/v4/interview";
 import { ComposerMenu } from "./ComposerMenu";
-import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, namedAction, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
+import { COPILOT_AGENTS, type CopilotAgent, CHAT_ACTION_LABEL, asksToTailor, namedAction, actionLock, chatAccess, type ActionLock } from "@/lib/v4/copilot";
 import { CHAT_WINDOW_HEADER, type SavedMessage } from "@/lib/v4/copilotHistory";
 import { chatRetryDelay, encodeChatSave } from "@/lib/v4/copilotSave";
 import { CANCELLED, CHAT_HISTORY_TURNS, CHAT_MESSAGE_MAX, type ChatIntent, type ChatReply } from "@/lib/occ/chat";
@@ -342,6 +342,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
   const [guided, setGuided] = useState<GuidedEdit | null>(null);
   const [multiPlan, setMultiPlan] = useState<MultiEditPlan | null>(null);
   const [lastResult, setLastResult] = useState<LastResult>();
+  /** The last keyword check, with the texts it was for. Once either changes it is out of date. */
+  const [lastMatch, setLastMatch] = useState<{ cv: string; description: string; result: MatchResult } | null>(null);
   const [interviewGuidance, setInterviewGuidance] = useState<TaskGuidance>();
   const previous = lastResult?.cv === cv && lastResult.description === description ? lastResult : undefined;
   function remember(intent: ChatIntent, guidance: TaskGuidance | undefined, result: string) {
@@ -1093,6 +1095,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     sayBot(`${lead} I can rewrite ${subject.label} next. You review every change before it’s applied.`.trim());
     setOffer({ tool: "refine", text, subject, guided: true });
   }
+  function recommendWholeCv(lead: string) {
+    sayBot(`${lead} I can refine your whole CV next. You review every change before it’s applied.`.trim());
+    setOffer({ tool: "refine", text: CHAT_ACTION_LABEL.refine });
+  }
   /** After a recommended edit is applied or finds nothing to change, go on to what is left of the recommendation. */
   function goOn(next: NextStep | undefined, now: CVData | null) {
     if (!next || !draft || !now) return;
@@ -1112,11 +1118,10 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       return true;
     }
     if (!draft || confirmation || answering) return false;
-    const latest = transcript.findLast(t => t.role === "OCC")?.text ?? "";
-    const named = offeredSubject(draft, [text], text, latest);
-    const subject = promisesEdits(latest) ? named ?? offeredSubject(draft, [latest], text, latest) : null;
-    if (!subject) return false;
+    const subject = offerToContinue(draft, text, transcript);
+    if (!subject && !requestsWholeCv(draft, text)) return false;
     clearIntent();
+    if (!subject) { recommendWholeCv(""); return true; }
     recommend("", subject, text);
     return true;
   }
@@ -1500,6 +1505,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? "Could not compare the documents.");
+      setLastMatch({ cv: cvText, description, result: data as MatchResult });
       push(<CardRow>{renderMatch(data as MatchResult)}</CardRow>);
     } catch (e) {
       sayBot(e instanceof Error ? e.message : "The comparison failed. Please try again.");
@@ -2444,6 +2450,8 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       setTask({ ...task, paused: false });
       return sayBot("Resumed. Review the pending request below.");
     }
+    // "Do that" after advice with no offer means the advice, so a reply that lost the thread still goes on from it.
+    if (!offer && !task && isGoAhead(text) && (result.kind === "clarify" || result.kind === "answer" && !result.offer) && recover(text)) return;
     const prior = continuedTask(draft, task, result, text);
     const turns = prior ? [prior.turns[0], ...prior.turns.slice(1).slice(-3), text] : [text];
     if (result.kind === "answer" || result.kind === "clarify") {
@@ -2454,11 +2462,12 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
           sayBot(result.text);
           return setOffer({ tool: next, text });
         }
-        if (next !== "refine" && (next || !promisesEdits(result.text)) || !draft || confirmation) return sayBot(result.text);
+        if (next && next !== "refine" || !draft || confirmation) return sayBot(result.text);
+        // The user asked for a rewrite, or Copilot recommended one. Either way they get a button, even if the reply left it out.
         const subject = recommendedSubject(draft, result, text);
         if (subject) return recommend(result.text, subject, text);
-        sayBot(`${result.text} I can refine your whole CV next. You review every change before it’s applied.`);
-        return setOffer({ tool: "refine", text: CHAT_ACTION_LABEL.refine });
+        if (next === "refine" || promisesEdits(result.text) || requestsWholeCv(draft, text)) return recommendWholeCv(result.text);
+        return sayBot(result.text);
       }
       setTask({ ...prior, turns, question: result.text });
       return ask(result.text, text, (result.options ?? []).map(label => ({ do: "say", label })));
@@ -2487,7 +2496,11 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       return sayBot("Nothing is waiting for your review. Tell me what you'd like to change, or ask me to refine your CV.");
     }
     if (result.tool === "interview-answer") return sayBot("Start interview practice before submitting an answer.");
-    if (result.tool === "refine" && followUp(text)) return;
+    if (result.tool === "refine") {
+      const asked = draft && !confirmation ? requestedRewrite(draft, text) : null;
+      if (asked) { clearIntent(); return recommend("", asked, text); }
+      if (followUp(text)) return;
+    }
     clearIntent();
     const tool = result.tool;
     if (tool in CHAT_ACTION_LABEL) {
@@ -2507,6 +2520,16 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       ...(parts.length ? { parts } : {}) };
   }
 
+  /** Tailoring is a refine against the attached job, so it is offered with its cost and uses no chat reply. */
+  function tailor(text: string): boolean {
+    if (!cvReady || !asksToTailor(text)) return false;
+    if (!roleReady) { clearIntent(); sayBot("Add the job description with + first. Then I can tailor your CV to it."); return true; }
+    clearIntent();
+    sayBot("I can rewrite your CV for this job next. You review every change before it’s applied.");
+    setOffer({ tool: "refine", text });
+    return true;
+  }
+
   async function interpretMessage(text: string) {
     if (access !== "ok") {
       setInput(text);
@@ -2521,7 +2544,9 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
         body: JSON.stringify({
           interpreter: true, message: text, interview: answering, task: taskContext(task),
-          state: copilotState({ proposals, open: suggestionsOpen(), last: previous, screen: screen?.label, offer: offerState(), awaitingApproval: !!confirmation }),
+          state: copilotState({ proposals, open: suggestionsOpen(), last: previous, screen: screen?.label, offer: offerState(), awaitingApproval: !!confirmation,
+            keywords: lastMatch && lastMatch.description === description && lastMatch.cv === (draft ? cvDataToText(draft) : cv)
+              ? { coverage: lastMatch.result.coverage, found: lastMatch.result.matchedTerms, missing: lastMatch.result.unverifiedTerms } : undefined }),
           cv: intentIndex(draft, text, [...(task?.turns ?? []), ...transcript.filter(t => t.role === "you").slice(-4).map(t => t.text)]), description: roleReady ? description : "",
           history: transcript.slice(Math.max(0, historyStart - sequenceOffset, transcript.length - CHAT_HISTORY_TURNS)).map(historyTurn),
         }),
@@ -2585,12 +2610,14 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
       }
       // "Refine" while a rewrite is on offer takes up that offer. It is not a new, wider request.
       const named = answering || confirmation ? null : namedAction(value);
-      const action = named === "refine" && offer && !("plan" in offer) && offer.subject ? null : named;
+      const action = named === "refine" && offer && !("plan" in offer) && offer.subject && !/\b(?:cv|resume|résumé)\b/i.test(value) ? null : named;
       if (named && !action) return acceptInWords(undefined, value);
       if (action) {
         setPending(null);
+        if (action === "refine" && draft) { clearIntent(); return recommendWholeCv(""); }
         return routeIntent({ kind: "tool", transition: "start", tool: action }, value);
       }
+      if (!answering && !confirmation && cvReady && tailor(value)) return setPending(null);
       if (access === "ok") setPending(null);
       // Edits to a CV need the CV. Ask before spending a reply on a request that can't be placed.
       if (access === "ok" && !cvReady && !task && !offer && !answering && requestWithBullets(value)) {
@@ -2780,7 +2807,7 @@ export function Occ4Workspace({ actorId, compact, visible, modal, onOpenStudio, 
     setPending(null);
     if (next.section) { rewriteSection(next.text); return; }
     if (next.interpreted) return prepareIntent(next.interpreted);
-    if (interpret && next.dispatch) return void interpretMessage(next.text);
+    if (interpret && next.dispatch) return tailor(next.text) ? undefined : void interpretMessage(next.text);
     handleRef.current(next.intent, next.text, !next.dispatch);
   });
   // Only confirmed attachments can resume a submitted action.

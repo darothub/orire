@@ -120,6 +120,19 @@ function sameEdits(operations: unknown[], requested: unknown): boolean {
   return Array.isArray(requested) && requested.length === operations.length && operations.every((op, i) => !!shape(op) && shape(op) === shape(requested[i]));
 }
 
+/** The sections to refine, when the edits are only rewrites and at least one names a whole section instead of an item. */
+function wholeSections(operations: unknown[], message: string): string[] | null {
+  const parts = operations.map(op => {
+    if (!isObject(op) || op.action !== "rewrite" || op.value !== undefined || op.position !== undefined || op.from !== undefined) return null;
+    if (op.section === "basics") return op.field === "title" ? "headline" : op.field === "summary" ? "summary" : null;
+    // One group of skills is narrower than the section, so it isn't widened.
+    if (op.section === "skills") return filled(op.name) && op.name.toLowerCase() !== "skills" && message.toLowerCase().includes(op.name.toLowerCase()) ? null : "skills";
+    return op.section === "experience" || op.section === "projects" ? filled(op.name) ? op.name : op.section : null;
+  });
+  const clear = parts.every((p): p is string => !!p);
+  return clear && operations.some(op => isObject(op) && op.section !== "basics") ? [...new Set(parts)] : null;
+}
+
 const REWRITE = /^(?:please\s+|can you\s+|could you\s+)?(?:make|rewrite|rephrase|reword|refine|improve|tighten|shorten|polish|revise|strengthen|sharpen)\b/i;
 
 /** The offer already on screen, made again. A new offer that adds a part is not the same one. */
@@ -170,6 +183,11 @@ export function settleIntent(raw: unknown, context: Context): unknown {
     return { kind: "tool", transition: "continue", tool: "show-proposal" };
   }
   const operations = data.operations.map(op => isObject(op) ? settleOperation(op, context) : op);
+  // A rewrite of whole sections is a refine, not an edit of one item. Offer exactly those, so the user sees the cost first.
+  const whole = wholeSections(operations, message);
+  if (whole && data.then === undefined && data.transition !== "cancel" && data.transition !== "correct") {
+    return { kind: "answer", transition: data.transition, text: "That covers a whole section, so I’d do it as one rewrite.", offer: { do: "refine", targets: whole } };
+  }
   // Putting the current bullet back would lose what the user asked for. Refuse it, so the repair can read it again.
   if (operations.some(op => isObject(op) && op.action === "replace" && filled(op.value) &&
     [op.from, indexedItem(context.cv, op)].some(now => filled(now) && plain(now) === plain(String(op.value))))) return null;

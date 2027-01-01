@@ -17,6 +17,9 @@ const first = `The bulletin 3 below under Northwind should be edited to include 
 const pending = JSON.stringify({ turns: [first], request: { kind: "edit", transition: "start", operations: [replace] },
   proposed: ["Built delivery workflows and reduced latency by 27%."] });
 const offered = JSON.stringify({ offer: { action: "rewrite your summary and your skills", parts: ["your summary", "your skills"] } });
+const sections = "Improve the summary and tighten the skills section";
+const job = "Senior backend engineer. Java, distributed systems and RabbitMQ required.";
+const full = `Backend Engineer\nBackend engineer working with Java.\nskills: Backend (), 2 items\n1: Java\n2: RabbitMQ\n${cv}`;
 // Several outcomes can be right. "asks" is an edit the app itself stops with a question, because no single target fits.
 const asks = "asks";
 // "offers" is advice the app turns into a real refine button, judged by the app's own code.
@@ -64,6 +67,11 @@ const cases: [string, Partial<ChatInput> & { message: string }, Outcome | Outcom
   ["asks about the offer", { message: "Why the skills?", state: offered }, { kind: "answer" }],
   ["wants something else", { message: "No, write a cover letter instead", state: offered }, { kind: "tool", tool: "cover" }],
   ["an unclear request gets a recommendation or choices", { message: "Can you fix it?" }, [{ kind: "clarify", options: expect.any(Array) }, { kind: "answer", offer: { do: "refine" } }]],
+  ["two whole sections get an offer for both", { message: sections, cv: full, description: job }, offers],
+  ["refine the CV gets an offer", { message: "refine the CV", cv: full, description: job }, [{ kind: "tool", tool: "refine" }, { kind: "answer", offer: { do: "refine" } }]],
+  ["tailoring is a rewrite, not a keyword check", { message: "Adapt my CV so it suits this job", cv: full, description: job }, [{ kind: "tool", tool: "refine" }, { kind: "answer", offer: { do: "refine" } }]],
+  ["do that after advice with no offer", { message: "Do that", cv: full, description: job, history: [{ role: "you", text: sections },
+    { role: "OCC", text: "Your summary and skills are the best places to tighten alignment. The summary should foreground backend work." }] }, { kind: "answer", offer: { do: "refine" } }],
   ["dependent action", { message: "Shorten the third Northwind bullet, then write a cover letter." }, { kind: "edit", operations: [{ ...target, action: "rewrite" }], then: "cover" }],
 ];
 
@@ -73,6 +81,7 @@ function fromIndex(index: string) {
   for (const line of index.split("\n")) {
     const head = /^experience: (.+) \((.*)\)/.exec(line);
     if (head) made.experience.push({ id: `e${made.experience.length}`, company: head[1], role: head[2], highlights: [] });
+    else if (/^skills: /.test(line)) { made.skills.push({ id: "s", category: "Backend", items: ["Java"] }); made.basics.summary = "Backend engineer."; }
     else made.experience.at(-1)?.highlights.push(line.replace(/^\d+: /, ""));
   }
   return made;

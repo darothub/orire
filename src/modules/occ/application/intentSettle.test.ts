@@ -170,3 +170,20 @@ it("accepts a cancel with no words, as in the first GPT-6 Luna run", async () =>
   // Any other empty answer still says nothing, so it is refused.
   expect((await run("Why?", { kind: "answer", transition: "continue", text: "" })).result).toEqual({ ok: false, reason: "invalid-reply" });
 });
+
+it("offers a rewrite of whole sections instead of refusing it as an edit", async () => {
+  const said = "Improve the summary and tighten the skills section";
+  const summary = { action: "rewrite", section: "basics", field: "summary" };
+  const offers = async (message: string, ...operations: object[]) => {
+    const { result } = await run(message, { kind: "edit", transition: "start", operations });
+    return result.ok && "offer" in result.reply ? result.reply.offer : result;
+  };
+  for (const skills of [{}, { name: "Languages" }, { name: "skills" }]) {
+    expect(await offers(said, summary, { action: "rewrite", section: "skills", ...skills })).toEqual({ do: "refine", targets: ["summary", "skills"] });
+  }
+  const refused = { ok: false, reason: "invalid-reply" };
+  // One group of skills isn't widened to all of them, and a named bullet isn't widened to its employer.
+  expect(await offers("Tighten my Languages skills", { action: "rewrite", section: "skills", name: "Languages" })).toEqual(refused);
+  expect(await offers("Shorten bullet 3 and the skills", { ...target, action: "rewrite" }, { action: "rewrite", section: "skills" })).toEqual(refused);
+  expect(await offers("Improve the summary", summary)).toMatchObject({ reply: { kind: "edit" } });
+});

@@ -28,8 +28,12 @@ export const CHAT_ACTION_LABEL: Record<ChatIntent, string> = {
 export function namedAction(text: string): ChatIntent | null {
   const said = text.trim().toLowerCase().replace(/[.!]+$/, "").replace(/^please /, "").replace(/ again$/, "");
   const exact = (Object.keys(CHAT_ACTION_LABEL) as ChatIntent[]).find(intent => CHAT_ACTION_LABEL[intent].toLowerCase() === said);
-  return exact ?? (/^refine(?: cv)?$/.test(said) ? "refine" : /^(?:cv )?review(?: cv)?$/.test(said) ? "review" : /^simulate$/.test(said) ? "simulate" : null);
+  return exact ?? (/^refine(?:(?: (?:my|the|this|whole|entire|active|current))* (?:cv|resume|résumé))?$/.test(said) ? "refine" : /^(?:cv )?review(?: cv)?$/.test(said) ? "review" : /^simulate$/.test(said) ? "simulate" : null);
 }
+
+/** "Tailor the active CV to the job description below": a rewrite for the attached job, not a keyword check. */
+export const asksToTailor = (text: string) =>
+  /^(?:please |can you |could you )?(?:tailor|adapt|customi[sz]e|align)(?: (?:my|the|this|whole|entire|active|current|studio))* (?:cv|resume|résumé)(?: (?:to|for|with)(?: (?:the|this|that|my|attached))* (?:job|role|position|vacancy|jd)(?: (?:description|advert|ad|posting))?(?: (?:below|above|attached))?)?[.!?]*$/i.test(text.trim());
 
 export type ChatAccess = "ok" | "no-replies";
 

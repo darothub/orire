@@ -48,14 +48,22 @@ export function intentIndex(cv: CVData | null, message: string, turns: readonly 
   const lines = rows(cv).map(row => {
     const named = !!row.name && text.includes(key(row.name));
     const items = row.items.map((item, i) => `${i + 1}: ${item}`);
-    return { relevant: named || row.items.some(item => item.length >= 10 && text.includes(key(item))), line: `${row.section}: ${row.name} (${row.role ?? ""}), ${row.items.length} items\n${items.join("\n")}` };
+    return { section: row.section, name: row.name, relevant: named || row.items.some(item => item.length >= 10 && text.includes(key(item))), line: `${row.section}: ${row.name} (${row.role ?? ""}), ${row.items.length} items\n${items.join("\n")}` };
   });
   const basics = [cv.basics.title, cv.basics.summary].filter(Boolean).join("\n");
-  const parts = [...lines.filter(r => r.relevant).map(r => r.line), basics, ...lines.filter(r => !r.relevant).map(r => r.line)];
+  // Skills are short and decide what may be recommended, so they come before the longer entries.
+  const rest = lines.filter(r => !r.relevant);
+  const ordered = [...rest.filter(r => r.section === "skills"), ...rest.filter(r => r.section !== "skills")];
+  const parts = [...lines.filter(r => r.relevant).map(r => r.line), basics, ...ordered.map(r => r.line)];
   // Whole entries only: a bullet cut in half would read as evidence.
   let used = 0;
   if (parts[0]) parts[0] = parts[0].slice(0, 5999);
-  return parts.filter(part => part && (used += part.length + 1) <= 6000).join("\n");
+  if (parts.reduce((n, part) => n + part.length + 1, 0) <= 6000) return parts.filter(Boolean).join("\n");
+  // Say what was left out, so it isn't taken for missing.
+  const shown = parts.filter(part => part && (used + part.length + 1 <= 5700 || !used) && (used += part.length + 1));
+  const left = ordered.filter(r => !shown.includes(r.line)).map(r => `${r.section} ${r.name}`);
+  const note = left.length ? `\nnot shown here, but in the CV: ${left.join("; ")}`.slice(0, 290) : "";
+  return shown.join("\n").slice(0, 6000 - note.length) + note;
 }
 
 export function taskContext(task: IntentTask | null) {

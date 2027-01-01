@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COPILOT_AGENTS, actionLock, chatAccess, chatMeta } from "./copilot";
+import { COPILOT_AGENTS, actionLock, asksToTailor, chatAccess, chatMeta, namedAction } from "./copilot";
 
 describe("v4 copilot panel", () => {
   it("offers distinct, labelled agents with Auto as the default", () => {
@@ -44,4 +44,11 @@ describe("actionLock", () => {
     expect(actionLock("free", "cover")).toBe("pro");
     expect(actionLock("pro", "cover")).toBeNull();
   });
+});
+
+it("reads refine and tailor requests for the whole CV, and nothing narrower", () => {
+  for (const text of ["refine", "refine the CV", "Refine my whole CV."]) expect(namedAction(text), text).toBe("refine");
+  for (const text of ["refine the summary", "refine the CV summary"]) expect(namedAction(text), text).toBeNull();
+  for (const text of ["Tailor the active CV to the job description below", "please tailor my CV", "Adapt my CV to this role"]) expect(asksToTailor(text), text).toBe(true);
+  for (const text of ["Tailor my summary to the job", "How do I tailor my CV?", "Tailor my CV to the job but keep the skills"]) expect(asksToTailor(text), text).toBe(false);
 });
